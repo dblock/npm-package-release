@@ -17,11 +17,11 @@ import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import {
   DirectoryReleaseStore, GitHubReleaseHost, HookValidator, KeepAChangelog, NumericPatchVersions,
-  packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
+  PatchDevelopment, publishedArchive, registryVerifier, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
-  ReleaseServices, ReleaseState, Verification,
+  Artifact, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, PackagePublisher,
+  ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository, ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
 
@@ -214,7 +214,7 @@ export function validateDestinations(config: ReleaseConfig): void {
   if (projects.some(zip) && config.host === null) {
     throw new Error("A ZIP archive needs a release host to attach it to; omit host: null.");
   }
-  if (projects.length && projects.every(zip) && config.publisher !== null) {
+  if (projects.length && projects.every(zip) && config.publisher !== null && !config.publisher?.publishes) {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
   if (config.publisher === null) {
@@ -242,6 +242,10 @@ async function sharedManifest(projects: readonly PackageProject[]): Promise<Pack
   return manifest;
 }
 
+function bindPublisher(publisher: PackagePublisher | null, context: ProjectContext): PackagePublisher | null {
+  return publisher?.bind ? publisher.bind(Object.freeze(context)) : publisher;
+}
+
 function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManifest) {
   const repository = manifest.repository?.url?.replace(/^git\+/u, "").match(
     /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/u,
@@ -258,7 +262,7 @@ function releaseServices(config: ReleaseConfig,
     projects: Object.freeze([...core.projects]),
     validator: config.validator || new HookValidator(),
     changelog: config.changelog === undefined ? new KeepAChangelog() : config.changelog,
-    verifier: core.publisher ? config.verifier || new RegistryVisibility(core.publisher) : null,
+    verifier: core.publisher ? config.verifier || registryVerifier(core.publisher) : null,
   });
 }
 
@@ -308,7 +312,6 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const provider = options.provider || injectedProvider || config.provider || currentExecutionProvider(env);
     const timezone = config.timezone || provider.timezone || "UTC";
     const date = this.date(timezone, env);
-    const verification = verificationOptions(config.verifier?.options);
     let execute = scopedCommand(cwd, run, timezone, "release", env);
     const repository = await this.repository(cwd, execute, provider, env);
     const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
@@ -329,17 +332,19 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
     const npm = new NpmPackage(cwd, execute);
-    const publisher = config.publisher === undefined ? npm : config.publisher;
+    const publisher: PackagePublisher | null = config.publisher === undefined ? npm : bindPublisher(config.publisher, { cwd, run: execute, env });
+    const verification = verificationOptions(config.verifier?.options ?? (publisher ? registryVerifier(publisher).options : undefined));
     const host = releaseHost(config, execute, manifest);
     const published = await publisher?.view(manifest.name, version);
-    if (published && (!published.dist?.integrity || !published.dist.shasum)) {
+    if (published && publisher?.checksums !== false && (!published.dist?.integrity || !published.dist.shasum)) {
       throw new Error("Published archive integrity is unavailable.");
     }
     const store = config.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, options.artifacts));
     const state = snapshot({
       name: manifest.name, version, previousVersion, ...(nextVersion === undefined ? {} : { nextVersion }),
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
-      verificationOptions: verification, ...(publisher ? {} : { registry: false as const }), phase: "started",
+      verificationOptions: verification,
+      ...(publisher ? publisher.registry ? { registry: publisher.registry } : {} : { registry: false as const }), phase: "started",
     });
     await store.initialize(state);
     const services = releaseServices(config, {
@@ -478,8 +483,10 @@ export class PublishArtifact implements Step<BuiltRelease, PublishedRelease> {
     const { publisher, store } = runtime.services;
     await intact(runtime.services, state);
     if (!publisher) return Object.freeze({ ...input, kind: "published", state });
-    const packages = releaseArtifacts(state).filter(packageArchive);
-    if (!packages.length) throw new Error("No npm package to publish; set publisher: null.");
+    const packages = releaseArtifacts(state).filter((artifact) => publishedArchive(publisher, artifact));
+    if (!packages.length) {
+      throw new Error(publisher.publishes ? "No archive for the registry to publish; set publisher: null." : "No npm package to publish; set publisher: null.");
+    }
     await runtime.report(state, "publishing");
     for (const artifact of packages) await publisher.publish(join(store.directory, artifact.filename));
     const published = await runtime.report(state, "published");
@@ -603,20 +610,32 @@ export async function verifyRetained(
     log(`[npr] verifying: ${state.name}@${state.version}`);
     const registry = state.registry !== false;
     if (registry && !services.verifier) throw new Error("Registry verification requires a verifier.");
-    const packages = artifacts.filter(packageArchive);
-    if (registry && !packages.length) throw new Error("Missing retained npm package.");
-    let verification: Verification = "verified";
-    for (const artifact of registry ? packages : []) {
-      if (await services.verifier!.verify({ ...state, artifact }, state.verificationOptions, log) !== "verified") {
-        verification = "unverified";
-      }
+    const published = artifacts.filter((artifact) => publishedArchive(services.publisher, artifact));
+    if (registry && !published.length) {
+      throw new Error(services.publisher?.publishes ? "Missing retained archive for the registry." : "Missing retained npm package.");
     }
-    state = snapshot({ ...state, verification, activeStep: undefined });
+    let verification: Verification = "verified";
+    let status: string | undefined;
+    for (const artifact of registry ? published : []) {
+      const outcome = await services.verifier!.verify({ ...state, artifact }, state.verificationOptions, log);
+      const result = typeof outcome === "string" ? { verification: outcome, status: undefined } : outcome;
+      if (result.verification !== "verified" && result.verification !== "unverified") {
+        throw new Error("Invalid registry verification outcome.");
+      }
+      if (result.status !== undefined && (typeof result.status !== "string" || !result.status)) {
+        throw new Error("Invalid registry verification status.");
+      }
+      if (result.verification === "unverified") verification = "unverified";
+      if (result.status !== undefined && (status === undefined || result.verification === "unverified")) status = result.status;
+    }
+    state = snapshot({ ...state, verification, registryStatus: status, activeStep: undefined });
     await services.store.save(state);
-    const message = verification === "verified" ? "verified" : "release could not be verified";
+    const message = verification === "verified" ? "verified"
+      : status ? `not yet published (${status})` : "release could not be verified";
     log(`[npr] ${message}: ${state.name}@${state.version}`);
+    const title = typeof state.registry === "object" ? `${state.registry.name} Verification` : "npm Release Verification";
     await provider.summary(registry
-      ? `\n## npm Release Verification\n\n${state.name}@${state.version}: ${message}.\n`
+      ? `\n## ${title}\n\n${state.name}@${state.version}: ${message}.\n`
       : `\n## Release Verification\n\n${state.name}@${state.version}: ${message} without a package registry.\n`);
     return state;
   } catch (error) {

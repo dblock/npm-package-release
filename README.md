@@ -110,7 +110,7 @@ For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-t
 
 ## Documentation
 
-- [Detailed Usage](docs/usage.md): CLI, API, configuration, and defaults, including [Version References](docs/usage.md#version-references), [Releases Without a Registry](docs/usage.md#releases-without-a-registry) such as [Zip Archives](docs/usage.md#zip-archives), and [GitHub Actions Releases](docs/usage.md#github-actions-releases) with optional [Floating Tags](docs/usage.md#floating-tags).
+- [Detailed Usage](docs/usage.md): CLI, API, configuration, and defaults, including [Version References](docs/usage.md#version-references), [Releases Without a Registry](docs/usage.md#releases-without-a-registry) such as [Zip Archives](docs/usage.md#zip-archives), [Chrome Web Store](docs/usage.md#chrome-web-store) submissions of extension zips, and [GitHub Actions Releases](docs/usage.md#github-actions-releases) with optional [Floating Tags](docs/usage.md#floating-tags).
 - [Changelog Templates](docs/changelogs.md): contribution prompts and categories.
 - [Semantic Releases](docs/semantic.md): opt-in Conventional Commits versioning and generated notes.
 - [Lifecycle Hooks](docs/hooks.md) and the [Lifecycle Hook Example](examples/lifecycle-hooks/README.md): ordered stage extensions.

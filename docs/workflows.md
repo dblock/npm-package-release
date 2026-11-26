@@ -22,14 +22,14 @@ Pass service instances to `ReleaseWorkflow(options)` or `InitializeRelease(optio
 | --- | --- | --- |
 | `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, and optional [floating tag](usage.md#floating-tags) methods. |
 | `project` | `PackageProject` | `NpmPackage`; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; [`GitHubAction`](usage.md#github-actions-releases) for a build commit tagged on top of the release commit. |
-| `publisher` | `PackagePublisher` | `NpmPackage`, with checksum reconciliation and exact-archive publication; `null` for [releases without a registry](usage.md#releases-without-a-registry). |
+| `publisher` | `PackagePublisher` | `NpmPackage`, with checksum reconciliation and exact-archive publication; [`ChromeWebStore`](usage.md#chrome-web-store), uploading an extension zip and submitting it for review; or `null` for [releases without a registry](usage.md#releases-without-a-registry). Optional members: `bind({ cwd, run, env })` returns a publisher for each invocation, `checksums: false` marks a registry that reconciles by version only, `registry` describes a non-npm registry in `release.json`, and `publishes(artifact)` selects the archives it publishes (npm `.tgz` packages by default). |
 | `changelog` | `Changelog` | `KeepAChangelog`; `IntrideaChangelog`, a custom class, or `null` to skip built-in notes. |
 | `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested or current version. |
 | `development` | `DevelopmentPolicy` | `PatchDevelopment`, choosing the next patch; `null` for no next-development commit (the `SemanticReleaseWorkflow` default). |
 | `host` | `ReleaseHost` | `GitHubReleaseHost`, or `null` to skip hosting. |
 | `validator` | `ReleaseValidator` | `HookValidator`, running validation hooks or npm tests and lint. |
 | `store` | `ReleaseStore` | `DirectoryReleaseStore`, writing diagnostic `release.json` to the recovery directory. |
-| `verifier` | `RegistryVerifier` | `RegistryVisibility`, bounded lookups against the selected publisher; `null` when `publisher` is `null`. |
+| `verifier` | `RegistryVerifier` | The publisher itself when it implements `verify`, as `ChromeWebStore` does, otherwise `RegistryVisibility`, bounded lookups against the selected publisher; `null` when `publisher` is `null`. `verify` returns `"verified"`, `"unverified"`, or `{ verification, status }`, whose `status` is recorded as `registryStatus`. |
 
 For example, replace next-version selection with a class:
 
