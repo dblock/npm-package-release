@@ -1,6 +1,6 @@
 # Testing Custom Workflows
 
-Import the optional `npm-package-release/testing` entry point to test your real workflow builder against a disposable checkout, local bare Git remote, and retained test archives. It has no test-framework dependency and works with `node:test`:
+Import `npm-package-release/testing` to run your real workflow builder against a disposable checkout, a local bare Git remote, and local publication. It works with `node:test` or any other framework:
 
 ```js
 import assert from "node:assert/strict";
@@ -27,11 +27,11 @@ test("release documentation", async (t) => {
 });
 ```
 
-See the [complete lifecycle example](../examples/lifecycle-hooks/README.md) and its [executable tests](../examples/lifecycle-hooks/release.test.js). They import the same workflow builder as the production configuration, copy the real README and changelog, and assert exact release/development content rather than merely checking registered hooks. Removing a README hook breaks validation or the release assertions.
+The [complete lifecycle example](../examples/lifecycle-hooks/README.md) and its [executable tests](../examples/lifecycle-hooks/release.test.js) share the production builder and assert exact release and development content. The fixture's own tests run during the release, so give it a focused test command rather than one that reruns the release spec.
 
 ## Project API
 
-`ReleaseTestProject.create({ branch })` creates an owned temporary directory with `cwd`, bare `remote`, and private `artifacts` paths. Call `dispose()` from your test framework's cleanup hook, including when a test fails. The factory removes its directory if initialization fails; cleanup never targets the caller's checkout.
+`ReleaseTestProject.create({ branch })` creates a temporary directory with `cwd`, bare `remote`, and `artifacts` paths. Call `dispose()` from your framework's cleanup hook so it runs when a test fails.
 
 | Member | Behavior |
 | --- | --- |
@@ -44,7 +44,7 @@ See the [complete lifecycle example](../examples/lifecycle-hooks/README.md) and 
 | `options` | Release invocation options with fixture paths, environment, runner, and silent logging. |
 | `services` | Explicit local publisher, host, and execution-provider overrides for your real builder. |
 
-Omit `selection` to copy a whole project, pass a glob string to select matches, or use an array for exact file paths. Pass `[]` to copy nothing:
+### Copying Files
 
 ```js
 export async function copyProject(project, sourceRoot) {
@@ -55,21 +55,25 @@ export async function copyProject(project, sourceRoot) {
 }
 ```
 
-Glob strings support wildcards, recursive `**`, character classes, and brace alternatives. Use `/` as the separator on every platform; matches include hidden files and directories. No matches copy nothing. Arrays are always literal file paths, even when a filename contains glob characters.
+- No selection copies everything, including hidden files and ignored files such as dependencies, but skips `.git` at every level.
+- A glob string supports `*`, `**`, character classes, and braces, uses `/` on every platform, and matches hidden files.
+- An array is a literal file list, even if a name contains glob characters; `[]` copies nothing.
 
-Recursive and glob copying skip `.git` files and directories at every level, preserving the fixture's isolated repository. They do not apply Git ignore rules or exclude dependencies/build outputs; select files explicitly or with a glob when those files are not wanted.
+All paths are validated before anything is copied (not atomically). Absolute paths, `..` traversal, missing or directory entries in a list, Git metadata or aliases to it, and escaping or dangling symbolic links fail. File links inside their root are allowed; directory links are not followed.
 
-`copyFiles` validates every selected source and destination before copying any file. Absolute paths, parent traversal, missing explicit files, explicit directories, Git metadata in exact file lists, metadata aliases, and escaping or dangling symbolic links fail. File links that resolve inside their respective roots are allowed unless they target Git metadata; directory links are not traversed and selected directory links fail regular-file validation. Preflight validation is not an atomic filesystem transaction or a defense against concurrent hostile mutations.
+### Environment
 
-Child commands retain runtime paths and platform essentials, but clear inherited credentials, Actions state, npm settings, Git overrides, and outer release state. HOME, npm configuration, and npm cache are private to the fixture; system Git configuration is disabled and global Git configuration starts in a private empty regular file. Your package tests still run when configured, so use a focused fixture test command rather than recursively running the release spec itself.
+Child commands drop inherited credentials, Actions state, npm settings, Git overrides, and release state. HOME, npm configuration, npm cache, and global Git configuration are private and start empty; system Git configuration is disabled.
 
 ## Local Publication Adapters
 
-`project.publisher` is a `TestPublisher`; `project.host` is a `TestReleaseHost`. They copy the exact archive into their respective local directories and never call npm publication or GitHub APIs. Publisher metadata comes from the retained archive with its real SHA-512/SHA-1 checksums. Repetition accepts identical bytes and rejects conflicts without overwriting existing files.
+`project.publisher` (`TestPublisher`) and `project.host` (`TestReleaseHost`) copy the exact archive into a local directory instead of calling npm or GitHub, with real SHA-512/SHA-1 checksums. Identical repeats are accepted; conflicts fail without overwriting.
 
-Use `publisher.archive(name, version)` or `host.archive(name, version)` to inspect retained bytes. The host checks archive identity and that the supplied notes file exists, but does not model GitHub release metadata or assets beyond the archive. Both adapters read the manifest embedded in an npm tarball; for a `ZipArchive` or `GitHubAction` release, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action release tests. Keep live hosting/authentication tests separate.
+- Inspect retained bytes with `publisher.archive(name, version)` or `host.archive(name, version)`.
+- The host checks archive identity and the notes file only, not other GitHub Release metadata.
+- Both read the manifest inside an npm tarball. For `ZipArchive` or `GitHubAction` releases, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action tests.
 
-For a failure case, supply a new class instance to the same builder:
+To test a failure, pass a failing instance to the same builder:
 
 ```js
 import { TestPublisher } from "npm-package-release/testing";
@@ -79,6 +83,6 @@ export function rejectedPublisher(directory) {
 }
 ```
 
-`TestReleaseHost(directory, { failure })` supports the same explicit failure. Existing identical outputs remain reusable even with failure configured. Release operations reconcile matching outputs and reject conflicting archives or refs.
+`TestReleaseHost(directory, { failure })` works the same way; identical existing outputs are still reused.
 
-These are explicit service replacements, not a sandbox: arbitrary callbacks or explicit command/environment overrides can still contact external systems. Keep all fixture remotes local, replace every publication/hosting boundary through your builder, and never dispatch a publishing Actions workflow from these tests.
+These adapters are not a sandbox: custom callbacks and command or environment overrides can still reach external systems. Keep remotes local, replace every publication and hosting service through your builder, and never dispatch a publishing Actions workflow from tests.

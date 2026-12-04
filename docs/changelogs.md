@@ -1,10 +1,12 @@
 # Changelog Templates
 
-Supply a changelog class instance to `ReleaseWorkflow`. Paths default to `CHANGELOG.md` and resolve against the release invocation directory. Both classes preserve heading depth, surrounding source, history, Unicode, and LF/CRLF line endings; headings inside code, quotes, and HTML examples are not release headings. Empty notes fail before writing.
+Pass a changelog class instance to `ReleaseWorkflow`. The path defaults to `CHANGELOG.md`, relative to the release invocation directory.
+
+Both classes preserve heading depth, surrounding text, history, Unicode, and LF/CRLF line endings. Headings inside code, quotes, and HTML examples are ignored. Empty notes fail before writing.
 
 ## Keep a Changelog
 
-`new KeepAChangelog()` preserves existing categories and creates an empty next `## [Unreleased]` section. Optionally configure a contribution prompt and the categories to restore:
+`new KeepAChangelog()` keeps existing categories and adds an empty `## [Unreleased]` section for the next version. Optionally add a contribution prompt and categories to restore:
 
 ```js
 import { KeepAChangelog, ReleaseWorkflow } from "npm-package-release";
@@ -17,9 +19,15 @@ export default new ReleaseWorkflow({
 });
 ```
 
-`placeholder` defaults to none; `sections` defaults to `[]`. With either option enabled, releasing removes matching prompts and empty category headings, retaining actual notes, code examples, history, and comparison references. Prompt-only notes are not a release. Preparing the next version restores the configured categories in order, with the prompt under each category when configured. Existing matching next sections are reused, not overwritten.
+| Option | Default | Rules |
+| --- | --- | --- |
+| `placeholder` | None. | A single nonempty line. |
+| `sections` | `[]` | Unique nonempty lines; headings one level below the release heading, at most level six. Copied at construction. |
 
-Prompts must be single nonempty lines. Category names must be unique nonempty lines and create headings one level below the release heading, no deeper than level six. Template arrays are copied when the class is constructed.
+When either option is set:
+
+- Releasing removes the prompts and empty category headings, keeping real notes, code examples, history, and comparison links. Notes with only prompts fail.
+- Preparing the next version restores the categories in order, each with the prompt when configured. An existing matching next section is reused unchanged.
 
 ## Intridea
 
@@ -31,10 +39,10 @@ export const changelog = new IntrideaChangelog("CHANGELOG.md", {
 });
 ```
 
-The default prompt is `- Your contribution here.`. A release must contain at least one matching prompt outside code, quotes, and HTML examples; all matching prompts are removed. A section with only prompts or structural content still fails.
+The default prompt is `- Your contribution here.`. A release must contain at least one prompt outside code, quotes, and HTML examples; all prompts are removed, and a section with only prompts or structural content fails.
 
-Preparing the next version carries headings exactly one level below the released heading into the new Next section, adding the prompt under each one without copying old notes or deeper subsections. Uncategorized changelogs retain the usual single-prompt next section.
+The next version's section gets the headings exactly one level below the released heading, each with the prompt, without old notes or deeper subsections. Changelogs without categories get a single prompt.
 
 ## Pure Transformations
 
-The exported `releaseChangelog` and `nextChangelog` functions accept the same optional `placeholder` and `sections` fields alongside their existing format/version arguments. They return transformed source without writing files; use class instances in workflow configuration.
+`releaseChangelog` and `nextChangelog` accept the same optional `placeholder` and `sections` and return the transformed text without writing files. Use class instances in workflow configuration.

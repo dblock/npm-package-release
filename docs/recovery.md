@@ -2,11 +2,11 @@
 
 ## Current Checkout, Not Saved Workflow State
 
-Release operations follow ruby-gem-release: reconcile each output from the current checkout and supplied inputs. There is no checkpoint descriptor, bundle restoration command, or completion journal. `release.json` records diagnostics and supports read-only verification; its phase never grants permission to skip an operation.
+To recover from a failed release, rerun the affected operations from the same checkout, configuration, version, and inputs. Each operation reuses matching outputs, creates missing ones, and fails on conflicts. Nothing is restored from saved state or rewound automatically.
 
-`phase` is the last persisted phase, not necessarily the running step. `activeStep` identifies the running step and clears on successful completion; a failure retains it alongside `failedStep` and `error`. For example, failed next-development validation keeps `phase: "hosted"`, records `activeStep: "next"`, and marks verification failed without republishing the already released archive.
+`release.json` in the recovery directory is diagnostic only and never lets an operation skip work. `phase` is the last persisted phase; `activeStep` is the running step, kept on failure alongside `failedStep` and `error`. For example, failed next-development validation keeps `phase: "hosted"`, records `activeStep: "next"`, and marks verification failed without republishing.
 
-`npr prepare` validates release files, commits, builds and tests the actual archive, creates the local tag, and retains notes and a Git bundle without publishing or pushing. `npr release` independently repeats that preparation before publication:
+`npr prepare` commits, builds and tests the archive, tags locally, and retains notes and a Git bundle, without publishing or pushing. `npr release` repeats preparation, then publishes:
 
 ```sh
 npm exec --offline -- npr prepare --config npr.config.js --version 1.2.3 --artifacts /path/to/artifacts
@@ -14,42 +14,49 @@ npm exec --offline -- npr prepare --config npr.config.js --version 1.2.3 --artif
 npm exec --offline -- npr release --config npr.config.js --version 1.2.3 --artifacts /path/to/artifacts
 ```
 
-Use the same intended checkout, configuration, selected version, and release inputs. Matching prepared trees reuse the existing release commit, changelog heading, notes, and tag. Builds must be reproducible; an existing archive is preserved and a different rebuild fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless explicitly supplied.
+Builds must be reproducible: a rebuild with different bytes fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless you supply it.
 
-Both Actions interfaces require a successful `npm-release-prepared-RUN-ATTEMPT` upload between preparation and release. It must find files and includes hidden files. A separate failure-aware `npm-release-RUN-ATTEMPT` upload retains later diagnostics. Both retain files for 30 days. Local callers arrange their own durable storage. Neither a local command nor a simulated copy proves a live upload succeeded.
+In GitHub Actions, publication requires a successful `npm-release-prepared-RUN-ATTEMPT` upload of the prepared files (hidden files included). A separate `npm-release-RUN-ATTEMPT` upload keeps later diagnostics, even on failure. Both are retained for 30 days. Local callers must preserve the artifacts directory themselves; a local run or simulated copy does not prove a live upload succeeded.
 
-The GitHub execution provider carries the original source commit, manifest version, release date, source timestamp, and a private invocation-state path between steps through `GITHUB_ENV`. Semantic analysis is saved once in that private runner-temporary file and bound to the source and explicit version. It is not uploaded as a recovery descriptor or reused by a fresh dispatch. No discovery, restoration, or automatic rewind occurs.
+Captured inputs and semantic analysis pass between steps only within one invocation; see [Input Transport and Recovery](execution.md#input-transport-and-recovery).
 
 ## Reconcile Actual Outputs
 
-| Operation | Matching Output | Missing or Conflicting Output |
+| Operation | Reused When | Otherwise |
 | --- | --- | --- |
-| Release preparation | Desired index tree equals the existing tagged tree: reuse the commit. | Commit a new release; a conflicting existing tree fails. |
-| Archive build | Rebuilt bytes match the existing archive: preserve it. | Retain a new archive; different existing bytes fail. |
-| npm publication | Both registry SHA-512 integrity and SHA-1 match: no upload. | Structured E404 permits one upload; missing/different checksums and other lookup errors fail closed. Skipped without a registry. |
-| Build commit | A `GitHubAction` rebuild of the release commit yields the tagged build commit: reuse it. | Create the build commit; different output conflicts with the existing archive or tag and fails. |
-| Git release tag | Local/remote tag resolves to the intended commit (the build commit for `GitHubAction`): reuse it. | Create a missing matching tag; conflicting targets fail. |
-| Floating tags | Each configured `vX`/`vX.Y` tag already points at the release tag commit: no push. | Create or move it forward with a lease; a tag at a later release stays, and a tag at a commit without a release tag in its line fails. |
-| Git push | Remote branch contains the intended commit: do not rewind it. | Push missing refs with fast-forward/atomic safeguards; divergent work fails. |
-| GitHub Release | Title, notes, tag, status, and named asset SHA-256 match: no mutation. | Add a missing asset; conflicting metadata, duplicate assets, or unverifiable/different checksums fail. |
-| Next development | Matching immediate development commit/tree: validate and reuse it. | Prepare it from the release commit; unrelated/later local history fails. |
+| Release commit | The prepared tree equals the existing tagged tree (with its changelog heading and notes). | Commit; a conflicting tree fails. |
+| Archive build | Rebuilt bytes equal the existing archive. | Keep the new archive; different existing bytes fail. |
+| npm publication | Registry SHA-512 and SHA-1 both match. | Upload once on a structured E404; other lookup errors or mismatches fail. Skipped without a registry. |
+| Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
+| Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
+| Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
+| Git push | The remote branch contains the intended commit. | Push missing refs atomically and fast-forward only; divergent work fails. |
+| GitHub Release | Title, notes, tag, status, and asset SHA-256 match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
+| Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 
-A failed npm upload or hosted mutation may have been accepted. The operation reads the actual output once more and accepts an exact match; it never automatically submits the mutation again. Registry visibility delays remain bounded verification outcomes after hosting and next-development preparation, not permission to republish.
+A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. A registry visibility timeout is recorded as unverified and never permits republishing.
 
-Asset verification uses GitHub's valid `sha256:` digest directly. When that field is missing or malformed, `GitHubReleaseHost` requires a positive safe integer asset ID and downloads through the authenticated repository-local GitHub API, ignoring browser download URLs. It hashes raw bytes in an owned temporary file and removes that file on success or failure. A valid but different digest never triggers a fallback or overwrite. Custom `Command` adapters must honor `options.output`: write binary stdout to that path (relative to `cwd` when needed), return an empty string, and reject unsuccessful commands.
+`GitHubReleaseHost` uses GitHub's `sha256:` asset digest, or downloads and hashes the asset through the authenticated API when the digest is missing or malformed. Custom `Command` adapters must support `options.output`: write binary stdout to that path (relative to `cwd`), return an empty string, and reject failed commands.
 
 ## API Operations
 
-`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease`. Its runtime carries the invocation inputs; an ordinary numeric workflow can repeat preparation with `await workflow.run({ ...options, env: built.runtime.env })`. Actions handles transport between CLI processes automatically. Semantic split execution also needs its invocation-local analysis; use the Actions provider or compose the typed operations in one process rather than reanalyzing against a newly created tag.
+`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease` whose runtime carries the invocation inputs. Continue a numeric workflow with `await workflow.run({ ...options, env: built.runtime.env })`; Actions does this between CLI processes. A split semantic release also needs the invocation's analysis, so use the Actions provider or run both in one process.
 
-Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, and `PrepareNextVersion` can independently reconcile their corresponding typed input records. There is no saved-record reader or `complete` method. Custom Actions-compatible classes implement `prepare(options)` and `run(options)`, with repeatable preparation and their own observer forwarding.
-
-Hooks and notifications may run again. Make custom preparation and external effects idempotent; services own their own reconciliation guarantees.
+Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, and `PrepareNextVersion` each reconcile their typed input independently. Custom preparation, hooks, and notifications may run again, so make their effects idempotent; see [Composable Workflows](workflows.md#compose-a-release).
 
 ## Recovery Limits
 
-Inspect registry state, remote commits/tags, hosted outputs, the retained archive, notes, `release.bundle`, and any `next.bundle` before authorizing another mutation. A matching existing publication is reused, never overwritten. Preserve evidence before retention expires.
+Recovery mutates published outputs, so it needs explicit authorization. Before authorizing another mutation:
 
-Rerun the affected operations only after reviewing the intended checkout and inputs. A whole new dispatch is not a request to resume an old release: it uses a fresh checkout and fresh semantic analysis. An advanced development checkout, dirty tree, changed release input, non-reproducible build, conflicting remote output, or inaccessible registry requires inspection rather than automatic cleanup or rewind. Bundles are evidence for operator-managed Git recovery, not executable saved workflow state.
+1. Inspect registry state, remote commits and tags, hosted outputs, the retained archive, notes, `release.bundle`, and any `next.bundle`. Preserve this evidence before retention expires.
+2. Confirm the intended checkout and inputs, then rerun only the affected operations. A matching publication is reused, never overwritten.
 
-`npr verify --artifacts PATH` reads the retained archives and explicit release identity without publishing or changing Git history, even after the manifest advances. When `release.json` records `registry: false`, it checks the archives and remote tag without a registry lookup. When an archive records a build `commit`, the remote tag must point at that commit instead of the release commit. When `release.json` records `floatingTags`, each must point at this release or a later one in its line. Never edit checksums or move release tags to hide a mismatch.
+A new dispatch does not resume an old release; it uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output, or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery.
+
+`npr verify --artifacts PATH` checks the retained archives against the recorded release identity without publishing or changing Git history, even after the manifest advances:
+
+- With `registry: false` in `release.json`, it checks the archives and remote tag without a registry lookup.
+- When an archive records a build `commit`, the remote tag must point at that commit.
+- Recorded `floatingTags` must point at this release or a later one in its line.
+
+Never edit checksums or move release tags to hide a mismatch.

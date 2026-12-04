@@ -1,6 +1,6 @@
 # Updating Markdown Sections
 
-Use `MarkdownSection` to replace a section's body without rewriting the surrounding document. Keep project-specific wording and version links in your own lifecycle hooks:
+Use `MarkdownSection` in a [lifecycle hook](hooks.md) to replace one section of a Markdown file without rewriting the rest:
 
 ```js
 import { LifecycleHooks, MarkdownSection, ReleaseWorkflow } from "npm-package-release";
@@ -20,11 +20,23 @@ export default new ReleaseWorkflow({
 });
 ```
 
-The heading must be a complete, exact ATX heading line with one to six leading `#` characters. There must be exactly one matching top-level heading; code, quotes, and HTML examples do not count. Missing or duplicate headings fail before writing. `await section.validate({ cwd })` checks the same boundaries without changing the file.
+Edit files only in `prepare` and `next` hooks, which run in trusted staging. The helper does not choose wording, bump versions, or register hooks.
 
-`replace(body, { cwd })` replaces everything after the heading through the next equal-or-shallower heading, including nested subsections. Paths resolve against `cwd`, or the invocation directory when omitted; absolute paths also work. Surrounding text and Unicode offsets are preserved. Replacement line endings normalize to the source file's LF or CRLF style; mixed or unsupported endings are rejected.
+## Selecting a Section
 
-Pass an optional second string to substitute text inside the existing body instead:
+- The heading is a complete, exact ATX heading line (`#` to `######`).
+- Exactly one heading must match, ignoring headings in code, quotes, and HTML examples; a missing or duplicate heading fails before writing.
+- The section runs to the next heading of the same or higher level, including nested subsections.
+- Paths resolve against `cwd`, or the invocation directory when omitted; absolute paths also work.
+- `await section.validate({ cwd })` runs the same checks without changing the file.
+
+## Replacing the Body
+
+`replace(body, { cwd })` replaces the whole section body. Surrounding text is preserved, and line endings follow the file's LF or CRLF style; mixed or unsupported line endings are rejected. Repeating the same replacement changes nothing. At the end of a file, a nonempty body keeps the file's final newline (or lack of one); an empty body leaves a blank section.
+
+## Replacing Text in the Body
+
+Pass a search and a replacement to edit text inside the body instead:
 
 ```js
 import { MarkdownSection } from "npm-package-release";
@@ -36,6 +48,4 @@ export async function updateVersion(cwd, version) {
 }
 ```
 
-`replace(search, replacement, { cwd })` uses JavaScript string replacement semantics within the selected body, including nested subsections. A string search replaces the first literal match; a regular expression with `g` replaces all matches, and capture references such as `$1` work. An empty replacement removes matching text. Unmatched searches leave the file untouched. The selected heading and surrounding sections are never searched or replaced; replacements preserve body spacing rather than rebuilding the section.
-
-Repeated replacement with the same body is stable. A nonempty replacement at the end of a file preserves whether the source had a final newline; an empty body leaves a blank section. Use editing hooks only during trusted prepare/next staging. The helper does not choose release wording, bump versions, or add lifecycle hooks automatically.
+This follows JavaScript `String.replace` rules within the body and its subsections: a string replaces its first literal match, a regular expression with `g` replaces all matches, and references such as `$1` work. An empty replacement removes the match, and no match leaves the file untouched. The heading and other sections are never changed, and body spacing is kept.

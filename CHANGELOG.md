@@ -4,6 +4,7 @@
 
 - [#74](https://github.com/dblock/npm-package-release/pull/74): Release several projects with one version with `projects`, such as `GitHubAction` with an `NpmPackage` packed from its build commit, so one release ships actions and a command-line tool - [@dblock](https://github.com/dblock).
 - [#75](https://github.com/dblock/npm-package-release/pull/75): Choose the next development version with a `development` policy, `new PatchDevelopment()` by default or `null` to release without a next-development commit, replacing `SemanticReleaseWorkflow`'s `nextDevelopment` boolean - [@dblock](https://github.com/dblock).
+- [#76](https://github.com/dblock/npm-package-release/pull/76): Simplify the documentation, leading each page with what to do and moving internals to DESIGN - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.5.0 (2026/12/04)

@@ -1,6 +1,6 @@
 # Lifecycle Hook Example
 
-This example uses one [workflow builder](workflow.js) for the production [configuration](npr.config.js) and its [release tests](release.test.js). It updates this README during trusted prepare/next staging, manages changelog contribution templates, and checks the actual installed archive's API and README before publication.
+One [workflow builder](workflow.js) serves both the production [configuration](npr.config.js) and its [release tests](release.test.js). It updates this README during trusted prepare/next staging, manages changelog contribution prompts, and checks the installed archive's API and README before publication.
 
 ## Release Status
 
@@ -8,12 +8,12 @@ Documentation for version 0.1.0.
 
 ## Usage
 
-Install `npm-package-release@0.1.0` as a locked development dependency in your own package, copy the configuration/workflow files, and adapt the API checks and README wording to your project. Export a numeric package version, a public entry point and GitHub repository URL; package `index.js` and `README.md`. The fixture [check](check.js) verifies the README against the current manifest; use it in your own tests or replace it with project-specific validation.
+Install `npm-package-release@0.1.0` as a locked development dependency, copy the configuration and workflow files, and adapt the API checks and README wording. Your package needs a numeric version, a public entry point, and a GitHub repository URL, and must include `index.js` and `README.md`. The [check](check.js) verifies the README against the manifest; reuse it or replace it with your own validation.
 
-Keep the [changelog](CHANGELOG.md) with meaningful notes and the configured prompts. Follow [Trusted Publishing setup](../../docs/usage.md#new-project-setup) before actual publication; copying this example does not configure credentials or authorize a release.
+Keep meaningful notes and the configured prompts in the [changelog](CHANGELOG.md). Copying the example does not configure credentials; follow [Trusted Publishing setup](../../docs/usage.md#new-project-setup) before publishing.
 
 ## Tests
 
-Run `node --test examples/lifecycle-hooks/release.test.js` from this repository or the installed package directory. The tests import the same workflow builder, recursively copy the real example files without Git metadata, and supply local publication/hosting services from `npm-package-release/testing`. Their focused fixture test command runs only `check.js`, not the copied release spec.
+Run `node --test examples/lifecycle-hooks/release.test.js` from this repository or the installed package directory. The tests import the same workflow builder, copy the example files without Git metadata, and use local publication and hosting from `npm-package-release/testing`; the fixture's test command runs only `check.js`. Its Git remote and archives are temporary and removed after each test.
 
-The fixture's Git remote and archives are temporary and are cleaned up after each test. The tests cover the release-tag README, next-development README/categories, exact installed archive, failed publication, and independently repeated operations. Test adapters are explicit replacements, not a sandbox for arbitrary custom callbacks. See [Testing Custom Workflows](../../docs/testing.md).
+The tests cover the README at the release tag, the next-development README and categories, the exact installed archive, failed publication, and repeated operations. Test adapters replace services explicitly; they do not sandbox custom callbacks. See [Testing Custom Workflows](../../docs/testing.md).

@@ -1,86 +1,93 @@
 # Contributing
 
-Read [DESIGN.md](DESIGN.md) for the scope and release invariants, and [Detailed Usage](docs/usage.md) for CLI/API configuration and recovery.
+Read [DESIGN.md](DESIGN.md) for scope and release invariants and [Detailed Usage](docs/usage.md) for the CLI, API, and recovery.
 
 ## Setup and Validation
 
-Use Node.js 26 and npm 12 for development. Consumers support Node.js 22.14+, 24, and 26+; the lint tools and latest npm have higher minimums than the package runtime. Verify current stable versions and compatibility when choosing or updating tools. Install dependencies with `npm ci`; commit `package-lock.json`.
+Develop with Node.js 26 and npm 12. Consumers support Node.js 22.14+, 24, and 26+; lint tools and the latest npm need more than the package runtime. Verify current stable versions and compatibility when updating tools. Install with `npm ci` and commit `package-lock.json`.
 
-Run `npm run build` to compile strict TypeScript from `src/` into ignored `dist/`, including ESM JavaScript, declarations, and source maps. Tests exercise that compiled code; build before invoking individual test files or `node bin/npr.js` directly. `npm test`, `npm pack`, and package validation build automatically. TypeScript 6.0.3 is the newest stable compiler supported by the current typescript-eslint peer range (`<6.1.0`); TypeScript 7 is intentionally deferred until parser support exists. Node type definitions target the consumer's Node.js 22 floor rather than exposing newer APIs.
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Compile strict TypeScript from `src/` into ignored `dist/`. Run it before invoking individual test files or `node bin/npr.js`; `npm test`, `npm pack`, and package validation build automatically. |
+| `npm test` | Run unit and release tests against the compiled code. |
+| `npm run lint` | Check runtime types, contract fixtures, TypeScript, JavaScript, YAML, Markdown and its embedded JavaScript, spelling, one-line paragraphs, and title-case headings and workflow/job/step names. |
+| `npm run test:coverage` | Write text and LCOV coverage to `coverage/`. |
+| `npm run test:package` | Run `npm pack`, inspect the archive, and install that exact artifact into an isolated strict-engine consumer. |
+| `actionlint .github/workflows/*.yml examples/*.yml` | Validate workflow syntax when changing workflow interfaces. |
 
-Run `npm test` and `npm run lint` locally before every development push, including PR updates. Run `npm run test:coverage` for text and LCOV coverage in `coverage/`. Run `npm run test:package` before committing packaging or public-entry changes and before pushing them; it runs `npm pack`, inspects the archive, and installs that exact artifact into an isolated consumer with strict engines. Final checks immediately before committing also cover the push if the tested revision does not change.
+Run `npm test` and `npm run lint` before every push, including PR updates. Also run `npm run test:package` before committing or pushing packaging or public-entry changes. Final checks run just before committing cover the push if the tested revision does not change.
 
-To test a retained artifact without repacking, use `PACKAGE_ARCHIVE=/absolute/path/package.tgz npm run test:package`. Unset and empty `PACKAGE_ARCHIVE` both build once in an owned temporary directory; tests remove their own temporary directories, never a caller-provided archive. Check both cases with `npm run test:package` and `PACKAGE_ARCHIVE='' npm run test:package`.
+To test a retained artifact without repacking, use `PACKAGE_ARCHIVE=/absolute/path/package.tgz npm run test:package`. Unset and empty `PACKAGE_ARCHIVE` both build once in an owned temporary directory, and tests never remove a caller-provided archive. Check both cases with `npm run test:package` and `PACKAGE_ARCHIVE='' npm run test:package`.
 
-`npm run lint` checks strict runtime types, positive/negative contract fixtures, TypeScript, JavaScript, YAML, Markdown source, embedded JavaScript, spelling, single-line paragraphs, and title-case Markdown headings and workflow/job/step display names. Preserve proper names, acronyms, expressions, and code identifiers. Fix spelling mistakes and keep reviewed vocabulary in `.spellcheck.txt` with the bundled English dictionary. Validate workflow syntax with `actionlint .github/workflows/*.yml examples/*.yml` when changing workflow interfaces; this is separate from the YAML-aware display-name checker.
+TypeScript stays at 6.0.3, the newest release the typescript-eslint peer range (`<6.1.0`) supports; TypeScript 7 waits for parser support. Node type definitions target the Node.js 22 consumer floor. Keep reviewed vocabulary in `.spellcheck.txt` and fix real spelling mistakes.
 
 ## Local Check Claims
 
-[already-tested](https://github.com/dblock/already-tested) can skip matching Lint and Package PR checks after the same complete check ran locally. CI still starts each job, but a verified claim skips its setup, dependency installation, and check steps. Missing/stale claims or verifier failures run the normal steps. Editing the PR description reruns verification. Every `master` push runs full CI, and the Test workflow, which shards every environment with testlanes, and release workflows never use claims.
+[already-tested](https://github.com/dblock/already-tested) lets the Lint and Package PR checks skip work that already ran locally. A verified claim in the PR description skips the job's setup, install, and check steps; missing or stale claims run them normally, and editing the description reruns verification. `master` pushes, the Test workflow, and release workflows never use claims.
 
-Install the same released CLI version as the Actions gate:
+1. Install the same CLI version as the Actions gate. On Windows, use the [Windows installer](https://github.com/dblock/already-tested/releases/download/v0.2.0/install.ps1) with `-Version v0.2.0`. Update the CLI and Action versions together.
 
-```sh
-curl -fsSL https://github.com/dblock/already-tested/releases/download/v0.2.0/install.sh | sh -s -- --version v0.2.0
-export PATH="$HOME/.local/bin:$PATH"
-already-tested --version
-```
+   ```sh
+   curl -fsSL https://github.com/dblock/already-tested/releases/download/v0.2.0/install.sh | sh -s -- --version v0.2.0
+   export PATH="$HOME/.local/bin:$PATH"
+   already-tested --version
+   ```
 
-Use the [Windows installer](https://github.com/dblock/already-tested/releases/download/v0.2.0/install.ps1) with `-Version v0.2.0` for Windows checks. Keep CLI and Action versions together when updating them.
+2. Run the complete check for one CI environment, matching its OS version, CPU architecture, Node/npm versions, and setup. IDs include the actual `runner.arch`; update the example architecture if the runner changes.
 
-| Workflow | Check ID | Complete Local Check |
-| --- | --- | --- |
-| `.github/workflows/lint.yml` | `lint-ubuntu-latest-X64-node-26` | `npm run lint` with the workflow's Node 26 setup. |
-| `.github/workflows/package.yml` | `package-ubuntu-latest-X64-node-22.14.0-npm-11` or `package-ubuntu-latest-X64-node-26-npm-12` | The entire Package job: dependency setup, selected Node/npm, unset and empty `PACKAGE_ARCHIVE` runs, `npm pack`, then validation of that retained archive. |
+   | Workflow | Check ID | Complete Local Check |
+   | --- | --- | --- |
+   | `.github/workflows/lint.yml` | `lint-ubuntu-latest-X64-node-26` | `npm run lint` with the workflow's Node 26 setup. |
+   | `.github/workflows/package.yml` | `package-ubuntu-latest-X64-node-22.14.0-npm-11` or `package-ubuntu-latest-X64-node-26-npm-12` | The entire Package job: dependency setup, selected Node/npm, unset and empty `PACKAGE_ARCHIVE` runs, `npm pack`, then validation of that retained archive. |
 
-IDs include the actual `runner.arch`; replace the example architecture if the runner changes. Match the CI runner's OS version, CPU architecture, Node/npm versions, and setup, not just its check name. A macOS run cannot justify Linux/Windows claims. A single `npm run test:package` does not justify the whole Package job. Keep claims scoped to one actually tested environment; do not use blanket claims or file filters.
+3. Commit all tested inputs, leaving the tracked tree clean, and generate the claim. For example, after reproducing the Lint job on Ubuntu X64 with Node 26:
 
-After running the complete matching check, commit all tested inputs and leave the tracked working tree clean. For example, only after reproducing the Lint job on Ubuntu X64 with Node 26:
+   ```sh
+   already-tested claim \
+     --workflow .github/workflows/lint.yml \
+     --check lint-ubuntu-latest-X64-node-26 \
+     --command 'npm run lint' \
+     --environment '<actual matching Ubuntu, X64, Node and npm versions>'
+   ```
 
-```sh
-already-tested claim \
-  --workflow .github/workflows/lint.yml \
-  --check lint-ubuntu-latest-X64-node-26 \
-  --command 'npm run lint' \
-  --environment '<actual matching Ubuntu, X64, Node and npm versions>'
-```
+4. Paste the entire expandable output into the PR description without changing its hidden claim. After tracked source or workflow edits, retest, commit, and replace it.
 
-Paste the entire expandable output into the PR description without changing its hidden claim. After tracked source or workflow edits, retest, commit, and replace the claim. Claims bind all tracked files and the executing workflow, but do not prove execution: anyone who can edit a PR description can forge one. Preserve independent default-branch CI and never claim checks or environments you did not test.
+A macOS run cannot justify Linux or Windows claims, and a single `npm run test:package` does not justify the whole Package job. Never use blanket claims or file filters, or claim an environment you did not test. Claims bind all tracked files and the executing workflow but do not prove execution: anyone who can edit the PR description can forge one.
 
 ## Tests
 
-Focused unit/release tests live in `test/`; packed consumers live in `test/integration/` and share CLI assertions and real release fixtures in `test/helpers/`. Source and installed CLI checks verify output channels, unsupported commands, and incompatible flags. Release fixtures run real Git remotes, npm tests/lint, archive construction, and strict-engine consumer installation while intercepting only registry lookup/publication and GitHub Release creation. The packed consumer runs the installed library's release sequence and, on Unix, the actual release CLI command from each YAML interface with isolated npm/GitHub publication shims. This Bash integration is not run on Windows; cross-platform unit/API consumers still run there. Workflow checker tests cover valid and invalid YAML display names without treating arbitrary `name` keys as display names.
+| Path | Contents |
+| --- | --- |
+| `test/` | Focused unit and release tests. |
+| `test/types/` | Compile-time contract checks with `@ts-expect-error` assertions. |
+| `test/integration/` | Packed-consumer tests that install the real archive. |
+| `test/helpers/` | Shared CLI assertions and real release fixtures. |
+| `examples/lifecycle-hooks/` | The shared lifecycle example, run with `node --test examples/lifecycle-hooks/release.test.js`. |
 
-`test/types/` checks custom classes, service contracts, readonly records, rejected selectors/configuration-object adapters, and rejected step ordering with `@ts-expect-error` assertions. Keep these assertions meaningful: they must fail when an expected type error disappears. Composed release fixtures add real artifact-policy steps and replace changelog/version/validation/hosting services directly in workflow options; the installed tarball exercises the same behavior and independently compiles a consumer against published declarations without relying on development-only ambient types. Check the default `KeepAChangelog` through prepare/run and relative/absolute paths without changing process directories. See [Composable Workflows](docs/workflows.md).
+Release fixtures run real Git remotes, npm test and lint, archive construction, and strict-engine consumer installs, intercepting only registry lookup and publication and GitHub Release creation. On Unix, the packed consumer also runs the actual release command from each YAML interface with isolated npm and GitHub shims; Windows runs the unit and API consumers only. Simulations do not prove live OIDC or artifact uploads, so never dispatch a publishing workflow to test.
 
-Execution tests cover immutable domain data, scoped local/GitHub/custom providers, history snapshots, outcome/conclusion distinctions, initialization failures, and class-based lifecycle notifications. Reuse the installed composed-release fixture for portable provider checks rather than adding redundant full-release runs. Keep failure observers from masking the original exception, and never capture credentials or entire event payloads in metadata.
+When adding tests:
 
-Lifecycle fixtures exercise ordered class hooks, release/development edits in the actual staged commits and installed archive, disabled semantic stages, repeated operations, original-error identity, and precise failure metadata. Keep positive/negative hook context tests in source and installed declarations. Failed editing hooks leave partial files for inspection; do not add rollback or retry publication. See [Lifecycle Hooks](docs/hooks.md).
+- Keep `@ts-expect-error` assertions meaningful: they must fail when the expected type error disappears. The installed tarball compiles a consumer against published declarations without development-only ambient types.
+- Reuse the installed composed-release fixture for provider checks instead of adding full-release runs.
+- Never capture credentials or entire event payloads in execution metadata, and keep failure observers from masking the original exception.
+- Failed editing hooks leave partial files for inspection; do not add rollback or publication retries.
+- Recovery tests reconcile current-checkout operations without reading saved workflow state.
+- Self-release fixtures copy the root `npr.config.js` unchanged and release a version different from the source manifest. Compare release documentation with its captured source, not a hardcoded pin, so tests still pass after next-development hooks update pins. A broken SDK archive must fail before publication or tagging.
+- On Unix, the self-release workflow fixture starts without `dist/`, follows `self-release.yml` into the local reusable workflow, and runs its real install, build, prepare, and release commands with a fresh npm cache, catching offline lookup flags leaking into nested installs. Preserve its prepublication upload boundary and identical-archive checks. Real dispatch needs separately authorized setup; see [RELEASING.md](RELEASING.md#trusted-publishing-setup).
+- The `npm-package-release/testing` entry point is public package code, not an import of private fixtures; see [Testing Custom Workflows](docs/testing.md).
 
-Recovery tests reconcile current-checkout operations without reading saved workflow state. Exercise forged diagnostics, matching tagged trees, fresh intended-release checkouts, reproducible archive bytes, ambiguous acceptance, failed pushes, repeated operations, and conflicts. The installed Actions fixture executes prepare/release commands from both YAML interfaces, carries actual provider exports between processes, and preserves a separate artifact copy before publication. Simulated copies do not prove live artifact upload; never dispatch a publishing workflow to test it.
+Aim for near-full line and branch coverage of runtime code through meaningful behavior tests, including subprocesses and error paths, and report gaps rather than hiding code. Coverage includes the root release configuration and maps compiled code back to TypeScript. It excludes only `dist/contracts.js`, which has no executable code.
 
-Self-release fixtures copy the root `npr.config.js` unchanged into isolated projects containing the compiled SDK and real runtime dependencies. Source and installed-tarball checks release a version different from the source manifest and validate the actual installed API/CLI. Compare release documentation with its captured source, not a hardcoded historical pin; the same tests must pass after next-development hooks update documentation pins. A broken SDK archive must fail before publication/tagging. Fixture smoke tests do not replace this repository's full source tests or lint; registry/hosting remain simulated.
-
-On Unix, the self-release workflow fixture also starts without `dist/`, follows `self-release.yml` into the local reusable workflow, installs real development dependencies, and executes its actual install/build/prepare/release commands with a fresh npm cache. This catches offline CLI lookup flags leaking into nested installs instead of relying on a warm maintainer cache. Preserve its prepublication upload boundary and identical-archive checks. Dispatch requires an existing npm package, a new unpublished version without a conflicting stage, and separately authorized publisher/environment/protection setup, not an enablement variable; see [RELEASING.md](RELEASING.md#trusted-publishing-setup). Local simulations do not prove live OIDC permissions.
-
-Initial release implementation should approach full line and branch coverage of project-owned runtime code with meaningful behavior tests, including subprocesses and error paths; report remaining gaps rather than hiding code or adding trivial assertions. Simulate publication and hosting, but exercise real Git remotes, npm archives, and consumer installation. Consumer checks do not validate live Actions authentication or artifact uploads.
-
-The optional `npm-package-release/testing` entry point is public production package code, not an import of private test fixtures. Its tests cover owned cleanup, inherited-environment isolation, recursive/glob/exact-file preflight, hidden files, Git metadata/alias protection, symlink boundaries, exact local archives, failures, and retry conflicts. Run the shared lifecycle example with `node --test examples/lifecycle-hooks/release.test.js`; packed validation runs that actual installed example, shared copying checks, and public testing declarations. See [Testing Custom Workflows](docs/testing.md).
-
-Coverage includes the root release configuration and maps compiled execution back to TypeScript. Exclude only the empty JavaScript generated from `contracts.ts`, which contains interfaces/types and no executable implementation; its guarantees are checked by contract fixtures rather than runtime coverage.
-
-Keep `Test`, `Lint`, and `Package` workflows separate. The Test workflow runs every environment through [testlanes](https://github.com/dblock/testlanes): Node 22.14.0, 24, and 26 on Ubuntu and Node 26 on Windows and macOS each split `test/*.test.js` into four runtime-balanced shards that install with Node 26, then run `npm run build` and the tests with the environment's Node. The Ubuntu Node 26 shards run under c8 through `test-wrapper` and upload `coverage/lcov.info`, and the Upload Coverage job sends every shard's report to Coveralls. The testlanes development dependency and reusable workflow tag are pinned to the same release, so update both together. Use explicit `matrix.entry` lists of compact inline objects, not `include`/`exclude` or Cartesian axes. Maintain Coveralls coverage upload; JavaScript Danger checks are not configured.
+The `Test`, `Lint`, and `Package` workflows stay separate. Test runs through [testlanes](https://github.com/dblock/testlanes): Node 22.14.0, 24, and 26 on Ubuntu and Node 26 on Windows and macOS, each split into four shards that install with Node 26 and test with the environment's Node. The Ubuntu Node 26 shards collect c8 coverage, which the Upload Coverage job sends to Coveralls. Update the testlanes development dependency and reusable workflow tag together. Use explicit `matrix.entry` lists of compact inline objects, not `include`/`exclude` or Cartesian axes. JavaScript Danger checks are not configured.
 
 ## Pull Requests
 
-Ordinary development requires a topic branch and PR, not commits or pushes directly to `master`. Inspect status, branches, and worktrees before switching; preserve unrelated changes. Start with `git switch -c dblock/<topic> master`, using the actual contributor's login in place of `dblock`. Work in the existing checkout by default; create separate worktrees only for parallel tasks, never to overwrite or evade another task's checkout.
+- Branch from `master` as `<login>/<topic>`, for example `git switch -c dblock/<topic> master`, and open a PR. Ordinary development never commits or pushes directly to `master`.
+- Prefer one coherent commit per PR; independently reviewable changes may use several. Squash and rebase merges are enabled; merge commits are disabled.
+- You may amend or squash your own PR commits: record the remote tip, reconcile remote changes, validate, then push with `git push --force-with-lease=refs/heads/<branch>:<recorded-sha> origin HEAD:<branch>`. Never rewrite another contributor's work or force-push `master`.
+- Update affected documentation. Add changelog entries for features, improvements, and fixes, but not minor typos, at the end of the Next section above the `- Your contribution here.` placeholder: `- [#123](https://github.com/dblock/npm-package-release/pull/123): Description - [@author](https://github.com/author).` Predict the PR number before opening and correct it immediately if needed.
+- Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` in AI-assisted commits, and disclose AI authorship on behalf of `@dblock` in AI-authored PRs and comments.
+- Use closing issue references instead of closing issues manually.
 
-Release automation is authorized to push release and next-development commits directly to `master` after separate release approval. The active default-branch ruleset retains force-push/deletion protections and no bypass actors; the blocking PR requirement was removed for this flow. This permits fast-forward direct pushes by all writers, not only Actions, but ordinary development remains PR-based. The `release` environment allows only branch `master`; see [verified setup and dispatch](RELEASING.md#trusted-publishing-setup).
-
-Prefer one coherent commit per PR; independently reviewable changes may use multiple commits. Squash and rebase merges are supported; merge commits are disabled. Task-owned PR commits may be amended or squashed without further approval: verify branch ownership, record the remote tip, reconcile remote changes, validate locally, then use `git push --force-with-lease=refs/heads/<branch>:<recorded-sha> origin HEAD:<branch>`. Never rewrite another contributor's work or force-push `master`.
-
-After merging, fetch with pruning and verify the merged PR state through GitHub. Inspect dirty/untracked work and dependent stacked PRs before switching cleanly to `master`, removing clean, no-longer-needed parallel worktrees, and deleting merged local branches. Use forced branch deletion only after verifying the merge and that no unmerged work or dependencies would be lost; never remove active branches or discard work.
-
-Update affected documentation and add changelog entries for features, improvements, and fixes, but not minor typos or the initial scaffold. In the current Next section, append entries oldest to newest above the final `- Your contribution here.` placeholder. Use actual PR links and contributor attribution: `- [#123](https://github.com/dblock/npm-package-release/pull/123): Description - [@author](https://github.com/author).` Predict the next shared issue/PR number before opening, then verify and correct it immediately if needed.
-
-Keep Markdown paragraphs on one source line and human-readable Markdown headings and YAML display names in title case. Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` in AI-assisted commits; AI-authored PRs/comments must disclose AI authorship on behalf of `@dblock`. Use closing issue references in PRs rather than manually closing issues with implementation PRs. See [AGENTS.md](AGENTS.md) for the version policy and [RELEASING.md](RELEASING.md) for publication instructions. Do not merge, publish, create tags/releases, or set up credentials without explicit authorization.
+Release automation may push release and next-development commits directly to `master` after separate release approval. The default-branch ruleset keeps force-push and deletion protections with no bypass actors but has no PR requirement, so any writer could fast-forward `master`; ordinary development still goes through PRs. See [RELEASING.md](RELEASING.md) for publication, and [AGENTS.md](AGENTS.md) for the version policy. Merging, publishing, tags, releases, and credentials each require explicit authorization.

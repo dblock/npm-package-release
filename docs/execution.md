@@ -2,9 +2,10 @@
 
 ## Release Data Versus Execution
 
-`Release` is immutable domain data: `name`, selected `version`, captured `manifestVersion`, `date`, optional `nextVersion`, and optional `notes`. `withVersion`, `withNextVersion`, and `withNotes` return new instances without changing the original. The manifest version is not a claim about the last published release. Existing `ReleaseState.previousVersion` and hook fields remain compatible.
+Steps and hooks see two kinds of data:
 
-Built-in lifecycle records expose this value as `input.release`. Domain services receive release data, not platform contexts. A step may additionally accept `run(input, execution, provider)`; the runner supplies an immutable `ExecutionContext` and a separate `ExecutionProvider` client. Existing one-argument classes continue working. Legacy hooks receive `context.execution`; `context.run` remains the command executor, while `context.execution.run` is descriptive run metadata.
+- `Release` (`input.release`): immutable `name`, `version`, `manifestVersion` (the manifest at capture, not the last published release), `date`, and optional `nextVersion` and `notes`. `withVersion`, `withNextVersion`, and `withNotes` return new instances.
+- `ExecutionContext`: an immutable snapshot of the run, the second argument of `run(input, execution, provider)`. The third is the `ExecutionProvider` client.
 
 | Execution Field | Meaning |
 | --- | --- |
@@ -15,23 +16,26 @@ Built-in lifecycle records expose this value as `input.release`. Domain services
 | `workflow` | Frozen workflow ID and configured step identifiers. |
 | `run` | Allowlisted platform run metadata, or `null` locally. |
 
-`outcome` and `conclusion` remain separate. A GitHub step can fail before error handling yet conclude successfully. Missing steps are unknown, not fabricated as skipped; a running step has no final status. Each observation is a new snapshot, so later execution cannot change a callback's earlier history. Reusing the same workflow starts a fresh history. Nested workflows inherit provider services and enclosing observations.
-
-Execution snapshots do not contain environment variables, credentials, provider instances, or raw event payloads. GitHub run metadata contains only ID, attempt, URL, repository, workflow name, event name, ref, and commit. Do not serialize entire step events or lifecycle records: their trusted `input`/`runtime` can include command environments and service clients.
+- `outcome` and `conclusion` differ: a GitHub step can fail yet conclude successfully. Unobserved steps are absent, not skipped.
+- Each invocation starts a fresh history; nested workflows share the enclosing provider and observations.
+- GitHub `run` metadata has only ID, attempt, URL, repository, workflow name, event name, ref, and commit. Snapshots never contain environments, credentials, or raw event payloads, but step events and lifecycle records can, so do not serialize them.
+- In legacy hooks, `context.execution` is the snapshot; `context.run` is the command executor.
 
 ## Select or Implement a Provider
 
-The default selects `GitHubExecutionProvider` only when the scoped environment has `GITHUB_ACTIONS=true`; otherwise it selects `LocalExecutionProvider`. Detection uses the supplied `env`, not unconditionally the parent process. Both providers copy their input environment without mutating it.
+By default, `GitHubExecutionProvider` is selected when the scoped `env` has `GITHUB_ACTIONS=true`, and `LocalExecutionProvider` otherwise. Pass a provider explicitly to override detection:
 
-An explicit provider takes precedence. Pass it as `new ReleaseWorkflow({ provider })`, `Workflow.start(observer, provider)`, or a per-run `provider` option. Per-run selection overrides the configured provider. Standalone `verify({ provider })` uses that provider for summaries too.
+- `new ReleaseWorkflow({ provider })` or `Workflow.start(observer, provider)`.
+- A per-run `provider` option, which overrides the configured one.
+- Standalone `verify({ provider })`, which also uses it for summaries.
 
-`ExecutionProvider` defines `name`, optional `defaultBranch`/`timezone`, `context(attributes)`, `validateReleaseBranch(branch)`, and `summary(message)`. Classes may implement the interface directly or extend `LocalExecutionProvider`. The local implementation supplies neutral snapshots and no summary side effects. GitHub adds metadata, manual-dispatch/ref validation, and scoped job-summary writing. It may also receive already observed step snapshots as its second constructor argument; those preserve outcome/conclusion separately.
+`ExecutionProvider` defines `name`, optional `defaultBranch`/`timezone`, `context(attributes)`, `validateReleaseBranch(branch)`, and `summary(message)`. Implement it directly or extend `LocalExecutionProvider`, which has no summaries. The GitHub provider adds run metadata, manual-dispatch and branch validation, and job summaries; its optional second constructor argument takes already observed step snapshots.
 
-Default GitHub publication still requires manual dispatch on the configured branch. Selecting a custom provider explicitly transfers execution-policy responsibility to that implementation; it does not change repository protections, grant permissions, or configure authentication. Registry publication and release hosting remain independent services. npm continues to handle its native authentication; this does not add a RubyGems-style token exchange.
+A custom provider takes over execution policy, such as requiring manual dispatch on the release branch, but not repository protections, permissions, or npm authentication.
 
 ## Class-based Notifications
 
-Configure an observer class in `npr.config.js` without replacing the built-in release steps:
+Add an observer in `npr.config.js` without replacing the built-in steps:
 
 ```js
 import console from "node:console";
@@ -53,14 +57,17 @@ export default new ReleaseWorkflow({
 });
 ```
 
-Observers implement `WorkflowObserver`; all methods are optional. `started` runs before a step; `completed` receives its output and successful observation; `failed` receives the original thrown value and a failed observation. `succeeded` runs once after that workflow completes, including an explicitly unverified registry-visibility timeout. It does not mean every external service is immediately consistent.
+`WorkflowObserver` methods are all optional:
 
-Initialization failures reach `failed` with `execution.release === null`, even when no recovery directory exists yet. The default failure reporter remains installed alongside configuration/per-run observers. If one failure reporter throws, the others are still attempted and the original workflow exception wins.
+| Method | Called |
+| --- | --- |
+| `started` | Before a step. |
+| `completed` | After a step, with its output and observation. |
+| `failed` | On failure, with the original thrown value. Initialization failures arrive with `execution.release === null`. |
+| `succeeded` | Once after the workflow completes, including after an unverified registry-visibility timeout. |
 
-A `succeeded` callback failure is reported as `workflow:success` and fails the invocation without republishing. It does not retroactively invalidate verified registry metadata. Notifications are not exactly-once deliveries; custom receivers need their own stable release key or confirmation. The runner does not retry them.
+The built-in failure reporter always runs too; if a reporter throws, the others still run and the original error wins. A throwing `succeeded` is reported as `workflow:success` and fails the invocation without republishing. Notifications are not retried and may repeat on reruns, so give receivers a stable release key.
 
 ## Input Transport and Recovery
 
-The GitHub provider optionally captures invocation inputs through `GITHUB_ENV`: source commit, original manifest version, calendar date, source timestamp, and a private runner-temporary analysis path. The current CLI process also receives those scoped values. Providers may implement `capture(inputs)` for their own process transport; immutable execution snapshots never expose these environments or file paths.
-
-Each operation reconciles actual outputs from the current checkout and inputs, matching ruby-gem-release's rerun model. Actions preserves prepared artifacts before publication; neither artifacts nor diagnostic phases restore a workflow. See [Recovery and Reconciliation](recovery.md) for the prepare/upload/release sequence and its limits.
+On GitHub, the provider passes the source commit, original manifest version, release date, source timestamp, and a private semantic-analysis path between steps through `GITHUB_ENV`; custom providers may implement `capture(inputs)`. A new dispatch never reuses them, and saved artifacts never restore a workflow; see [Recovery and Reconciliation](recovery.md).

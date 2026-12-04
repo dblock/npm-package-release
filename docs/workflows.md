@@ -1,16 +1,62 @@
 # Composable Workflows
 
-## Classes and Contracts
+A release workflow is a class instance exported from `npr.config.js`, which the CLI, composite action, and reusable workflow all load. Everything is exported from `npm-package-release` as ESM with TypeScript declarations. Choose the smallest tool for the change:
 
-The workflow is application code, not a fixed sequence with additional callbacks. Implement classes against public TypeScript interfaces, pass service instances to the built-in steps, and compose steps with `Workflow.start<Input>().then(step)`. All runtime exports and types come from `npm-package-release`. The package ships compiled ESM JavaScript and declarations; JavaScript callers do not need TypeScript.
+- Replace a [service](#replace-services) to change how one part works, such as versioning, publication, or hosting.
+- Add [lifecycle hooks](hooks.md) for before/after behavior around the standard sequence.
+- [Compose steps](#compose-a-release) to change the sequence itself.
 
-`Step<Input, Output>` requires a stable, nonempty `id` and `run(input, execution?, provider?): Promise<Output>`. Existing one-argument methods remain valid. The optional second argument is an immutable execution snapshot; the third is the execution-provider client, kept separate from snapshot data. A workflow implements the same interface and can itself be composed as a step. Each `then` returns a new reusable workflow without modifying its parent. Duplicate step identifiers fail at construction. The builder checks adjacent input/output compatibility at compile time without an untyped shared data bag.
+## Use the Standard Workflow
 
-Built-in records distinguish initialized, prepared, validated, committed, built, published, pushed, hosted, and next-development releases. Publishing requires `BuiltRelease`, not an initialized or merely prepared record. Built-in records, state snapshots, checksums, and verification options are frozen; each transition returns a new record. Injected services are behavioral objects, not serialized state.
+Export `new ReleaseWorkflow(options)` for the standard sequence. Options take service instances, `hooks`, `observer`, `provider`, and runtime settings, and are copied and frozen at construction (service instances stay mutable).
+
+`SemanticReleaseWorkflow` adds commit analysis and generated notes, with no next-development commit by default; see [Semantic Releases](semantic.md).
+
+Run a workflow with `npr release`, `await release(workflow, options)`, or `await workflow.run(options)`; the result is the final step's output. Run options include `cwd`, `version`, `artifacts`, `run`, `log`, scoped `env`, `provider`, and `observer`. See [Execution Providers and Contexts](execution.md) for providers, run metadata, and notifications.
+
+## Replace Services
+
+Pass service instances to `ReleaseWorkflow(options)` or `InitializeRelease(options)`; omitted services use the defaults.
+
+| Service | Interface | Default and Alternatives |
+| --- | --- | --- |
+| `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, and optional [floating tag](usage.md#floating-tags) methods. |
+| `project` | `PackageProject` | `NpmPackage`; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; [`GitHubAction`](usage.md#github-actions-releases) for a build commit tagged on top of the release commit. |
+| `publisher` | `PackagePublisher` | `NpmPackage`, with checksum reconciliation and exact-archive publication; `null` for [releases without a registry](usage.md#releases-without-a-registry). |
+| `changelog` | `Changelog` | `KeepAChangelog`; `IntrideaChangelog`, a custom class, or `null` to skip built-in notes. |
+| `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested or current version. |
+| `development` | `DevelopmentPolicy` | `PatchDevelopment`, choosing the next patch; `null` for no next-development commit (the `SemanticReleaseWorkflow` default). |
+| `host` | `ReleaseHost` | `GitHubReleaseHost`, or `null` to skip hosting. |
+| `validator` | `ReleaseValidator` | `HookValidator`, running validation hooks or npm tests and lint. |
+| `store` | `ReleaseStore` | `DirectoryReleaseStore`, writing diagnostic `release.json` to the recovery directory. |
+| `verifier` | `RegistryVerifier` | `RegistryVisibility`, bounded lookups against the selected publisher; `null` when `publisher` is `null`. |
+
+For example, replace next-version selection with a class:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+class NextMinorDevelopment {
+  next(version) {
+    const [major, minor] = version.split(".").map(Number);
+    return `${major}.${minor + 1}.0`;
+  }
+}
+
+export default new ReleaseWorkflow({ development: new NextMinorDevelopment() });
+```
+
+In TypeScript, implement the matching interface, such as `DevelopmentPolicy`. Notes:
+
+- A supplied `host` replaces GitHub repository inference.
+- With `publisher: null`, `runtime.services.publisher` and `runtime.services.verifier` are `null`; custom steps must handle that.
+- Another registry needs its own classes, not just a different URL.
+- A project may implement `bind({ cwd, run, env })` to return a project for each invocation, and its artifact may set `commit` to the commit the release tag points at.
+- Custom repositories implement `commit(message, tree)`, `commitRelease(version, tree)`, `commitNext(version, tree)`, and `nextIteration`; commits must reject files that differ from the prepared tree. See [Upgrading](../UPGRADING.md).
 
 ## Compose a Release
 
-This JavaScript configuration adds a project-specific class between archive validation and publication. Put it in `npr.config.js`; the same file is used by the local CLI, composite action, and reusable GitHub Actions workflow.
+This configuration adds a project-specific check between building and publication:
 
 ```js
 import { stat } from "node:fs/promises";
@@ -58,64 +104,24 @@ class ProjectRelease {
 export default new ProjectRelease();
 ```
 
-In TypeScript, declare `class CheckArchiveSize implements Step<BuiltRelease, BuiltRelease>` and annotate its input/return types. The published declarations check the complete chain, including custom classes. An incompatible order is a compile-time error. JavaScript composition has the same runtime behavior but cannot provide compile-time guarantees without a JavaScript type checker.
+Actions calls `prepare` and uploads its artifacts before calling `run`, which repeats preparation. A class with only `run` works with `npr release`. Report whole-release success only from `run`, as `ReleaseWorkflow` does.
 
-The outer class implements `Step<ReleaseOptions, ReleaseState>` with an additional `prepare` method so Actions can preserve artifacts before publication. Its run independently repeats preparation. Custom classes own observer forwarding and repeatable edits; reserve release-success notifications for the whole release, not preparation. `ReleaseWorkflow` supplies that behavior by default. Local run-only compositions remain supported with `npr release`.
+### Steps and Types
 
-Export `new ReleaseWorkflow(options)` to use the standard sequence without listing every step. Supply service instances and an optional provider alongside runtime settings in that options object. `await release(workflow, options)` and `await workflow.run(options)` execute a composed workflow; the return type is the final step's output. Run options include `cwd`, `version`, `artifacts`, `run`, `log`, scoped `env`, `provider`, and `observer`. See [Execution Providers and Contexts](execution.md) for platform selection, run metadata, and lifecycle reporting.
+A `Step<Input, Output>` has a stable, nonempty `id` and `run(input, execution?, provider?): Promise<Output>`, where the optional arguments are the [execution snapshot](execution.md) and provider client. Workflows are steps and can be nested. Each `then` returns a new workflow; duplicate step IDs fail at construction.
 
-`SemanticReleaseWorkflow` adds replaceable history, analyzer, selector, and generated-note classes ahead of preparation, while keeping the same staged contract. Its defaults do not require a manual changelog or create a next-development commit. See [Semantic Releases](semantic.md) for typed analysis steps, service interfaces, rules, and immutable decisions.
+Built-in records are frozen and typed by stage, from initialized to next-development; for example, `PublishArtifact` requires a `BuiltRelease`.
 
-Use [Lifecycle Hooks](hooks.md) to add ordered before/after behavior to either standard workflow without rebuilding its sequence. Hook classes receive typed step `input`/`output` or preparation `context`; preparation edits remain inside trusted staging boundaries. Use custom steps when changing the pipeline itself.
+In TypeScript, declare `class CheckArchiveSize implements Step<BuiltRelease, BuiltRelease>` to reject an incompatible order at compile time. Compile TypeScript configuration to ESM before passing it to `--config`.
 
-## Replace Services
+### Ordering and Safety
 
-`InitializeRelease(options)` and `ReleaseWorkflow(options)` accept service instances directly in their options object. Omitted services use the defaults; no inheritance or global registration is required.
+Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. The standard workflows add `MoveFloatingTags` after `CreateHostedRelease` only when `floatingTags` is configured, and `PrepareNextVersion` only when `development` is not `null`.
 
-| Service | Interface | Default |
-| --- | --- | --- |
-| `repository` | `ReleaseRepository` | `Git`, including trusted staging, concurrency guards, atomic release pushes, ref verification, and optional `floatingTags`/`verifyFloatingTags` methods for [floating tags](usage.md#floating-tags). |
-| `project` | `PackageProject` | `NpmPackage`, including manifest/lockfile updates, packing, strict consumers, and archive checks; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; or [`GitHubAction`](usage.md#github-actions-releases) for a reproducible build commit tagged on top of the release commit. A project's artifact may set `commit` to the commit the release tag points at. An optional `bind({ cwd, run, env })` returns a project for each invocation. |
-| `publisher` | `PackagePublisher` | `NpmPackage`, including registry lookup, checksum reconciliation, and exact-archive publication, or `null` for [releases without a registry](usage.md#releases-without-a-registry). |
-| `changelog` | `Changelog` | `KeepAChangelog`; choose `IntrideaChangelog` or a custom class, or `null` to skip built-in notes. |
-| `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested or current version. |
-| `development` | `DevelopmentPolicy` | `PatchDevelopment`, choosing the next patch as the development version, or `null` to release without a next-development commit; `SemanticReleaseWorkflow` defaults to `null`. |
-| `host` | `ReleaseHost` | `GitHubReleaseHost`, or `null` to skip hosting. |
-| `validator` | `ReleaseValidator` | `HookValidator`, adapting validation hooks or running npm tests/lint. |
-| `store` | `ReleaseStore` | `DirectoryReleaseStore`, creating a recovery directory and atomically replacing diagnostic JSON. |
-| `verifier` | `RegistryVerifier` | `RegistryVisibility`, bounded fresh lookups against the selected publisher; `null` when `publisher` is `null`. |
+Types describe data dependencies only; a custom workflow owns any safety guarantee it bypasses. See [DESIGN.md](../DESIGN.md#composition-boundaries).
 
-For example, replace next-version selection with a class instead of changing the runner:
+### Observers and Diagnostics
 
-```js
-import { ReleaseWorkflow } from "npm-package-release";
+Start compositions with `ReleaseObserver`, which logs steps and records the active and failing step in `release.json`. The runner stops on the first failure without retrying. Custom observers supplement it; see [Class-based Notifications](execution.md#class-based-notifications).
 
-class NextMinorDevelopment {
-  next(version) {
-    const [major, minor] = version.split(".").map(Number);
-    return `${major}.${minor + 1}.0`;
-  }
-}
-
-export default new ReleaseWorkflow({ development: new NextMinorDevelopment() });
-```
-
-For TypeScript, implement `DevelopmentPolicy`; use `Changelog`, `ReleaseHost`, or another public interface for other services. An explicitly supplied host replaces GitHub-specific construction, including GitHub repository inference. Publisher injection is independent of package building, and the default registry verifier uses that publisher. With `publisher: null`, `runtime.services.publisher` and `runtime.services.verifier` are `null`; custom steps must handle both. Existing npm-specific validation remains in `NpmPackage`; alternative behavior requires the corresponding custom classes, not merely a different URL.
-
-Repository adapters implement `commitRelease(version, tree)` and `commitNext(version, tree)` for release-specific reconciliation, alongside ordinary `commit(message, tree)`. `Git` generates standard messages inside the named operations; message text never selects the reconciliation path. All three operations reject files or index entries that differ from the prepared tree. See [Upgrading](../UPGRADING.md) for adapter migration and existing-output safeguards.
-
-## Ordering, Safety, and Recovery
-
-The default workflow preserves clean-checkout, trusted-index, release identity, reproducible-build, strict-consumer, conflicting-output, archive-integrity, atomic-push, and recovery guarantees. It creates hosting and next-development metadata before bounded registry visibility checks. A timeout is unverified, not permission to republish.
-
-Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. `MoveFloatingTags` accepts and returns a hosted record; the standard workflows add it after `CreateHostedRelease` only when `floatingTags` is configured, and add `PrepareNextVersion` only when `development` is not `null`. Publication cannot be composed immediately after preparation. Type contracts describe data dependencies; they do not prove that arbitrary trusted classes validated an archive, preserved identity, or published safely. A custom workflow explicitly owns any guarantees it bypasses. This is sequential composition, not a parallel job scheduler or an automatic recovery engine.
-
-`ReleaseObserver` logs step starts, persists `activeStep` while a step runs, clears it on successful completion, and records the failing step identifier and error against the last persisted release phase. Next-development failures mark verification failed even when the last phase is still `hosted`. Use it when composing built-in release steps. The generic runner stops on the first failure, never retries a step, and preserves the original error if failure reporting also fails. Custom observers implement `WorkflowObserver` with optional `started`, `completed`, `failed`, and whole-workflow `succeeded` callbacks. Events include frozen execution metadata; step events also include input and output/error as applicable. Per-run observers supplement the workflow observer rather than disabling failure persistence.
-
-Diagnostic state is read through the selected store. Built-in steps persist new snapshots; custom steps that change diagnostics must call `runtime.services.store.save` with a new state, or `runtime.report(state, phase)` to save and log it. Never interpret phase flags as a resume protocol or serialize service instances. Each operation reconciles actual outputs from the current checkout and inputs. Standalone `verify({ services })` accepts replacement service instances for retained custom releases; CLI verification uses the default npm/Git services. See [Recovery and Reconciliation](recovery.md).
-
-Both standard workflows capture a shallow-frozen configuration copy at construction; configure services and hooks before creating the workflow. Service instances remain mutable.
-
-## Compatibility
-
-Configuration modules export workflow instances, not plain objects or service-selector descriptors. `release(workflow, options)` executes a class implementing `Step`; Actions additionally requires a `prepare` method. Custom repositories implement repeatable preparation and `nextIteration`, not bundle restoration. Missing/different hosted asset checksums fail rather than overwriting old assets. TypeScript configuration modules must be compiled to ESM before passing their path to `--config`; the CLI does not install a loader or compiler. Consumers can write JavaScript classes in `npr.config.js`.
+Custom steps save diagnostics with `runtime.services.store.save(state)`, or `runtime.report(state, phase)` to also log. `verify({ services })` accepts replacement services; `npr verify` uses the defaults. See [Recovery and Reconciliation](recovery.md).
