@@ -37,7 +37,7 @@ class InspectArchive implements LifecycleHook<"build", "after"> {
   readonly id = "inspect-archive";
 
   async run({ output }: LifecycleContext<"build", "after">): Promise<void> {
-    output.runtime.log(output.state.artifact.integrity);
+    for (const artifact of output.state.artifacts) output.runtime.log(artifact.integrity);
   }
 }
 ```

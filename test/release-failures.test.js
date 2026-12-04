@@ -22,10 +22,10 @@ test("a failed remote push after publication retains the archive/bundle and neve
   assert.equal(fixture.events.includes("gh release"), false);
   assert.equal(fixture.events.includes("next"), false);
   assert.ok((await readFile(join(fixture.artifacts, "release.bundle"))).length > 0);
-  assert.ok((await readFile(join(fixture.artifacts, state.artifact.filename))).length > 0);
+  assert.ok((await readFile(join(fixture.artifacts, state.artifacts[0].filename))).length > 0);
   const recovered = await release(new ReleaseWorkflow(fixture.config), fixture);
   assert.equal(recovered.verification, "verified");
-  assert.equal(recovered.artifact.integrity, state.artifact.integrity);
+  assert.equal(recovered.artifacts[0].integrity, state.artifacts[0].integrity);
   assert.equal(fixture.published.length, 1);
 });
 

@@ -25,15 +25,15 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   assert.equal(await remoteRef(project, "refs/tags/v1"), null, "preparation never moves floating tags");
   const first = await release(workflow, { ...project.options, env: built.runtime.env });
   assert.deepEqual(first.floatingTags, ["v1", "v1.0"]);
-  for (const tag of ["refs/tags/v1", "refs/tags/v1.0", "refs/tags/v1.0.0"]) assert.equal(await remoteRef(project, tag), first.artifact.commit);
+  for (const tag of ["refs/tags/v1", "refs/tags/v1.0", "refs/tags/v1.0.0"]) assert.equal(await remoteRef(project, tag), first.artifacts[0].commit);
   assert.equal((await verify(project.options)).verification, "verified");
 
   await addNote(project, "Fix an output");
   const second = await release(workflow, { ...project.options, artifacts: join(project.directory, "second") });
   assert.equal(second.version, "1.0.1");
-  assert.notEqual(second.artifact.commit, first.artifact.commit);
-  for (const tag of ["refs/tags/v1", "refs/tags/v1.0", "refs/tags/v1.0.1"]) assert.equal(await remoteRef(project, tag), second.artifact.commit);
-  assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), first.artifact.commit, "release tags never move");
+  assert.notEqual(second.artifacts[0].commit, first.artifacts[0].commit);
+  for (const tag of ["refs/tags/v1", "refs/tags/v1.0", "refs/tags/v1.0.1"]) assert.equal(await remoteRef(project, tag), second.artifacts[0].commit);
+  assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), first.artifacts[0].commit, "release tags never move");
   assert.equal((await verify(project.options)).verification, "verified", "a later release still satisfies earlier floating tags");
 
   // Switching to major-only moves vX and leaves vX.Y frozen.
@@ -41,8 +41,8 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   const major = actionWorkflow(project, { config: { floatingTags: ["major"] } }).workflow;
   const third = await release(major, { ...project.options, version: "1.1.0", artifacts: join(project.directory, "third") });
   assert.deepEqual(third.floatingTags, ["v1"]);
-  assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifact.commit);
-  assert.equal(await remoteRef(project, "refs/tags/v1.0"), second.artifact.commit);
+  assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifacts[0].commit);
+  assert.equal(await remoteRef(project, "refs/tags/v1.0"), second.artifacts[0].commit);
   assert.equal(await remoteRef(project, "refs/tags/v1.1"), null);
 
   // Without the option, no floating tags move.
@@ -51,7 +51,7 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   assert.equal(plain.workflow.steps.includes("floating-tags"), false);
   const fourth = await release(plain, { ...project.options, artifacts: join(project.directory, "fourth") });
   assert.equal(fourth.floatingTags, undefined);
-  assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifact.commit);
+  assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifacts[0].commit);
 });
 
 async function tagged(project, version, file = version) {

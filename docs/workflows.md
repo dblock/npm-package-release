@@ -25,8 +25,10 @@ class CheckArchiveSize {
   id = "check-archive-size";
 
   async run(input) {
-    const path = join(input.runtime.services.store.directory, input.state.artifact.filename);
-    if ((await stat(path)).size > 10_000_000) throw new Error("Archive exceeds the project size limit.");
+    for (const { filename } of input.state.artifacts) {
+      const path = join(input.runtime.services.store.directory, filename);
+      if ((await stat(path)).size > 10_000_000) throw new Error("Archive exceeds the project size limit.");
+    }
     return input;
   }
 }

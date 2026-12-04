@@ -215,6 +215,7 @@ Replace `example` with the package's public API and check its actual behavior. T
 | `verifier` | `RegistryVisibility` | A `RegistryVerifier` instance. `new RegistryVisibility(publisher, { attempts: 6, delay: 10000 })` configures bounded lookups; at most 60 attempts and delay up to 60000 milliseconds. Omit it, or pass `null`, when `publisher` is `null`. |
 | `versions` | `NumericPatchVersions` | A `VersionPolicy` instance selecting the release and next-development versions. |
 | `project`, `publisher`, `store` | Built-in npm project/publisher and directory store | Instances implementing the [service contracts](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
+| `projects` | `[project]` | Projects released together with one version, in build order; see [Several Projects](#several-projects). Set `project` or `projects`, not both. |
 | `provider` | Scoped local/GitHub detection | An `ExecutionProvider` instance; per-run selection takes precedence. |
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, and `run(program, argumentArray, options)`. Artifact hooks additionally receive `archive` and `consumer`. Next hooks/validation see the development version as `version` and an empty `PACKAGE_ARCHIVE` in command environments. `run` returns standard output, rejects nonzero exits, defaults to a 120-second timeout, and accepts `cwd`, `env`, and `timeout` overrides. npm lookups use a shorter timeout and disable fetch retries; only explicit missing-version responses are retried.
@@ -332,7 +333,7 @@ Instead of installing an npm package, the artifact check reads the zip, verifies
 
 ## GitHub Actions Releases
 
-`GitHubAction` is a project that releases a JavaScript GitHub Action whose runnable code is build output, such as an `ncc` bundle in a gitignored `dist/`. Actions run from a Git ref, so the shipped artifact is a commit: each release adds a *build commit* on top of the release commit and tags it, while the default branch keeps only source. Combine it with `publisher: null` and a GitHub Release. For example, `npr.config.js` for a private action with an `action.yml` whose `runs.main` is `dist/index.js`, an Intridea changelog using `### 1.0.0 (Next)` headings and `*` bullets, and a `main` default branch:
+`GitHubAction` is a project that releases a JavaScript GitHub Action whose runnable code is build output, such as an `ncc` bundle in a gitignored `dist/`. Actions run from a Git ref, so the shipped artifact is a commit: each release adds a *build commit* on top of the release commit and tags it, while the default branch keeps only source. Combine it with `publisher: null` and a GitHub Release, or list it with `NpmPackage` in [`projects`](#several-projects) to also publish an npm package packed from the build commit. For example, `npr.config.js` for a private action with an `action.yml` whose `runs.main` is `dist/index.js`, an Intridea changelog using `### 1.0.0 (Next)` headings and `*` bullets, and a `main` default branch:
 
 ```js
 import { GitHubAction, IntrideaChangelog, ReleaseWorkflow } from "npm-package-release";
@@ -391,7 +392,7 @@ Each directory in `actions` must contain exactly one `action.yml` or `action.yam
 
 The build commit is reproducible: its author, committer, and both dates come from the release commit (using its committer date), its message is fixed, and it is not signed, so preparation, release, and any later rebuild of the same release commit with the same output produce the same commit. The zip uses the same deterministic format as [`ZipArchive`](#zip-archives), timestamped with the committer date of the release commit. The build must also be deterministic: install locked dependencies and use the same Node.js version, as the reusable workflow does for prepare and release.
 
-Reruns reconcile outputs like other releases. A release tag at a build commit identifies its parent as the release commit, so a matching rerun reuses the release commit, recreates the same build commit, and reuses the tag, push, and hosted release. A build that produces different output conflicts with the existing archive or tag and fails; tags are never overwritten. `release.json` records the build commit as `artifact.commit`, and `npr verify` checks the retained zip and that the remote `vVERSION` tag points at that commit. `SemanticReleaseWorkflow` rejects `GitHubAction`, since its release tags are not reachable from the default branch history.
+Reruns reconcile outputs like other releases. A release tag at a build commit identifies its parent as the release commit, so a matching rerun reuses the release commit, recreates the same build commit, and reuses the tag, push, and hosted release. A build that produces different output conflicts with the existing archive or tag and fails; tags are never overwritten. `release.json` records the build commit as the archive's `commit`, and `npr verify` checks the retained zip and that the remote `vVERSION` tag points at that commit. `SemanticReleaseWorkflow` rejects `GitHubAction`, since its release tags are not reachable from the default branch history.
 
 A repository can hold several actions in subdirectories, which workflows reference as `owner/example/coordinator@v1` and `owner/example/worker@v1`. List their directories in `actions` and their build output in `output`; one build commit, tag, and zip ship them all:
 
@@ -408,7 +409,30 @@ export default new ReleaseWorkflow({
 
 Here `coordinator/action.yml` and `worker/action.yml` each declare `runs.main: dist/index.js`, and the build writes `coordinator/dist/` and `worker/dist/`, both in `.gitignore`.
 
-To migrate from a workflow that builds and moves tags when a GitHub Release is published, remove that workflow and its scripts: a release created with the Actions token does not trigger other workflows, the tag already points at the build commit, and `floatingTags` moves `vX` and `vX.Y`. This tool does not publish releases to GitHub Marketplace.
+## Several Projects
+
+One release can ship several projects that share a version, such as GitHub Actions and an npm package with a command-line tool that users run with `npx`. List them in `projects` instead of `project`:
+
+```js
+import { GitHubAction, IntrideaChangelog, NpmPackage, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  changelog: new IntrideaChangelog(),
+  projects: [
+    new GitHubAction({ actions: ["coordinator", "worker"], output: ["coordinator/dist", "worker/dist", "cli/dist"] }),
+    new NpmPackage(),
+  ],
+  floatingTags: ["major"],
+});
+```
+
+Every project reads the same `package.json`, so they share the package name, version, changelog section, and `vVERSION` tag; the first project updates the version and lockfile. Each project builds its own archive, in the order listed, and each archive is checked in its own temporary consumer, so `validateArtifact` runs once per archive. `release.json` records them as `artifacts`, in project order.
+
+The publisher publishes the npm tarballs (`.tgz`), and the release host attaches every archive to the GitHub Release; the example publishes the package to npm and attaches the zip and the tarball. Construction rejects a project that builds a zip without a release host, and a publisher when every project builds a zip. `npr verify` checks every retained archive, and checks the registry for the published tarballs.
+
+Order matters when a project builds the commit that the tag points at, as `GitHubAction` does: projects after it pack the files of that commit, extracted to a temporary directory, with npm lifecycle scripts off, so the package holds the same build output as the tag. Projects before it pack the working copy. Put `GitHubAction` first, and list in the package's `files` the build output it needs: npm otherwise reads `.gitignore`, which leaves the ignored output out. Only one project can build the tagged commit, and the projects after it must implement `bind`, as the built-in projects do.
+
+`NpmPackage` requires a public package without `"private": true`. Set up the package as for any npm package: [reserve its name](#3-reserve-the-package-name) and [configure trusted publishing](#5-configure-trusted-publishing) for the caller workflow.
 
 ## Floating Tags
 

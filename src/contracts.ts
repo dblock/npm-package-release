@@ -53,6 +53,9 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly activeStep?: string;
   readonly preparedTree?: string;
   readonly releaseCommit?: string;
+  /** Archives built by the projects, in project order. */
+  readonly artifacts?: readonly Artifact[];
+  /** The single archive retained by releases before projects, read as `artifacts: [artifact]`. */
   readonly artifact?: Artifact;
   readonly nextCommit?: string;
   readonly floatingTags?: readonly string[];
@@ -172,6 +175,8 @@ export interface RegistryVerifier {
 export interface ReleaseServices {
   readonly repository: ReleaseRepository;
   readonly project: PackageProject;
+  /** Projects released together, in build order; the first sets the version. Defaults to `[project]`. */
+  readonly projects?: readonly PackageProject[];
   readonly publisher: PackagePublisher | null;
   readonly changelog: Changelog | null;
   readonly versions: VersionPolicy;

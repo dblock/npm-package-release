@@ -22,11 +22,29 @@ export function verificationOptions(options: Partial<VerificationOptions> = {}):
   return Object.freeze({ attempts, delay });
 }
 
+/** The archives a release state retains, reading the single archive of earlier releases as a list of one. */
+export function releaseArtifacts(state: ReleaseState): readonly Artifact[] {
+  if (state.artifacts !== undefined) {
+    if (!Array.isArray(state.artifacts) || state.artifacts.some((artifact) => !artifact || typeof artifact !== "object")) {
+      throw new Error("Invalid retained archives.");
+    }
+    return state.artifacts;
+  }
+  return state.artifact ? [state.artifact] : [];
+}
+
+/** Whether an archive is an npm package, which the publisher publishes. */
+export function packageArchive(artifact: Artifact): boolean {
+  return artifact.filename.endsWith(".tgz");
+}
+
 export function snapshot<State extends ReleaseState>(state: State): Readonly<State> {
+  const artifacts = releaseArtifacts(state);
+  const current = Object.fromEntries(Object.entries(state).filter(([key]) => key !== "artifact")) as State;
   return Object.freeze({
-    ...state,
+    ...current,
     verificationOptions: Object.freeze({ ...state.verificationOptions }),
-    ...(state.artifact ? { artifact: Object.freeze({ ...state.artifact }) } : {}),
+    ...(state.artifacts !== undefined || state.artifact ? { artifacts: Object.freeze(artifacts.map((item) => Object.freeze({ ...item }))) } : {}),
     ...(state.floatingTags ? { floatingTags: Object.freeze([...state.floatingTags]) } : {}),
     ...(state.semantic ? { semantic: semanticPlan(state.semantic) } : {}),
   });

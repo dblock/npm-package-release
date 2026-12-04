@@ -44,7 +44,7 @@ for (const { label, newline } of [{ label: "LF", newline: "\n" }, { label: "CRLF
     ));
     const archive = project.publisher.archive(result.name, result.version);
     const bytes = await readFile(archive);
-    assert.deepEqual(bytes, await readFile(join(project.artifacts, result.artifact.filename)));
+    assert.deepEqual(bytes, await readFile(join(project.artifacts, result.artifacts[0].filename)));
     assert.deepEqual(bytes, await readFile(project.host.archive(result.name, result.version)));
     const before = (await stat(archive)).mtimeMs;
     const published = await new PublishArtifact().run(built);
@@ -70,5 +70,5 @@ test("rejected publication preserves recovery evidence and leaves the remote rel
   const state = JSON.parse(await readFile(join(project.artifacts, "release.json"), "utf8"));
   assert.equal(state.failedStep, "publish");
   assert.ok((await readFile(join(project.artifacts, "release.bundle"))).length > 0);
-  assert.ok((await readFile(join(project.artifacts, state.artifact.filename))).length > 0);
+  assert.ok((await readFile(join(project.artifacts, state.artifacts[0].filename))).length > 0);
 });

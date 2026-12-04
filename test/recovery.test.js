@@ -96,7 +96,7 @@ test("a nonreproducible rebuild cannot replace the preserved prepublication arch
   await fixture.git("push", "origin", "master");
   const workflow = new api.ReleaseWorkflow(fixture.config);
   const built = await workflow.prepare({ ...fixture, env: { ...fixture.env, NPR_TEST_BUILD_VALUE: "first" } });
-  const archive = join(fixture.artifacts, built.state.artifact.filename);
+  const archive = join(fixture.artifacts, built.state.artifacts[0].filename);
   const bytes = await readFile(archive);
   await assert.rejects(workflow.run({
     ...fixture, env: { ...built.runtime.env, NPR_TEST_BUILD_VALUE: "different" },
@@ -119,7 +119,7 @@ test("a fresh release checkout rebuilds matching outputs and reuses remote devel
   });
   assert.equal(again.releaseCommit, released.releaseCommit);
   assert.equal(again.nextCommit, released.nextCommit);
-  assert.equal(again.artifact.integrity, released.artifact.integrity);
+  assert.equal(again.artifacts[0].integrity, released.artifacts[0].integrity);
   assert.equal(again.verification, "verified");
   assert.equal(fixture.published.length, 1);
   assert.equal(fixture.events.filter((event) => event === "gh release").length, 1);

@@ -146,7 +146,7 @@ export async function run(options: ReleaseOptions) { return flow.run(options); }
 export async function staged(options: ReleaseOptions) {
   const workflow = new ReleaseWorkflow({ changelog: null });
   const built = await prepare(workflow, options);
-  built.state.artifact.integrity satisfies string;
+  built.state.artifacts[0].integrity satisfies string;
   return release(workflow, { ...options, env: built.runtime.env });
 }
 export const semantic = new SemanticReleaseWorkflow({ nextDevelopment: false });
@@ -174,7 +174,7 @@ new KeepAChangelog("CHANGELOG.md", { sections: "Added" });
 class CheckBuild implements LifecycleHook<"build", "after"> {
   readonly id = "check-build";
   async run({ output }: LifecycleContext<"build", "after">) {
-    output.state.artifact.integrity satisfies string;
+    output.state.artifacts[0].integrity satisfies string;
   }
 }
 const hooks = new LifecycleHooks().after("build", new CheckBuild());

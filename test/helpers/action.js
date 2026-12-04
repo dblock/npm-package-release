@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import process from "node:process";
 import {
   GitHubAction, GitHubReleaseHost, HookValidator, IntrideaChangelog, ReleaseWorkflow,
@@ -69,9 +70,11 @@ export function actionWorkflow(project, settings = {}) {
       ...settings.config,
       host: new GitHubReleaseHost(run, "owner/example"),
       validator: new HookValidator({
-        async validateArtifact({ consumer, run: execute }) {
+        async validateArtifact({ archive, consumer, run: execute }) {
+          // An npm package installs into the consumer's node_modules; a ZIP archive extracts into the consumer.
+          const cwd = archive.endsWith(".tgz") ? join(consumer, "node_modules", "example-action") : consumer;
           for (const entry of settings.entries || ["dist/index.js"]) {
-            checked.push((await execute(process.execPath, [entry], { cwd: consumer })).trim());
+            checked.push((await execute(process.execPath, [entry], { cwd })).trim());
           }
         },
       }),

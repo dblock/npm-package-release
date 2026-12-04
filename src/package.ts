@@ -4,10 +4,11 @@ import { constants } from "node:fs";
 import type { Buffer } from "node:buffer";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { numericVersion } from "./command.js";
+import process from "node:process";
+import { command, numericVersion } from "./command.js";
 import type {
   Artifact, Command, CommandOptions, Lockfile, PackageManifest, PackageProject, PackagePublisher,
-  RegistryMetadata, ReleaseIdentity,
+  ProjectContext, RegistryMetadata, ReleaseIdentity,
 } from "./contracts.js";
 
 interface NpmMetadata {
@@ -31,8 +32,12 @@ export function record(output: string): NpmMetadata {
 export class NpmPackage implements PackageProject, PackagePublisher {
   readonly npm: (args: string[], options?: CommandOptions) => Promise<string>;
 
-  constructor(readonly cwd: string, readonly run: Command) {
+  constructor(readonly cwd: string = process.cwd(), readonly run: Command = command) {
     this.npm = (args, options) => run("npm", args, options);
+  }
+
+  bind({ cwd, run }: ProjectContext): NpmPackage {
+    return new NpmPackage(cwd, run);
   }
 
   async read(): Promise<PackageManifest> {

@@ -12,7 +12,7 @@ import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { ReleaseConfig, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
 import {
-  DirectoryReleaseStore, HookValidator, NumericPatchVersions, RegistryVisibility,
+  DirectoryReleaseStore, HookValidator, NumericPatchVersions, RegistryVisibility, releaseArtifacts,
 } from "./services.js";
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact, PublishArtifact,
@@ -86,10 +86,12 @@ export async function verify({
   const state = await store.read();
   const npm = new NpmPackage(cwd, execute);
   const publisher = state.registry === false ? null : services.publisher || npm;
+  const projects = services.projects ?? (services.project ? [services.project] : releaseArtifacts(state).map((artifact) =>
+    artifact?.commit !== undefined ? new GitHubAction({ cwd, run: execute, env })
+      : artifact?.filename?.endsWith(".zip") ? new ZipArchive({ cwd, run: execute, env }) : npm));
   return verifyRetained(log, provider, {
     repository: services.repository || new Git(execute, { branch: state.branch, remote: state.remote }),
-    project: services.project || (state.artifact?.commit !== undefined ? new GitHubAction({ cwd, run: execute, env })
-      : state.artifact?.filename?.endsWith(".zip") ? new ZipArchive({ cwd, run: execute, env }) : npm), publisher, store,
+    project: projects[0] ?? npm, projects, publisher, store,
     verifier: publisher ? services.verifier || new RegistryVisibility(publisher) : null,
     changelog: services.changelog || null, host: services.host || null,
     validator: services.validator || new HookValidator(), versions: services.versions || new NumericPatchVersions(),

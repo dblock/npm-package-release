@@ -4,7 +4,8 @@ import { join } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import {
-  prepare, release, verify, actionEntryPoints, buildCommitMessage, GitHubAction, SemanticReleaseWorkflow, Git, ZipArchive,
+  prepare, release, verify, actionEntryPoints, buildCommitMessage, GitHubAction, GitHubReleaseHost, NpmPackage, ReleaseWorkflow,
+  SemanticReleaseWorkflow, Git, ZipArchive,
 } from "../dist/index.js";
 import { command } from "../dist/command.js";
 import { readZip } from "../dist/zip.js";
@@ -16,7 +17,7 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
   const project = await actionProject(t);
   const { workflow, hosted, checked } = actionWorkflow(project);
   const built = await prepare(workflow, project.options);
-  const { commit } = built.state.artifact;
+  const { commit } = built.state.artifacts[0];
   assert.match(commit, /^[a-f0-9]{40}$/u);
   assert.equal(built.state.branch, "main");
   assert.equal(built.state.registry, false);
@@ -25,7 +26,7 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
 
   const result = await release(workflow, { ...project.options, env: built.runtime.env });
   assert.equal(result.verification, "verified");
-  assert.equal(result.artifact.commit, commit, "prepare and release create the same build commit");
+  assert.equal(result.artifacts[0].commit, commit, "prepare and release create the same build commit");
   assert.deepEqual(checked, ["example output", "example output"]);
 
   const releaseCommit = result.releaseCommit;
@@ -69,9 +70,16 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
   const verified = await verify(project.options);
   assert.equal(verified.verification, "verified");
   const state = JSON.parse(await readFile(join(project.artifacts, "release.json"), "utf8"));
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifact: { ...state.artifact, commit: releaseCommit } }));
+  // Releases before projects retained a single archive.
+  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: undefined, artifact: state.artifacts[0] }));
+  assert.deepEqual((await verify(project.options)).artifacts, state.artifacts);
+  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: "archive.zip" }));
+  await assert.rejects(verify(project.options), /Invalid retained archives/u);
+  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [] }));
+  await assert.rejects(verify(project.options), /Missing retained archive/u);
+  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: releaseCommit }] }));
   await assert.rejects(verify(project.options), /Remote ref mismatch: refs\/tags\/v1\.0\.0/u);
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifact: { ...state.artifact, commit: "main" } }));
+  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: "main" }] }));
   await assert.rejects(verify(project.options), /Invalid retained build commit identity/u);
   const zip = new ZipArchive({ cwd: project.cwd, run: project.run, env: project.environment });
   await assert.rejects(verify({ ...project.options, services: { project: zip } }), /Invalid retained build commit identity/u);
@@ -111,7 +119,7 @@ test("a GitHub Action release ships several actions in subdirectories from one b
   const result = await release(workflow, { ...project.options, env: built.runtime.env });
   assert.equal(result.verification, "verified");
   assert.deepEqual(checked, ["coordinator", "worker", "coordinator", "worker"]);
-  const { commit } = result.artifact;
+  const { commit } = result.artifacts[0];
   assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), commit);
   assert.deepEqual((await project.git("diff", "--name-status", result.releaseCommit, commit)).trim().split("\n"),
     ["A\tcoordinator/dist/index.js", "A\tworker/dist/index.js", "A\tworker/dist/post.js"]);
@@ -119,6 +127,93 @@ test("a GitHub Action release ships several actions in subdirectories from one b
     "coordinator/action.yml", "coordinator/dist/index.js", "worker/action.yaml", "worker/dist/index.js", "worker/dist/post.js",
   ]);
   await assert.rejects(project.remoteFile("main", "coordinator/dist/index.js"));
+});
+
+// A public package that ships the action and its build output; its prepack script would fail if it ran.
+const publicPackage = JSON.stringify({
+  name: "example-action", version: "1.0.0", type: "module", license: "MIT", files: ["action.yml", "dist"],
+  repository: { type: "git", url: "git+https://github.com/owner/example.git" },
+  scripts: { build: "node build.mjs", test: "node --test test.mjs", lint: "node --check build.mjs", prepack: "exit 1" },
+}, null, 2) + "\n";
+
+test("a GitHub Action and an npm package release together, the package packed from the build commit", async (t) => {
+  const project = await actionProject(t, { files: { "package.json": publicPackage } });
+  const projects = [new GitHubAction({ name: "example-action" }), new NpmPackage()];
+  const { workflow, hosted, checked } = actionWorkflow(project, { config: { project: undefined, projects, publisher: project.publisher } });
+  const built = await prepare(workflow, project.options);
+  const [zip, tarball] = built.state.artifacts;
+  assert.deepEqual([zip.filename, tarball.filename], ["example-action-v1.0.0.zip", "example-action-1.0.0.tgz"]);
+  assert.equal(tarball.commit, undefined);
+  assert.equal(built.state.registry, undefined);
+  assert.equal(await project.publisher.view("example-action", "1.0.0"), null, "prepare publishes nothing");
+
+  const result = await release(workflow, { ...project.options, env: built.runtime.env });
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(result.artifacts, built.state.artifacts, "prepare and release build the same archives");
+  assert.deepEqual(checked, Array(4).fill("example output"), "each archive is checked in a consumer");
+  const retained = await readFile(join(project.artifacts, tarball.filename));
+  assert.deepEqual(await readFile(project.publisher.archive("example-action", "1.0.0")), retained);
+  const files = (await project.run("tar", ["-tzf", join(project.artifacts, tarball.filename)])).trim().split(/\r?\n/u).sort();
+  assert.deepEqual(files, ["package/README.md", "package/action.yml", "package/dist/chunks/1.js", "package/dist/cleanup.js",
+    "package/dist/index.js", "package/package.json"]);
+  assert.match(await project.run("tar", ["-xOzf", join(project.artifacts, tarball.filename), "package/dist/index.js"]), /example output/u);
+  assert.deepEqual([...hosted.assets.keys()], ["example-action-v1.0.0.zip", "example-action-1.0.0.tgz"]);
+  assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), zip.commit);
+
+  const services = { publisher: project.publisher };
+  assert.equal((await verify({ ...project.options, services })).verification, "verified");
+  const path = join(project.artifacts, "release.json");
+  const state = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...state, artifacts: [zip, { ...tarball, shasum: "0".repeat(40) }] }));
+  await assert.rejects(verify({ ...project.options, services }), /Retained archive integrity mismatch/u);
+  const action = new GitHubAction({ cwd: project.cwd, run: project.run, env: project.environment });
+  const bound = [action, new NpmPackage(project.cwd, project.run)];
+  await writeFile(path, JSON.stringify({ ...state, artifacts: [zip, { ...tarball, commit: zip.commit }] }));
+  await assert.rejects(verify({ ...project.options, services: { ...services, projects: bound } }), /Only one project can build the tagged commit/u);
+  await writeFile(path, JSON.stringify({ ...state, artifacts: [zip] }));
+  await assert.rejects(verify({ ...project.options, services }), /Missing retained npm package/u);
+  await writeFile(path, JSON.stringify(state));
+  await assert.rejects(verify({ ...project.options, services: { ...services, projects: [action] } }),
+    /Retained archives differ from the configured projects/u);
+});
+
+test("projects share one version, and projects after the build commit pack its files", async (t) => {
+  const project = await actionProject(t, { files: { "package.json": publicPackage } });
+  const npm = new NpmPackage(project.cwd, project.run);
+  const unbound = {
+    read: () => npm.read(), setVersion: (version) => npm.setVersion(version), lockfile: (manifest) => npm.lockfile(manifest),
+    pack: (directory, identity) => npm.pack(directory, identity), consumer: (archive, check) => npm.consumer(archive, check),
+    intact: (directory, state) => npm.intact(directory, state),
+  };
+  const config = (projects) => ({ project: undefined, projects, publisher: project.publisher });
+  let { workflow } = actionWorkflow(project, { config: config([new GitHubAction(), unbound]) });
+  await assert.rejects(prepare(workflow, project.options), /after the one that builds the tagged commit must implement bind/u);
+  ({ workflow } = actionWorkflow(project, { config: config([new GitHubAction(), { ...unbound, read: async () => ({ name: "other", version: "1.0.0" }) }]) }));
+  await assert.rejects(prepare(workflow, project.options), /Projects must share the package name and version/u);
+});
+
+test("projects are a nonempty list with a destination for every archive", () => {
+  const host = new GitHubReleaseHost(async () => "", "owner/example");
+  const action = new GitHubAction();
+  for (const [config, error] of [
+    [{ project: new NpmPackage(), projects: [new NpmPackage()] }, /Configure project or projects, not both/u],
+    [{ projects: [] }, /nonempty array of projects/u],
+    [{ projects: new NpmPackage() }, /nonempty array of projects/u],
+    [{ projects: [null] }, /nonempty array of projects/u],
+    [{ projects: [action, new GitHubAction(), new NpmPackage()], host }, /Only one GitHubAction/u],
+    [{ projects: [action], host }, /No project builds an npm package to publish; set publisher: null/u],
+    [{ project: new ZipArchive(), host }, /No project builds an npm package to publish/u],
+    [{ projects: [action, new NpmPackage()], host: null }, /ZIP archive needs a release host/u],
+  ]) assert.throws(() => new ReleaseWorkflow(config), error);
+  assert.ok(new ReleaseWorkflow({ projects: [action, new NpmPackage()], host }));
+  assert.ok(new ReleaseWorkflow({ projects: [action], publisher: null, host }));
+  assert.ok(new ReleaseWorkflow({ projects: [new NpmPackage()] }));
+  assert.throws(() => new SemanticReleaseWorkflow({ projects: [action, new NpmPackage()], host }), /does not support GitHubAction/u);
+  const run = async () => "";
+  const npm = new NpmPackage();
+  assert.deepEqual([npm.cwd, npm.run], [process.cwd(), command]);
+  const bound = npm.bind({ cwd: "/project", run, env: {} });
+  assert.deepEqual([bound.cwd, bound.run], ["/project", run]);
 });
 
 test("GitHubAction rejects action directories without metadata or with entry points outside the build", async (t) => {
@@ -146,12 +241,12 @@ test("GitHub Action reruns reuse matching outputs and refuse conflicting builds"
   const options = { ...project.options, env: built.runtime.env };
   await assert.rejects(release(workflow, options), /GitHub is unavailable/u);
   const tag = await remoteRef(project, "refs/tags/v1.0.0");
-  assert.equal(tag, built.state.artifact.commit);
+  assert.equal(tag, built.state.artifacts[0].commit);
   assert.equal(await remoteRef(project, "refs/heads/master"), built.state.releaseCommit);
 
   delete hosted.failure;
   const completed = await release(workflow, options);
-  assert.equal(completed.artifact.commit, tag);
+  assert.equal(completed.artifacts[0].commit, tag);
   assert.equal(hosted.creates, 1);
   assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), tag);
 

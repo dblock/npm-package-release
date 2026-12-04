@@ -25,7 +25,7 @@ test("release uses actual Git pushes, npm tests/lint, and exact archive consumer
   }));
   await assert.rejects(verify(fixture), /Invalid retained package name/u);
   await writeFile(join(fixture.artifacts, "release.json"), JSON.stringify({
-    ...again, artifact: { ...again.artifact, integrity: "corrupted metadata" },
+    ...again, artifacts: [{ ...again.artifacts[0], integrity: "corrupted metadata" }],
   }));
   await assert.rejects(verify(fixture), /Retained archive integrity mismatch/u);
 });
