@@ -79,6 +79,65 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
   await assert.rejects(new GitHubAction({ cwd: project.cwd }).read(), /without workspaces/u);
 });
 
+// Two actions in subdirectories, each bundled into its own dist/, as one repository can publish owner/example/coordinator@v1.
+const directories = {
+  ".gitignore": "node_modules\ncoordinator/dist\nworker/dist\n",
+  "action.yml": undefined,
+  "coordinator/action.yml": "name: Coordinator\nruns:\n  using: node24\n  main: dist/index.js\n",
+  "worker/action.yaml": "name: Worker\nruns:\n  using: node24\n  main: ./dist/index.js\n  post: dist/post.js\n",
+  "build.mjs": `import { mkdirSync, writeFileSync } from "node:fs";
+for (const name of ["coordinator", "worker"]) {
+  mkdirSync(name + "/dist", { recursive: true });
+  writeFileSync(name + "/dist/index.js", "console.log('" + name + "');\\n");
+}
+writeFileSync("worker/dist/post.js", "console.log('post');\\n");
+`,
+};
+
+async function directoriesProject(t, files = {}) {
+  const project = await actionProject(t, { files: { ...directories, "action.yml": "unused\n", ...files } });
+  await project.git("rm", "--quiet", "action.yml");
+  await project.commit("Remove root action");
+  return project;
+}
+
+test("a GitHub Action release ships several actions in subdirectories from one build commit", async (t) => {
+  const project = await directoriesProject(t);
+  const { workflow, hosted, checked } = actionWorkflow(project, {
+    project: { actions: ["coordinator", "worker"], output: ["coordinator/dist", "worker/dist"] },
+    entries: ["coordinator/dist/index.js", "worker/dist/index.js"],
+  });
+  const built = await prepare(workflow, project.options);
+  const result = await release(workflow, { ...project.options, env: built.runtime.env });
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(checked, ["coordinator", "worker", "coordinator", "worker"]);
+  const { commit } = result.artifact;
+  assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), commit);
+  assert.deepEqual((await project.git("diff", "--name-status", result.releaseCommit, commit)).trim().split("\n"),
+    ["A\tcoordinator/dist/index.js", "A\tworker/dist/index.js", "A\tworker/dist/post.js"]);
+  assert.deepEqual(readZip(hosted.assets.get("example-action-v1.0.0.zip")).map(({ path }) => path), [
+    "coordinator/action.yml", "coordinator/dist/index.js", "worker/action.yaml", "worker/dist/index.js", "worker/dist/post.js",
+  ]);
+  await assert.rejects(project.remoteFile("main", "coordinator/dist/index.js"));
+});
+
+test("GitHubAction rejects action directories without metadata or with entry points outside the build", async (t) => {
+  const project = { actions: ["coordinator", "worker"], output: ["coordinator/dist", "worker/dist"] };
+  for (const [files, error] of [
+    [{ "worker/action.yaml": undefined }, /exactly one action\.yml or action\.yaml in worker\./u],
+    [{ "worker/action.yml": "runs:\n  using: node24\n  main: dist/index.js\n" }, /exactly one action\.yml or action\.yaml in worker\./u],
+    [{ "worker/action.yaml": "runs:\n  using: node24\n  main: dist/missing.js\n" }, /entry point is not in the build output: worker\/dist\/missing\.js/u],
+  ]) {
+    const removed = Object.keys(files).filter((path) => files[path] === undefined);
+    const fixture = await directoriesProject(t, Object.fromEntries(Object.entries(files).filter(([, content]) => content !== undefined)));
+    for (const path of removed) await fixture.git("rm", "--quiet", path);
+    if (removed.length) await fixture.commit("Remove action metadata");
+    const { workflow } = actionWorkflow(fixture, { project });
+    await assert.rejects(prepare(workflow, fixture.options), error);
+    assert.equal((await fixture.git("tag", "--list")).trim(), "");
+  }
+});
+
 test("GitHub Action reruns reuse matching outputs and refuse conflicting builds", async (t) => {
   const project = await actionProject(t, { branch: "master" });
   const hosted = { release: null, assets: new Map(), failure: "GitHub is unavailable" };
@@ -144,14 +203,20 @@ test("GitHubAction options are validated and bound to each invocation", () => {
     [{ output: [] }, /nonempty array of paths/u], [{ output: "dist" }, /nonempty array of paths/u],
     [{ output: ["../dist"] }, /relative path/u], [{ output: ["dist", "dist"] }, /repeat or overlap/u],
     [{ output: ["dist", "dist/chunks"] }, /repeat or overlap/u], [{ output: ["action.yml"] }, /action metadata/u],
+    [{ actions: [] }, /nonempty array of directories/u], [{ actions: "." }, /nonempty array of directories/u],
+    [{ actions: ["../a"] }, /relative path/u], [{ actions: ["./a"] }, /relative path/u], [{ actions: ["a", "a"] }, /must not repeat/u],
+    [{ actions: ["a"], output: ["a"] }, /action metadata/u], [{ actions: ["a"], output: ["a/action.yaml"] }, /action metadata/u],
     [{ name: "../x" }, /filename-safe/u], [{ run: "git" }, /command function/u],
   ]) assert.throws(() => new GitHubAction(options), error);
   const defaults = new GitHubAction();
-  assert.deepEqual([defaults.build, defaults.output, defaults.cwd, defaults.run], [["npm", "run", "build"], ["dist"], process.cwd(), command]);
-  assert.ok(Object.isFrozen(defaults) && Object.isFrozen(defaults.output) && Object.isFrozen(defaults.build));
+  assert.deepEqual([defaults.build, defaults.output, defaults.actions, defaults.cwd, defaults.run],
+    [["npm", "run", "build"], ["dist"], ["."], process.cwd(), command]);
+  assert.ok(Object.isFrozen(defaults) && Object.isFrozen(defaults.output) && Object.isFrozen(defaults.build) && Object.isFrozen(defaults.actions));
   const run = async () => "";
-  const bound = new GitHubAction({ build: ["make"], output: ["dist", "lib"], name: "action" }).bind({ cwd: "/project", run, env: { A: "1" } });
-  assert.deepEqual([bound.build, bound.output, bound.name, bound.cwd, bound.run, bound.env.A], [["make"], ["dist", "lib"], "action", "/project", run, "1"]);
+  const bound = new GitHubAction({ build: ["make"], output: ["dist", "lib"], actions: ["a", "b"], name: "action" })
+    .bind({ cwd: "/project", run, env: { A: "1" } });
+  assert.deepEqual([bound.build, bound.output, bound.actions, bound.name, bound.cwd, bound.run, bound.env.A],
+    [["make"], ["dist", "lib"], ["a", "b"], "action", "/project", run, "1"]);
   assert.equal(defaults.filename({ name: "@owner/example", version: "1.0.0" }), "owner-example-v1.0.0.zip");
   assert.throws(() => defaults.filename({ name: "example", version: "1.0" }), /numeric/u);
   assert.throws(() => new SemanticReleaseWorkflow({ project: defaults, publisher: null }), /does not support GitHubAction/u);

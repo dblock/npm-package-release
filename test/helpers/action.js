@@ -70,7 +70,9 @@ export function actionWorkflow(project, settings = {}) {
       host: new GitHubReleaseHost(run, "owner/example"),
       validator: new HookValidator({
         async validateArtifact({ consumer, run: execute }) {
-          checked.push((await execute(process.execPath, ["dist/index.js"], { cwd: consumer })).trim());
+          for (const entry of settings.entries || ["dist/index.js"]) {
+            checked.push((await execute(process.execPath, [entry], { cwd: consumer })).trim());
+          }
         },
       }),
     }),

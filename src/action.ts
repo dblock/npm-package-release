@@ -18,6 +18,7 @@ import type {
 export interface GitHubActionOptions {
   readonly build?: readonly string[];
   readonly output?: readonly string[];
+  readonly actions?: readonly string[];
   readonly name?: string;
   readonly cwd?: string;
   readonly run?: Command;
@@ -27,7 +28,7 @@ export interface GitHubActionOptions {
 /** The build commit of a GitHub Action release and the action files it ships. */
 export interface ActionBuild {
   readonly commit: string;
-  readonly metadata: string;
+  readonly metadata: readonly string[];
   readonly entries: readonly ZipEntry[];
   readonly epoch: number;
 }
@@ -60,16 +61,22 @@ function within(path: string, output: readonly string[]): boolean {
   return output.some((directory) => path === directory || path.startsWith(`${directory}/`));
 }
 
+/** Join a path inside an action directory to the directory, where `.` is the repository root. */
+function inDirectory(directory: string, path: string): string {
+  return directory === "." ? path : `${directory}/${path}`;
+}
+
 export class GitHubAction implements PackageProject {
   readonly build: readonly string[];
   readonly output: readonly string[];
+  readonly actions: readonly string[];
   readonly name?: string;
   readonly cwd: string;
   readonly run: Command;
   readonly env: Environment;
 
   constructor({
-    build = ["npm", "run", "build"], output = ["dist"], name, cwd, run = command, env = process.env,
+    build = ["npm", "run", "build"], output = ["dist"], actions = ["."], name, cwd, run = command, env = process.env,
   }: GitHubActionOptions = {}) {
     if (!Array.isArray(build) || !build[0] || !build.every((part) => typeof part === "string")) {
       throw new Error("GitHubAction build must be a nonempty array of program and argument strings.");
@@ -79,13 +86,19 @@ export class GitHubAction implements PackageProject {
     if (new Set(paths).size !== paths.length || paths.some((path) => within(path, paths.filter((other) => other !== path)))) {
       throw new Error("GitHubAction output paths must not repeat or overlap.");
     }
-    if (paths.some((path) => METADATA.includes(path))) throw new Error("GitHubAction output must not include action metadata.");
+    if (!Array.isArray(actions) || !actions.length) throw new Error("GitHubAction actions must be a nonempty array of directories.");
+    const directories = actions.map((directory) => directory === "." ? directory : relativePath(directory, "GitHubAction actions"));
+    if (new Set(directories).size !== directories.length) throw new Error("GitHubAction actions must not repeat.");
+    if (directories.some((directory) => METADATA.some((file) => within(inDirectory(directory, file), paths)))) {
+      throw new Error("GitHubAction output must not include action metadata.");
+    }
     if (name !== undefined && (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name))) {
       throw new Error("GitHubAction name must be a filename-safe string.");
     }
     if (typeof run !== "function") throw new Error("GitHubAction run must be a command function.");
     this.build = Object.freeze([...build]);
     this.output = Object.freeze(paths);
+    this.actions = Object.freeze(directories);
     this.name = name;
     this.cwd = cwd ?? process.cwd();
     this.run = run;
@@ -94,7 +107,7 @@ export class GitHubAction implements PackageProject {
   }
 
   bind({ cwd, run, env }: ProjectContext): GitHubAction {
-    return new GitHubAction({ build: this.build, output: this.output, name: this.name, cwd, run, env });
+    return new GitHubAction({ build: this.build, output: this.output, actions: this.actions, name: this.name, cwd, run, env });
   }
 
   filename(identity: ReleaseIdentity): string {
@@ -121,10 +134,21 @@ export class GitHubAction implements PackageProject {
     return this.run("git", args, { cwd: this.cwd, ...options });
   }
 
-  private async metadata(head: string): Promise<string> {
-    const found = (await this.git(["ls-tree", "--name-only", head, "--", ...METADATA])).trim().split(/\r?\n/u).filter(Boolean);
-    if (found.length !== 1) throw new Error("A GitHub Action release commit must contain exactly one action.yml or action.yaml.");
-    return found[0];
+  /** Return the metadata file of each action directory and the entry points it declares, relative to the repository. */
+  private async metadata(head: string): Promise<{ files: string[]; entryPoints: string[] }> {
+    const files: string[] = [];
+    const entryPoints: string[] = [];
+    for (const directory of this.actions) {
+      const candidates = METADATA.map((file) => inDirectory(directory, file));
+      const found = (await this.git(["ls-tree", "--name-only", head, "--", ...candidates])).trim().split(/\r?\n/u).filter(Boolean);
+      if (found.length !== 1) {
+        throw new Error(`A GitHub Action release commit must contain exactly one action.yml or action.yaml${
+          directory === "." ? "" : ` in ${directory}`}.`);
+      }
+      files.push(found[0]);
+      for (const path of actionEntryPoints(await this.git(["show", `${head}:${found[0]}`]))) entryPoints.push(inDirectory(directory, path));
+    }
+    return { files, entryPoints };
   }
 
   /**
@@ -134,8 +158,7 @@ export class GitHubAction implements PackageProject {
    */
   async commit(version: string): Promise<ActionBuild> {
     const head = (await this.git(["rev-parse", "HEAD"])).trim();
-    const metadata = await this.metadata(head);
-    const entryPoints = actionEntryPoints(await this.git(["show", `${head}:${metadata}`]));
+    const { files: metadata, entryPoints } = await this.metadata(head);
     for (const path of this.output) {
       if ((await this.git(["ls-tree", "-r", "--name-only", head, "--", path])).trim()) {
         throw new Error(`GitHubAction output must be ignored and untracked; the release commit contains ${path}.`);
@@ -151,12 +174,12 @@ export class GitHubAction implements PackageProject {
         }
       }
       const tree = (await this.git(["write-tree"], index)).trim();
-      const listed = (await this.git(["ls-tree", "-r", "-z", "--full-tree", tree, "--", metadata, ...this.output]))
+      const listed = (await this.git(["ls-tree", "-r", "-z", "--full-tree", tree, "--", ...metadata, ...this.output]))
         .split("\0").filter(Boolean).map((line) => {
           const [mode, type, object] = line.slice(0, line.indexOf("\t")).split(" ");
           return { mode, type, object, path: line.slice(line.indexOf("\t") + 1) };
         });
-      const files = listed.filter(({ path }) => path !== metadata);
+      const files = listed.filter(({ path }) => !metadata.includes(path));
       if (!files.length) throw new Error(`GitHubAction build produced no files in ${this.output.join(", ")}.`);
       for (const { mode, type, path } of listed) {
         if (type !== "blob" || !["100644", "100755"].includes(mode)) {
@@ -182,7 +205,7 @@ export class GitHubAction implements PackageProject {
         entries.push(Object.freeze({ path, content: await readFile(blob) }));
       }
       entries.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
-      return Object.freeze({ commit, metadata, entries: Object.freeze(entries), epoch: Number(time) });
+      return Object.freeze({ commit, metadata: Object.freeze(metadata), entries: Object.freeze(entries), epoch: Number(time) });
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }

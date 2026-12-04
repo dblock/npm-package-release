@@ -207,9 +207,11 @@ new ZipArchive().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Pack
 new ZipArchive({ build: "npm run build" });
 new ReleaseWorkflow({ project: new GitHubAction({ build: ["npm", "run", "build"], output: ["dist"], name: "example-action" }), publisher: null });
 new GitHubAction().bind({ cwd: ".", run: async () => "", env: {} }) satisfies PackageProject;
+new GitHubAction({ actions: ["coordinator", "worker"], output: ["coordinator/dist", "worker/dist"] }).actions satisfies readonly string[];
 export async function actionContracts(action: GitHubAction, artifact: BuiltRelease["state"]["artifact"]) {
   const build = await action.commit("1.0.0");
   build.commit satisfies string;
+  build.metadata satisfies readonly string[];
   artifact.commit satisfies string | undefined;
   actionEntryPoints("runs:\n  using: node24\n  main: dist/index.js\n") satisfies string[];
   buildCommitMessage("1.0.0") satisfies string;
