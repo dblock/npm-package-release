@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import test from "node:test";
-import { prepare, release, InitializeRelease, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
+import { prepare, release, InitializeRelease, PatchDevelopment, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
 const manifestVersion = /"version": "(?<version>\d+\.\d+\.\d+)"/u;
@@ -59,7 +59,7 @@ test("version references follow both commits and release references pin the rele
 test("semantic workflows update version references in release and next-development commits", async (t) => {
   const fixture = await referencesFixture(t);
   const result = await new SemanticReleaseWorkflow({
-    nextDevelopment: true, verifier: fixture.config.verifier, validator: fixture.config.validator, ...references,
+    development: new PatchDevelopment(), verifier: fixture.config.verifier, validator: fixture.config.validator, ...references,
   }).run({ ...fixture, version: "1.0.0" });
   assert.equal(result.verification, "verified");
   assert.match(await fixture.git("show", "v1.0.0:public/manifest.json"), /"version": "1\.0\.0"/u);

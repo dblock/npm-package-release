@@ -27,7 +27,7 @@ The semantic workflow analyzes commits before preparing project files, generates
 | Other commits | No release on their own. |
 | Explicit `--version X.Y.Z` | Overrides selection, including otherwise ineligible history, but must exceed the baseline. |
 | No eligible commits and no override | Fail before project edits or publication, not a successful skip. |
-| Next-development commit | Disabled; opt in with `nextDevelopment: true`. |
+| Next-development commit | Disabled; opt in with `development: new PatchDevelopment()`. |
 
 Recognized headers use `type(scope): subject` or `type(scope)!: subject`; scope is optional. Multiline breaking footers contribute notes. A revert with `This reverts commit SHA.` cancels its original when both occur in the analyzed range; a revert of that revert restores the original effect. Ambiguous abbreviated SHAs fail. A revert whose original predates the baseline remains a patch change.
 
@@ -45,7 +45,7 @@ A matching existing version section is reused without rewriting or changing its 
 
 ```js
 import {
-  SemanticReleaseWorkflow, ConventionalCommits, SemanticVersionSelector,
+  PatchDevelopment, SemanticReleaseWorkflow, ConventionalCommits, SemanticVersionSelector,
 } from "npm-package-release";
 
 class ProjectAnalyzer extends ConventionalCommits {
@@ -58,7 +58,7 @@ class ProjectAnalyzer extends ConventionalCommits {
 }
 
 export default new SemanticReleaseWorkflow({
-  nextDevelopment: true,
+  development: new PatchDevelopment(),
   analyzer: new ProjectAnalyzer(),
   selector: new SemanticVersionSelector("0.1.0"),
 });
@@ -75,7 +75,7 @@ Rules match optional `type`, `scope`, and `subject` string patterns and `breakin
 
 Implement these interfaces directly in TypeScript or supply structurally compatible JavaScript classes; inheritance is optional. History returns `SemanticHistoryData` with an optional baseline and readonly `SemanticCommit` records. The analyzer selects a `ReleaseType` or `null`; the selector receives `SemanticSelection`; the notes generator receives commits. `SemanticRelease(services).analyze(head, explicitVersion?)` exposes analysis without running the release workflow and returns an immutable `SemanticDecision`, including non-releasable decisions.
 
-`SemanticReleaseWorkflow(options)` accepts release and semantic service instances directly alongside runtime settings. The default history is scoped to each invocation's command, environment, directory, and remote; an injected history owns its own scoping. A custom `Changelog` must return the captured generated notes, or preparation fails before validation/commit. The ordinary `VersionPolicy` still selects the planned next version, but cannot change the captured release version.
+`SemanticReleaseWorkflow(options)` accepts release and semantic service instances directly alongside runtime settings. The default history is scoped to each invocation's command, environment, directory, and remote; an injected history owns its own scoping. A custom `Changelog` must return the captured generated notes, or preparation fails before validation/commit. The ordinary `VersionPolicy` cannot change the captured release version.
 
 For custom step composition, order `AnalyzeSemanticRelease` before `InitializeSemanticRelease`, then `PrepareRelease`, `ValidateSemanticDecision`, and the ordinary validation/commit/build steps. `AnalyzedReleaseOptions` carries the decision into initialization; the public declarations reject initialization without that record. Custom steps and services own any guarantees they bypass.
 
@@ -85,6 +85,6 @@ The decision captures the source SHA, baseline, full commit messages, release ty
 
 Actions saves the decision in a private runner-temporary file for this invocation and transports its path and original source inputs through the execution provider. The publication phase consumes the same bound decision without rerunning the analyzer, selector, or notes generator against its newly created tag. A new dispatch performs fresh analysis from its current checkout; downloaded artifacts never restore analysis or workflow policy. Keep invocation files private because they contain full commit messages.
 
-With the default disabled next-development policy, hosting is followed directly by verification, the manifest stays at the released version, `nextCommit` is absent, and the final diagnostic phase is `hosted`. The required `nextVersion` field still describes a planned version, not an executed step. With `nextDevelopment: true`, the normal next edits, validation, commit, push, and reconciliation apply; the generated changelog remains unchanged during that development step.
+With the default `development: null`, hosting is followed directly by verification, the manifest stays at the released version, `nextVersion` and `nextCommit` are absent, and the final diagnostic phase is `hosted`; construction rejects a `next` hook, which would never run. With a development policy such as `new PatchDevelopment()`, the normal next edits, validation, commit, push, and reconciliation apply; the generated changelog remains unchanged during that development step.
 
 See [Recovery and Reconciliation](recovery.md) for artifact preservation and recovery limits, [Composable Workflows](workflows.md) for base steps, and [Execution Providers and Contexts](execution.md) for lifecycle reporting. Native workspaces, prerelease channels, and alternate registries/hosts remain outside the built-in scope.

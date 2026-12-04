@@ -41,10 +41,10 @@ export async function checkSemanticRelease(t, api) {
     hooks = hooks.before(stage, new SemanticHook()).after(stage, new SemanticHook());
   }
   const config = {
-    verifier: fixture.config.verifier, prepare: fixture.config.prepare,
-    next: fixture.config.next, validator: fixture.config.validator,
+    verifier: fixture.config.verifier, prepare: fixture.config.prepare, validator: fixture.config.validator,
     hooks, host: null,
   };
+  assert.throws(() => new api.SemanticReleaseWorkflow({ ...config, next: fixture.config.next }), /next hook needs a development policy/u);
   const workflow = new api.SemanticReleaseWorkflow(config);
   const built = await api.prepare(workflow, fixture);
   assert.deepEqual(hookEvents, [
@@ -58,7 +58,7 @@ export async function checkSemanticRelease(t, api) {
   assert.equal(decision.head, source);
   assert.equal(decision.lastRelease.tag, "v0.4.0");
   assert.equal(decision.lastRelease.commit, initial);
-  assert.equal(built.state.semantic.nextDevelopment, false);
+  assert.equal(built.state.nextVersion, undefined);
   assert.equal(decision.commits.length, 1);
   assert.match(decision.notes, /### Features/u);
   assert.match(decision.notes, /\\\*typed\\\*/u);

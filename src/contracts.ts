@@ -41,7 +41,8 @@ export type Verification = "verified" | "unverified";
 export interface ReleaseState extends ReleaseIdentity {
   readonly semantic?: SemanticPlan;
   readonly previousVersion: string;
-  readonly nextVersion: string;
+  /** The next development version, absent when the release has no development policy. */
+  readonly nextVersion?: string;
   readonly date: string;
   readonly timezone: string;
   readonly branch: string;
@@ -152,7 +153,11 @@ export interface Changelog {
   next(identity: { readonly version: string; readonly releasedVersion: string; readonly cwd?: string }): Promise<void>;
 }
 export interface VersionPolicy {
-  select(current: string, requested?: string): { readonly version: string; readonly nextVersion: string };
+  select(current: string, requested?: string): { readonly version: string };
+}
+export interface DevelopmentPolicy {
+  /** The development version that follows a release, committed after the release. */
+  next(version: string): string;
 }
 export interface ReleaseHost {
   create(release: ReleaseIdentity, artifact: { readonly archive: string; readonly notes: string }): Promise<void>;
@@ -180,6 +185,8 @@ export interface ReleaseServices {
   readonly publisher: PackagePublisher | null;
   readonly changelog: Changelog | null;
   readonly versions: VersionPolicy;
+  /** Prepares the next development version after a release; `null` releases without one. */
+  readonly development?: DevelopmentPolicy | null;
   readonly host: ReleaseHost | null;
   readonly validator: ReleaseValidator;
   readonly store: ReleaseStore;

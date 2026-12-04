@@ -78,7 +78,8 @@ Use [Lifecycle Hooks](hooks.md) to add ordered before/after behavior to either s
 | `project` | `PackageProject` | `NpmPackage`, including manifest/lockfile updates, packing, strict consumers, and archive checks; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; or [`GitHubAction`](usage.md#github-actions-releases) for a reproducible build commit tagged on top of the release commit. A project's artifact may set `commit` to the commit the release tag points at. An optional `bind({ cwd, run, env })` returns a project for each invocation. |
 | `publisher` | `PackagePublisher` | `NpmPackage`, including registry lookup, checksum reconciliation, and exact-archive publication, or `null` for [releases without a registry](usage.md#releases-without-a-registry). |
 | `changelog` | `Changelog` | `KeepAChangelog`; choose `IntrideaChangelog` or a custom class, or `null` to skip built-in notes. |
-| `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested/current version and the next patch. |
+| `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested or current version. |
+| `development` | `DevelopmentPolicy` | `PatchDevelopment`, choosing the next patch as the development version, or `null` to release without a next-development commit; `SemanticReleaseWorkflow` defaults to `null`. |
 | `host` | `ReleaseHost` | `GitHubReleaseHost`, or `null` to skip hosting. |
 | `validator` | `ReleaseValidator` | `HookValidator`, adapting validation hooks or running npm tests/lint. |
 | `store` | `ReleaseStore` | `DirectoryReleaseStore`, creating a recovery directory and atomically replacing diagnostic JSON. |
@@ -89,18 +90,17 @@ For example, replace next-version selection with a class instead of changing the
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
 
-class NextMinorVersion {
-  select(current, requested) {
-    const version = requested?.trim() || current;
+class NextMinorDevelopment {
+  next(version) {
     const [major, minor] = version.split(".").map(Number);
-    return { version, nextVersion: `${major}.${minor + 1}.0` };
+    return `${major}.${minor + 1}.0`;
   }
 }
 
-export default new ReleaseWorkflow({ versions: new NextMinorVersion() });
+export default new ReleaseWorkflow({ development: new NextMinorDevelopment() });
 ```
 
-For TypeScript, implement `VersionPolicy`; use `Changelog`, `ReleaseHost`, or another public interface for other services. An explicitly supplied host replaces GitHub-specific construction, including GitHub repository inference. Publisher injection is independent of package building, and the default registry verifier uses that publisher. With `publisher: null`, `runtime.services.publisher` and `runtime.services.verifier` are `null`; custom steps must handle both. Existing npm-specific validation remains in `NpmPackage`; alternative behavior requires the corresponding custom classes, not merely a different URL.
+For TypeScript, implement `DevelopmentPolicy`; use `Changelog`, `ReleaseHost`, or another public interface for other services. An explicitly supplied host replaces GitHub-specific construction, including GitHub repository inference. Publisher injection is independent of package building, and the default registry verifier uses that publisher. With `publisher: null`, `runtime.services.publisher` and `runtime.services.verifier` are `null`; custom steps must handle both. Existing npm-specific validation remains in `NpmPackage`; alternative behavior requires the corresponding custom classes, not merely a different URL.
 
 Repository adapters implement `commitRelease(version, tree)` and `commitNext(version, tree)` for release-specific reconciliation, alongside ordinary `commit(message, tree)`. `Git` generates standard messages inside the named operations; message text never selects the reconciliation path. All three operations reject files or index entries that differ from the prepared tree. See [Upgrading](../UPGRADING.md) for adapter migration and existing-output safeguards.
 
@@ -108,7 +108,7 @@ Repository adapters implement `commitRelease(version, tree)` and `commitNext(ver
 
 The default workflow preserves clean-checkout, trusted-index, release identity, reproducible-build, strict-consumer, conflicting-output, archive-integrity, atomic-push, and recovery guarantees. It creates hosting and next-development metadata before bounded registry visibility checks. A timeout is unverified, not permission to republish.
 
-Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. `MoveFloatingTags` accepts and returns a hosted record; the standard workflows add it after `CreateHostedRelease` only when `floatingTags` is configured. Publication cannot be composed immediately after preparation. Type contracts describe data dependencies; they do not prove that arbitrary trusted classes validated an archive, preserved identity, or published safely. A custom workflow explicitly owns any guarantees it bypasses. This is sequential composition, not a parallel job scheduler or an automatic recovery engine.
+Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. `MoveFloatingTags` accepts and returns a hosted record; the standard workflows add it after `CreateHostedRelease` only when `floatingTags` is configured, and add `PrepareNextVersion` only when `development` is not `null`. Publication cannot be composed immediately after preparation. Type contracts describe data dependencies; they do not prove that arbitrary trusted classes validated an archive, preserved identity, or published safely. A custom workflow explicitly owns any guarantees it bypasses. This is sequential composition, not a parallel job scheduler or an automatic recovery engine.
 
 `ReleaseObserver` logs step starts, persists `activeStep` while a step runs, clears it on successful completion, and records the failing step identifier and error against the last persisted release phase. Next-development failures mark verification failed even when the last phase is still `hosted`. Use it when composing built-in release steps. The generic runner stops on the first failure, never retries a step, and preserves the original error if failure reporting also fails. Custom observers implement `WorkflowObserver` with optional `started`, `completed`, `failed`, and whole-workflow `succeeded` callbacks. Events include frozen execution metadata; step events also include input and output/error as applicable. Per-run observers supplement the workflow observer rather than disabling failure persistence.
 

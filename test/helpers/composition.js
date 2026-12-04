@@ -51,10 +51,9 @@ export async function checkComposition(t, api) {
     }
   }
   class NextMinor {
-    select(current, requested) {
-      const version = requested || current;
+    next(version) {
       const [major, minor] = version.split(".").map(Number);
-      return { version, nextVersion: `${major}.${minor + 1}.0` };
+      return `${major}.${minor + 1}.0`;
     }
   }
   class ProjectChecks {
@@ -122,7 +121,7 @@ export async function checkComposition(t, api) {
   const workflow = api.Workflow.start(new api.ReleaseObserver())
     .then(new api.InitializeRelease({
       ...fixture.config,
-      changelog: new ProjectNotes(), versions: new NextMinor(),
+      changelog: new ProjectNotes(), development: new NextMinor(),
       validator: new ProjectChecks(), host: new ProjectHost(), publisher, repository,
       verifier: new api.RegistryVisibility(publisher, { attempts: 3, delay: 0 }),
     }))

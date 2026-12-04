@@ -149,7 +149,7 @@ export async function staged(options: ReleaseOptions) {
   built.state.artifacts[0].integrity satisfies string;
   return release(workflow, { ...options, env: built.runtime.env });
 }
-export const semantic = new SemanticReleaseWorkflow({ nextDevelopment: false });
+export const semantic = new SemanticReleaseWorkflow({ development: null });
 export function generated(decision: import("npm-package-release").SemanticDecision) {
   const changelog: import("npm-package-release").Changelog = new GeneratedChangelog(decision, "docs/HISTORY.md");
   // @ts-expect-error Generated changelog paths must be strings.

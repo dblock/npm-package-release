@@ -3,6 +3,7 @@ import console from "node:console";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { gt, valid } from "semver";
 import { command, numericVersion } from "./command.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
@@ -16,10 +17,10 @@ import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import {
   DirectoryReleaseStore, GitHubReleaseHost, HookValidator, KeepAChangelog, NumericPatchVersions,
-  packageArchive, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
+  packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Command, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
+  Artifact, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
@@ -61,7 +62,7 @@ export class ReleaseRuntime {
     return Object.freeze({
       execution,
       cwd: this.cwd,
-      version: phase === "next" ? this.identity.nextVersion : this.identity.version,
+      version: phase === "next" ? this.identity.nextVersion ?? this.identity.version : this.identity.version,
       releasedVersion: this.identity.version, previousVersion: this.identity.previousVersion,
       date: this.identity.date, phase,
       run: scopedCommand(this.cwd, this.run, this.identity.timezone, phase, this.env),
@@ -145,6 +146,22 @@ function validateConfig(config: ReleaseConfig): void {
   validateDestinations(config);
   referenceOptions(config);
   floatingTagOptions(config);
+  developmentOptions(config);
+}
+
+export function developmentOptions(config: ReleaseConfig,
+  fallback: DevelopmentPolicy | null = new PatchDevelopment()): { readonly development: DevelopmentPolicy | null } {
+  if (config && typeof config === "object" && Object.hasOwn(config, "nextDevelopment")) {
+    throw new Error("nextDevelopment was replaced by development: pass new PatchDevelopment(), or null.");
+  }
+  const development = config?.development === undefined ? fallback : config.development;
+  if (development !== null && (typeof development !== "object" || typeof development.next !== "function")) {
+    throw new Error("development must implement next, or be null.");
+  }
+  if (development === null && config?.next !== undefined) {
+    throw new Error("The next hook needs a development policy; configure development.");
+  }
+  return { development };
 }
 
 export function floatingTagOptions(config: ReleaseConfig): Pick<ReleaseConfig, "floatingTags"> {
@@ -233,7 +250,7 @@ function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManif
 }
 
 function releaseServices(config: ReleaseConfig,
-  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "store" | "host"> &
+  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host"> &
     { readonly projects: readonly PackageProject[] }): ReleaseServices {
   return Object.freeze({
     ...core,
@@ -296,7 +313,16 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const repository = await this.repository(cwd, execute, provider, env);
     const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
     const versions = config.versions || new NumericPatchVersions();
-    const { version, nextVersion } = versions.select(manifest.version, options.version);
+    const selected = versions.select(manifest.version, options.version);
+    if (Object.hasOwn(selected, "nextVersion")) {
+      throw new Error("VersionPolicy selects only the release version; choose the next version with development.");
+    }
+    const { version } = selected;
+    const { development } = developmentOptions(config);
+    const nextVersion = development?.next(version);
+    if (nextVersion !== undefined && (typeof nextVersion !== "string" || !valid(nextVersion) || !gt(nextVersion, version))) {
+      throw new Error("The next development version must be a version after the release.");
+    }
     await repository.current(repository.initialCommit, version);
     const captured = await this.capture(execute, provider, env, repository.initialCommit, manifest.version, date);
     env = captured.env;
@@ -311,13 +337,13 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     }
     const store = config.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, options.artifacts));
     const state = snapshot({
-      name: manifest.name, version, previousVersion, nextVersion,
+      name: manifest.name, version, previousVersion, ...(nextVersion === undefined ? {} : { nextVersion }),
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
       verificationOptions: verification, ...(publisher ? {} : { registry: false as const }), phase: "started",
     });
     await store.initialize(state);
     const services = releaseServices(config, {
-      repository, projects: bindProjects(config, { cwd, run: execute, env }, npm), publisher, versions, store, host,
+      repository, projects: bindProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host,
     });
     const runtime = new ReleaseRuntime(config, cwd, run, log, env, services, state, provider, lifecycleFor(options));
     return Object.freeze({ kind: "initialized", runtime, state, release: runtime.description() });
@@ -506,13 +532,15 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
   async run(input: HostedRelease | PushedRelease, execution?: ExecutionContext): Promise<NextRelease> {
     const { runtime, state, release } = input;
     const { project, repository, changelog, validator, store } = runtime.services;
-    if (![state.version, state.nextVersion].includes((await project.read()).version)) {
+    const { nextVersion } = state;
+    if (nextVersion === undefined) throw new Error("No next development version; configure development.");
+    if (![state.version, nextVersion].includes((await project.read()).version)) {
       throw new Error("Refusing to rewind a later development version.");
     }
-    const existing = await repository.nextIteration(state.releaseCommit, state.nextVersion);
+    const existing = await repository.nextIteration(state.releaseCommit, nextVersion);
     let nextCommit: string;
     if (existing) {
-      if ((await project.read()).version !== state.nextVersion) throw new Error("Existing development version differs.");
+      if ((await project.read()).version !== nextVersion) throw new Error("Existing development version differs.");
       await project.lockfile(await project.read());
       await validator.validate(runtime.hook("next", execution));
       await repository.unchanged(existing.tree);
@@ -521,16 +549,16 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
       const nextTree = await repository.stage(async () => {
         const context = runtime.hook("next", execution);
         await runtime.lifecycle?.invoke("next", "before", context, context.execution);
-        await project.setVersion(state.nextVersion);
-        await updateVersionReferences(runtime, "next", state.nextVersion, execution);
-        await changelog?.next({ version: state.nextVersion, releasedVersion: state.version, cwd: runtime.cwd });
+        await project.setVersion(nextVersion);
+        await updateVersionReferences(runtime, "next", nextVersion, execution);
+        await changelog?.next({ version: nextVersion, releasedVersion: state.version, cwd: runtime.cwd });
         await runtime.config.next?.(runtime.hook("next", execution));
         await runtime.lifecycle?.invoke("next", "after", context, context.execution);
-        if ((await project.read()).version !== state.nextVersion) throw new Error("Next hook changed the development version.");
+        if ((await project.read()).version !== nextVersion) throw new Error("Next hook changed the development version.");
         await project.lockfile(await project.read());
       });
       await validator.validate(runtime.hook("next", execution));
-      nextCommit = await repository.commitNext(state.nextVersion, nextTree);
+      nextCommit = await repository.commitNext(nextVersion, nextTree);
     }
     const updated = snapshot({ ...state, nextCommit, activeStep: this.id });
     await store.save(updated);

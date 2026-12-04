@@ -144,7 +144,7 @@ if (args[0] === "api") {
     assert.match(env.SOURCE_DATE_EPOCH, /^\d+$/u);
     if (semantic) {
       assert.equal(prepared.semantic.decision.version, releasedVersion);
-      assert.equal(prepared.semantic.nextDevelopment, false);
+      assert.equal(prepared.nextVersion, undefined);
       assert.equal(JSON.parse(await readFile(env.NPR_STATE_FILE, "utf8")).analysis.version, releasedVersion);
     }
     const output = await command("bash", ["-euo", "pipefail", "-c", steps[publicationStep].run], { cwd: fixture.cwd, env });

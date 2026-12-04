@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import * as api from "../dist/index.js";
 import { command } from "../dist/command.js";
+import { semanticPlan } from "../dist/semantic.js";
 import { checkGeneratedChangelog, checkSemanticRelease } from "./helpers/semantic.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
@@ -112,13 +113,14 @@ test("generated changelogs preserve history, resolve paths, and reject conflicti
 test("explicit semantic releases can opt into a next-development commit", async (t) => {
   const fixture = await releaseFixture(t);
   const workflow = new api.SemanticReleaseWorkflow({
-    nextDevelopment: true, verifier: fixture.config.verifier,
+    development: new api.PatchDevelopment(), verifier: fixture.config.verifier,
     next: fixture.config.next, validator: fixture.config.validator,
   });
   const result = await workflow.run({ ...fixture, version: "2.3.4" });
   assert.equal(result.verification, "verified");
   assert.equal(result.semantic.decision.explicitVersion, "2.3.4");
   assert.equal(result.semantic.decision.releaseType, null);
+  assert.equal(result.nextVersion, "2.3.5");
   assert.equal(JSON.parse(await readFile(join(fixture.cwd, "package.json"), "utf8")).version, "2.3.5");
   assert.equal(fixture.events.filter((event) => event === "next").length, 1);
 });
@@ -141,12 +143,16 @@ test("ineligible, shallow, and stale semantic inputs fail before project edits o
   await assert.rejects(history.read(initial), /shallow/u);
   await assert.rejects(history.read("invalid"), /captured commit/u);
   const analyzed = await new api.AnalyzeSemanticRelease().run({ ...fixture, version: "1.2.3" });
+  for (const nextDevelopment of [true, false]) {
+    assert.deepEqual(Object.keys(semanticPlan({ decision: analyzed.analysis, nextDevelopment })), ["decision"]);
+  }
+  assert.throws(() => semanticPlan({ decision: analyzed.analysis, nextDevelopment: "yes" }), /Invalid semantic workflow policy\./u);
+  assert.throws(() => semanticPlan(null), /Invalid semantic workflow policy\./u);
   await writeFile(join(fixture.cwd, "later.txt"), "Later work\n");
   await fixture.git("add", ".");
   await fixture.git("commit", "-m", "fix: later commit");
   await fixture.git("push", "origin", "master");
   await assert.rejects(new api.InitializeSemanticRelease().run(analyzed), /another commit/u);
-  await assert.rejects(new api.AnalyzeSemanticRelease({ nextDevelopment: "yes" }).run(fixture), /boolean/u);
   class AlteredNotes {
     async release() { return "Notes outside the captured decision"; }
     async next() {}

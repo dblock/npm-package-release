@@ -12,7 +12,7 @@ import { semanticPlan } from "./semantic.js";
 import type {
   Artifact, ArtifactContext, Changelog, ChangelogFormat, Command, HookContext, Log, PackagePublisher,
   RegistryVerifier, ReleaseHost, ReleaseIdentity, ReleaseState, ReleaseStore,
-  ReleaseValidator, ValidationHooks, Verification, VerificationOptions, VersionPolicy,
+  ReleaseValidator, ValidationHooks, Verification, VerificationOptions, VersionPolicy, DevelopmentPolicy,
 } from "./contracts.js";
 
 export function verificationOptions(options: Partial<VerificationOptions> = {}): VerificationOptions {
@@ -54,9 +54,15 @@ export class NumericPatchVersions implements VersionPolicy {
   select(current: string, requested?: string) {
     const version = numericVersion(requested?.trim() || current);
     if (!valid(version)) throw new Error("Invalid semantic version.");
-    const nextVersion = inc(version, "patch");
+    return Object.freeze({ version });
+  }
+}
+
+export class PatchDevelopment implements DevelopmentPolicy {
+  next(version: string): string {
+    const nextVersion = valid(version) && inc(version, "patch");
     if (!nextVersion) throw new Error("Cannot increment the selected version.");
-    return Object.freeze({ version, nextVersion });
+    return nextVersion;
   }
 }
 

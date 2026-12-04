@@ -211,9 +211,10 @@ Replace `example` with the package's public API and check its actual behavior. T
 | `floatingTags` | None | `["major", "minor"]` or `["major"]` moves `vX` and `vX.Y`, or only `vX`, to each release; see [Floating Tags](#floating-tags). |
 | `prepare` | No additional edits | Trusted release edits after version/changelog preparation. |
 | `validator` | `new HookValidator()` | A `ReleaseValidator` instance. `HookValidator({ validate, validateArtifact })` adapts optional checks; default validation runs npm tests/lint for release and next-development files. |
-| `next` | No additional edits | Trusted next-development edits after the patch increment. |
+| `next` | No additional edits | Trusted next-development edits after the version increment. Requires a `development` policy. |
 | `verifier` | `RegistryVisibility` | A `RegistryVerifier` instance. `new RegistryVisibility(publisher, { attempts: 6, delay: 10000 })` configures bounded lookups; at most 60 attempts and delay up to 60000 milliseconds. Omit it, or pass `null`, when `publisher` is `null`. |
-| `versions` | `NumericPatchVersions` | A `VersionPolicy` instance selecting the release and next-development versions. |
+| `versions` | `NumericPatchVersions` | A `VersionPolicy` instance selecting the release version. |
+| `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` instance choosing the next development version, committed after the release; `null` releases without a next-development commit. `SemanticReleaseWorkflow` defaults to `null`. |
 | `project`, `publisher`, `store` | Built-in npm project/publisher and directory store | Instances implementing the [service contracts](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together with one version, in build order; see [Several Projects](#several-projects). Set `project` or `projects`, not both. |
 | `provider` | Scoped local/GitHub detection | An `ExecutionProvider` instance; per-run selection takes precedence. |

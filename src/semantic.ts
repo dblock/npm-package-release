@@ -97,13 +97,13 @@ export class SemanticDecision implements SemanticDecisionData {
 
 export interface SemanticPlan {
   readonly decision: SemanticDecision;
-  readonly nextDevelopment: boolean;
 }
-export function semanticPlan(data: SemanticPlan): SemanticPlan {
-  if (!data || typeof data.nextDevelopment !== "boolean") throw new Error("Invalid semantic workflow policy.");
+/** Reads a plan; plans before `development` also recorded a `nextDevelopment` boolean, which is dropped. */
+export function semanticPlan(data: SemanticPlan & { readonly nextDevelopment?: unknown }): SemanticPlan {
+  if (!data || typeof data !== "object" ||
+    (data.nextDevelopment !== undefined && typeof data.nextDevelopment !== "boolean")) throw new Error("Invalid semantic workflow policy.");
   return Object.freeze({
     decision: data.decision instanceof SemanticDecision ? data.decision : new SemanticDecision(data.decision),
-    nextDevelopment: data.nextDevelopment,
   });
 }
 

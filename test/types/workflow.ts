@@ -2,11 +2,11 @@ import {
   Workflow, InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact,
   PublishArtifact, release, ReleaseWorkflow,
   LocalExecutionProvider, prepare,
-  SemanticReleaseWorkflow, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
+  SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
 } from "../../src/index.js";
 import type {
-  Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy,
+  Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
   ExecutionContext, ExecutionProvider,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
@@ -75,9 +75,19 @@ class Notes implements Changelog {
   async next(): Promise<void> {}
 }
 class Versions implements VersionPolicy {
-  select(version: string) { return { version, nextVersion: "1.0.0" }; }
+  select(version: string) { return { version }; }
+}
+class Development implements DevelopmentPolicy {
+  next(version: string) { return `${version}-next`; }
 }
 new ReleaseWorkflow({ changelog: new Notes(), versions: new Versions(), provider: new LocalExecutionProvider({}) });
+new ReleaseWorkflow({ development: new Development() });
+new ReleaseWorkflow({ development: null });
+new SemanticReleaseWorkflow({ development: new PatchDevelopment() });
+// @ts-expect-error nextDevelopment was replaced by development.
+new SemanticReleaseWorkflow({ nextDevelopment: true });
+// @ts-expect-error A development policy implements next.
+new ReleaseWorkflow({ development: true });
 new ReleaseWorkflow();
 new ReleaseWorkflow({ changelog: new KeepAChangelog("docs/CHANGES.md"), validator: new HookValidator() });
 new ReleaseWorkflow({ changelog: new IntrideaChangelog() });

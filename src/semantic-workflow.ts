@@ -11,7 +11,7 @@ import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
-  ReleaseRuntime, ReleaseObserver, configuredProjects, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
+  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
 } from "./steps.js";
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
@@ -21,7 +21,6 @@ import type { BuiltRelease, InitializedRelease, PreparedRelease } from "./steps.
 
 export interface SemanticReleaseConfig extends Omit<ReleaseConfig, "changelog">, Partial<SemanticServices> {
   readonly changelog?: Changelog | null;
-  readonly nextDevelopment?: boolean;
 }
 export interface AnalyzedReleaseOptions extends ReleaseOptions {
   readonly analysis: SemanticDecision;
@@ -31,9 +30,6 @@ export class AnalyzeSemanticRelease implements Step<ReleaseOptions, AnalyzedRele
   readonly id = "analyze";
   constructor(readonly config: SemanticReleaseConfig = {}) {}
   async run(options: ReleaseOptions): Promise<AnalyzedReleaseOptions> {
-    if (this.config.nextDevelopment !== undefined && typeof this.config.nextDevelopment !== "boolean") {
-      throw new Error("nextDevelopment must be a boolean.");
-    }
     const { cwd = process.cwd(), run = command, env = process.env } = options;
     const execute = scopedCommand(cwd, run, this.config.timezone || "UTC", "analyze", env);
     const head = env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim();
@@ -77,12 +73,12 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
     analysis.check(env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim(),
       analysis.version, options.version?.trim() || null);
     const config: ReleaseConfig = {
-      ...this.config, changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
+      ...this.config, ...developmentOptions(this.config, null), changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
     };
     const input = await new InitializeRelease(config).run({ ...options, version: analysis.version! }, execution, provider);
     analysis.check(input.state.initialCommit, input.state.version);
     const state = snapshot({
-      ...input.state, semantic: semanticPlan({ decision: analysis, nextDevelopment: this.config.nextDevelopment ?? false }),
+      ...input.state, semantic: semanticPlan({ decision: analysis }),
     });
     const runtime = new ReleaseRuntime(config, input.runtime.cwd, input.runtime.run, input.runtime.log,
       input.runtime.env, input.runtime.services, state, input.runtime.provider, input.runtime.lifecycle);
@@ -114,15 +110,16 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
     if (configuredProjects(config).some((project) => project instanceof GitHubAction)) {
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
-    config = Object.freeze({ ...config, ...referenceOptions(config), ...floatingTagOptions(config) });
+    config = Object.freeze({
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null),
+    });
     this.config = config;
-    const nextDevelopment = config.nextDevelopment ?? false;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)
       .then(new AnalyzeSemanticRelease(config))
       .then(new InitializeSemanticRelease(config))
       .then(new PrepareRelease())
       .then(new ValidateSemanticDecision()));
-    this.workflow = finishRelease(this.preparation, nextDevelopment, config.floatingTags !== undefined);
+    this.workflow = finishRelease(this.preparation, config);
   }
 
   async run(options: ReleaseOptions = {}, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<ReleaseState> {

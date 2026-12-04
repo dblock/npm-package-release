@@ -1,5 +1,21 @@
 # Upgrading
 
+## 0.5.0 to 0.6.0
+
+### Development Policy
+
+`SemanticReleaseWorkflow`'s `nextDevelopment` boolean is replaced by a `development` service, available in both workflows. Construction rejects `nextDevelopment`.
+
+```js
+import { PatchDevelopment, SemanticReleaseWorkflow } from "npm-package-release";
+
+export default new SemanticReleaseWorkflow({ development: new PatchDevelopment() });
+```
+
+Remove `nextDevelopment: false`, the semantic default. A semantic configuration with a `next` hook and no `development` policy is now rejected instead of skipping the hook. `ReleaseWorkflow` keeps preparing the next patch by default, and also accepts `development: null` to release without a next-development commit.
+
+`VersionPolicy.select` now returns only `{ version }`; returning `nextVersion` fails. Move a custom next-version choice into a class with `next(version)`, passed as `development`. Without a policy, `release.json` omits `nextVersion`.
+
 ## 0.4.0 to 0.5.0
 
 ### Workflow Files in Version References
