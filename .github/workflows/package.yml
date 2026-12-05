@@ -33,7 +33,7 @@ jobs:
           check: package-ubuntu-latest-${{ runner.arch }}-node-${{ matrix.entry.node }}-npm-${{ matrix.entry.npm }}
       - name: Set Up Node
         if: steps.tested.outputs.skip != 'true'
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '26'
           cache: npm
@@ -42,7 +42,7 @@ jobs:
         run: npm ci
       - name: Set Up Consumer Node
         if: steps.tested.outputs.skip != 'true'
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ matrix.entry.node }}
           package-manager-cache: false
