@@ -25,10 +25,10 @@ TypeScript stays at 6.0.3, the newest release the typescript-eslint peer range (
 
 [already-tested](https://github.com/dblock/already-tested) lets the Lint and Package PR checks skip work that already ran locally. A verified claim in the PR description skips the job's setup, install, and check steps; missing or stale claims run them normally, and editing the description reruns verification. `master` pushes, the Test workflow, and release workflows never use claims.
 
-1. Install the same CLI version as the Actions gate. On Windows, use the [Windows installer](https://github.com/dblock/already-tested/releases/download/v0.2.0/install.ps1) with `-Version v0.2.0`. Update the CLI and Action versions together.
+1. Install the same CLI version as the Actions gate. On Windows, use the [Windows installer](https://github.com/dblock/already-tested/releases/download/v0.5.0/install.ps1) with `-Version v0.5.0`. Update the CLI and Action versions together.
 
    ```sh
-   curl -fsSL https://github.com/dblock/already-tested/releases/download/v0.2.0/install.sh | sh -s -- --version v0.2.0
+   curl -fsSL https://github.com/dblock/already-tested/releases/download/v0.5.0/install.sh | sh -s -- --version v0.5.0
    export PATH="$HOME/.local/bin:$PATH"
    already-tested --version
    ```
