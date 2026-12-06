@@ -97,6 +97,8 @@ Every operation reconciles actual outputs instead of trusting saved progress: ma
 
 See [Recovery and Reconciliation](docs/recovery.md).
 
+`ChromeWebStore` is a `PackagePublisher` and `RegistryVerifier` for an existing Chrome Web Store item, using API v2 through Node.js `fetch` without new dependencies. It uploads the exact retained `ZipArchive` bytes and submits them for review. The store reports manifest versions rather than package checksums, so it declares `checksums: false` and reconciles by the zip's `manifest.json` version, which must match the release version: `fetchStatus` runs at initialization and before upload, a submitted or published version is reused, and later versions, other pending reviews, rejections, processing uploads, and takedowns fail before mutation. Upload results that are unknown are never retried; a lost submission response is accepted only when the store then reports the version. Verification maps review states to `verified` (published) or `unverified` with a `registryStatus` (pending review, staged, superseded, not found), and a rejection fails, so a review lasting days is a bounded outcome rather than a failure. Access tokens come from per-invocation environment sources (a Workload Identity Federation token from `google-github-actions/auth`, or a service account key signed with `node:crypto`), never from configuration; `release.json` records only the publisher and item identifiers so `npr verify` can rebuild the client.
+
 ## Runtime and Tests
 
 Consumers require Node.js 22.14+, 24, or 26+; development uses Node.js 26 and npm 12, and tooling requirements stay separate from strict consumer engines. npm 11 and 12 emit different pack/view JSON, so only one unambiguous record is accepted and package CI exercises both.

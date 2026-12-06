@@ -27,6 +27,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Release commit | The prepared tree equals the existing tagged tree (with its changelog heading and notes). | Commit; a conflicting tree fails. |
 | Archive build | Rebuilt bytes equal the existing archive. | Keep the new archive; different existing bytes fail. |
 | npm publication | Registry SHA-512 and SHA-1 both match. | Upload once on a structured E404; other lookup errors or mismatches fail. Skipped without a registry. |
+| Chrome Web Store submission | The zip's manifest version is published, or submitted and pending review, staged, or published. | Upload the retained zip once and submit it; a later or other pending version, a rejected or cancelled submission of this version, a processing upload, or an unknown upload result fails. See [Store Reconciliation](usage.md#store-reconciliation). |
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
@@ -58,5 +59,6 @@ A new dispatch does not resume an old release; it uses a fresh checkout and sema
 - With `registry: false` in `release.json`, it checks the archives and remote tag without a registry lookup.
 - When an archive records a build `commit`, the remote tag must point at that commit.
 - Recorded `floatingTags` must point at this release or a later one in its line.
+- With a Chrome Web Store `registry`, it reads the review state with the credential variables and records `registryStatus`; a pending review stays `unverified`, and a rejection fails.
 
 Never edit checksums or move release tags to hide a mismatch.
