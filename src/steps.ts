@@ -7,7 +7,7 @@ import { gt, valid } from "semver";
 import { command, numericVersion } from "./command.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
-import { NpmPackage } from "./package.js";
+import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
@@ -147,6 +147,7 @@ function validateConfig(config: ReleaseConfig): void {
   referenceOptions(config);
   floatingTagOptions(config);
   developmentOptions(config);
+  branchOptions(config);
 }
 
 export function developmentOptions(config: ReleaseConfig,
@@ -162,6 +163,23 @@ export function developmentOptions(config: ReleaseConfig,
     throw new Error("The next hook needs a development policy; configure development.");
   }
   return { development };
+}
+
+/** The validated `branches` list as a frozen copy, with `distTag` checked against it. */
+export function branchOptions(config: ReleaseConfig): Pick<ReleaseConfig, "branches"> {
+  if (!config || typeof config !== "object") return {};
+  const { branches } = config;
+  if (branches === undefined) {
+    if (config.distTag !== undefined) throw new Error("distTag applies to releases from listed branches; configure branches.");
+    return {};
+  }
+  if (!Array.isArray(branches) || !branches.length || new Set(branches).size !== branches.length ||
+    branches.some((branch) => typeof branch !== "string" || !branch.trim())) {
+    throw new Error("branches must be a nonempty list of distinct branch names.");
+  }
+  if (config.branch !== undefined) throw new Error("Configure branch or branches, not both.");
+  if (config.distTag !== undefined) distTag(config.distTag);
+  return { branches: Object.freeze([...branches]) };
 }
 
 export function floatingTagOptions(config: ReleaseConfig): Pick<ReleaseConfig, "floatingTags"> {
@@ -242,11 +260,13 @@ async function sharedManifest(projects: readonly PackageProject[]): Promise<Pack
   return manifest;
 }
 
-function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManifest) {
+function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManifest, maintenance: boolean) {
   const repository = manifest.repository?.url?.replace(/^git\+/u, "").match(
     /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/u,
   )?.[1];
-  return config.host !== undefined ? config.host : new GitHubReleaseHost(run, repository || "");
+  // A release from a maintenance branch never replaces the latest GitHub Release.
+  return config.host !== undefined ? config.host :
+    new GitHubReleaseHost(run, repository || "", maintenance ? { latest: false } : {});
 }
 
 function releaseServices(config: ReleaseConfig,
@@ -281,7 +301,9 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       throw new Error("Run releases from the repository root.");
     }
     const repository = this.config.repository ||
-      new Git(execute, { branch: this.config.branch || provider.defaultBranch, remote: this.config.remote });
+      new Git(execute, {
+        branch: this.config.branch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote,
+      });
     await repository.initialize(env.NPR_SOURCE_COMMIT);
     provider.validateReleaseBranch(repository.branch);
     return repository;
@@ -328,9 +350,11 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     env = captured.env;
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
-    const npm = new NpmPackage(cwd, execute);
+    // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
+    const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
+    const npm = new NpmPackage(cwd, execute, maintenance ? { tag: config.distTag ?? branchDistTag(repository.branch) } : {});
     const publisher = config.publisher === undefined ? npm : config.publisher;
-    const host = releaseHost(config, execute, manifest);
+    const host = releaseHost(config, execute, manifest, maintenance);
     const published = await publisher?.view(manifest.name, version);
     if (published && (!published.dist?.integrity || !published.dist.shasum)) {
       throw new Error("Published archive integrity is unavailable.");

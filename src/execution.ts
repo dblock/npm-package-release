@@ -158,7 +158,7 @@ export class GitHubExecutionProvider extends LocalExecutionProvider {
   override validateReleaseBranch(branch: string): void {
     super.validateReleaseBranch(branch);
     if (this.value("GITHUB_EVENT_NAME") !== "workflow_dispatch" || this.value("GITHUB_REF") !== `refs/heads/${branch}`) {
-      throw new Error("Actions publication requires manual dispatch from the default branch.");
+      throw new Error("Actions publication requires manual dispatch from the release branch.");
     }
   }
 

@@ -88,6 +88,9 @@ new SemanticReleaseWorkflow({ development: new PatchDevelopment() });
 new SemanticReleaseWorkflow({ nextDevelopment: true });
 // @ts-expect-error A development policy implements next.
 new ReleaseWorkflow({ development: true });
+new ReleaseWorkflow({ branches: ["master", "1-stable"], distTag: "latest-1" });
+// @ts-expect-error Release branches are a list of exact names.
+new ReleaseWorkflow({ branches: "1-stable" });
 new ReleaseWorkflow();
 new ReleaseWorkflow({ changelog: new KeepAChangelog("docs/CHANGES.md"), validator: new HookValidator() });
 new ReleaseWorkflow({ changelog: new IntrideaChangelog() });

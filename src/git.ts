@@ -16,12 +16,18 @@ export function floatingTagNames(version: string, kinds: readonly FloatingTag[])
 export class Git implements ReleaseRepository {
   readonly run: (...args: string[]) => Promise<string>;
   branch: string;
+  /** The default branch, known once a release branch was selected from `branches`. */
+  defaultBranch?: string;
+  readonly branches?: readonly string[];
   readonly remote: string;
   initialCommit = "";
 
-  constructor(run: Command, { branch = "", remote = "origin" }: { branch?: string; remote?: string } = {}) {
+  /** With `branches`, the checked-out branch is released when listed, and `branch` names the default branch. */
+  constructor(run: Command, { branch = "", branches, remote = "origin" }:
+    { branch?: string; branches?: readonly string[]; remote?: string } = {}) {
     this.run = (...args) => run("git", args);
     this.branch = branch;
+    this.branches = branches;
     this.remote = remote;
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(remote)) throw new Error("Invalid Git remote name.");
   }
@@ -38,7 +44,13 @@ export class Git implements ReleaseRepository {
       .slice(`refs/remotes/${this.remote}/`.length);
     await this.run("check-ref-format", "--branch", this.branch);
     const branch = (await this.run("branch", "--show-current")).trim();
-    if (branch !== this.branch) throw new Error("Release checkout must be on the configured default branch.");
+    if (this.branches) {
+      if (!this.branches.includes(branch)) {
+        throw new Error(`Release checkout must be on a listed release branch: ${this.branches.join(", ")}.`);
+      }
+      this.defaultBranch ??= this.branch;
+      this.branch = branch;
+    } else if (branch !== this.branch) throw new Error("Release checkout must be on the configured default branch.");
     await this.clean();
   }
 

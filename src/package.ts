@@ -5,6 +5,7 @@ import type { Buffer } from "node:buffer";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
+import { validRange } from "semver";
 import { command, numericVersion } from "./command.js";
 import type {
   Artifact, Command, CommandOptions, Lockfile, PackageManifest, PackageProject, PackagePublisher,
@@ -32,12 +33,16 @@ export function record(output: string): NpmMetadata {
 export class NpmPackage implements PackageProject, PackagePublisher {
   readonly npm: (args: string[], options?: CommandOptions) => Promise<string>;
 
-  constructor(readonly cwd: string = process.cwd(), readonly run: Command = command) {
+  /** The npm dist-tag that publication moves to the released version. */
+  readonly tag: string;
+
+  constructor(readonly cwd: string = process.cwd(), readonly run: Command = command, { tag = "latest" }: { tag?: string } = {}) {
     this.npm = (args, options) => run("npm", args, options);
+    this.tag = distTag(tag);
   }
 
   bind({ cwd, run }: ProjectContext): NpmPackage {
-    return new NpmPackage(cwd, run);
+    return new NpmPackage(cwd, run, { tag: this.tag });
   }
 
   async read(): Promise<PackageManifest> {
@@ -147,13 +152,26 @@ export class NpmPackage implements PackageProject, PackagePublisher {
     };
     if (await published()) return;
     try {
-      await this.npm(["publish", archive, "--ignore-scripts", "--access=public", "--tag=latest",
+      await this.npm(["publish", archive, "--ignore-scripts", "--access=public", `--tag=${this.tag}`,
         "--registry=https://registry.npmjs.org/"]);
     } catch (error) {
       if (await published()) return;
       throw error;
     }
   }
+}
+
+/** Validate an npm dist-tag: a plain name that npm cannot read as a version or range. */
+export function distTag(tag: string): string {
+  if (typeof tag !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(tag) || validRange(tag) !== null) {
+    throw new Error("Expected an npm dist-tag that is a plain name, not a version or range.");
+  }
+  return tag;
+}
+
+/** The dist-tag of a maintenance branch: `release-BRANCH`, with other characters replaced by `-`. */
+export function branchDistTag(branch: string): string {
+  return distTag(`release-${branch.replace(/[^a-zA-Z0-9._-]+/gu, "-")}`);
 }
 
 export const npmName = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u;

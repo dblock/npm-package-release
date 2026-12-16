@@ -98,8 +98,13 @@ export class IntrideaChangelog extends MarkdownChangelog {
 }
 
 export class GitHubReleaseHost implements ReleaseHost {
-  constructor(readonly run: Command, readonly repository: string) {
+  /** Whether the release is marked latest: `false` keeps the current latest release, and GitHub decides when omitted. */
+  readonly latest?: boolean;
+
+  constructor(readonly run: Command, readonly repository: string, { latest }: { latest?: boolean } = {}) {
     if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) throw new Error("Configure a GitHub owner/repository.");
+    if (latest !== undefined && typeof latest !== "boolean") throw new Error("latest must be true or false.");
+    this.latest = latest;
   }
 
   async create(release: ReleaseIdentity, { archive, notes }: { archive: string; notes: string }) {
@@ -126,7 +131,8 @@ export class GitHubReleaseHost implements ReleaseHost {
     try {
       await this.run("gh", existing === null
         ? ["release", "create", `v${release.version}`, archive, "--repo", this.repository,
-          "--verify-tag", "--title", release.version, "--notes-file", notes]
+          "--verify-tag", "--title", release.version, "--notes-file", notes,
+          ...(this.latest === undefined ? [] : [`--latest=${this.latest}`])]
         : ["release", "upload", `v${release.version}`, archive, "--repo", this.repository]);
     } catch (error) {
       if (await inspect() === true) return;

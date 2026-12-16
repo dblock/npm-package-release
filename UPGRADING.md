@@ -1,5 +1,13 @@
 # Upgrading
 
+## 0.6.0 to 0.7.0
+
+### Release Branch Checks
+
+The reusable `release.yml` now checks out the dispatched branch instead of always the default branch, and no longer skips the job on other branches. The CLI makes the decision: a dispatch from a branch that is not the default, or not listed in [`branches`](docs/usage.md#patch-branches), fails in Prepare Release with `Release checkout must be on the configured default branch.` Nothing changes for releases from the default branch.
+
+If you use the composite action, check out `${{ github.ref }}` as in the [example](examples/action-release.yml) to release from a patch branch. The Actions error for a mismatched dispatch now reads `Actions publication requires manual dispatch from the release branch.`
+
 ## 0.5.0 to 0.6.0
 
 ### Development Policy

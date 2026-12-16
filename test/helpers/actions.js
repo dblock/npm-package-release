@@ -8,8 +8,10 @@ import { releaseFixture } from "./release-fixture.js";
 import { selfReleaseFixture } from "./self-release.js";
 import { parse } from "yaml";
 
-export async function checkActions(t, archive, files = [".github/workflows/release.yml", "action.yml"]) {
-  for (const file of files) {
+// Each entry is a YAML interface, optionally followed by `@BRANCH` to release from that listed maintenance branch.
+export async function checkActions(t, archive, files = [".github/workflows/release.yml", "action.yml", "action.yml@0-1-stable"]) {
+  for (const entry of files) {
+    const [file, branch = "master"] = entry.split("@");
     const selfRelease = file === ".github/workflows/self-release.yml";
     const semantic = file === ".github/workflows/release.yml";
     const releasedVersion = semantic ? "1.0.0" : "0.2.0";
@@ -23,6 +25,10 @@ export async function checkActions(t, archive, files = [".github/workflows/relea
       ));
     }
     const steps = file === "action.yml" ? definition.runs.steps : releaseDefinition.jobs.release.steps;
+    if (file !== "action.yml") {
+      assert.equal(releaseDefinition.jobs.release.if, "${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}");
+      assert.equal(steps[0].with.ref, "${{ github.ref }}");
+    }
     const executable = "npm exec --offline -- npr";
     const preparation = steps.findIndex((step) => step.run?.startsWith(`${executable} prepare `));
     const publicationStep = steps.findIndex((step) => step.run?.startsWith(`${executable} release `));
@@ -47,7 +53,8 @@ export async function checkActions(t, archive, files = [".github/workflows/relea
       await writeFile(join(fixture.cwd, "npr.config.js"),
         semantic ?
           'import { SemanticReleaseWorkflow } from "npm-package-release"; export default new SemanticReleaseWorkflow();\n' :
-          'import { ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog() });\n');
+          'import { ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog()' +
+            (branch === "master" ? "" : `, branches: ["master", "${branch}"]`) + " });\n");
       await fixture.git("add", ".");
       await fixture.git("commit", "-m", "feat: install release tooling");
       await fixture.git("push", "origin", "master");
@@ -70,7 +77,7 @@ if (args[0] === "view") {
   const bytes = readFileSync(args[1]);
   const metadata = JSON.parse(execFileSync("tar", ["-xOf", args[1], "package/package.json"], { encoding: "utf8" }));
   writeFileSync(publication, JSON.stringify({
-    name: metadata.name, version: metadata.version,
+    name: metadata.name, version: metadata.version, tag: args.find((arg) => arg.startsWith("--tag=")),
     dist: {
       integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
       shasum: createHash("sha1").update(bytes).digest("hex"),
@@ -98,7 +105,7 @@ if (args[0] === "api") {
   writeFileSync(hosted, JSON.stringify({
     tag_name: args[2], name: args[args.indexOf("--title") + 1],
     body: readFileSync(args[args.indexOf("--notes-file") + 1], "utf8"),
-    draft: false, prerelease: false,
+    draft: false, prerelease: false, latest: args.find((arg) => arg.startsWith("--latest")) ?? null,
     assets: [{ name: basename(args[3]), id: 42 }],
   }));
   writeFileSync(hosted + ".tgz", readFileSync(args[3]));
@@ -112,7 +119,7 @@ if (args[0] === "api") {
       npm_config_script_shell: shell,
       NPR_CONFIG: "npr.config.js", NPR_VERSION: semantic ? "" : releasedVersion, NPR_TIMEZONE: "America/New_York",
       NPR_ARTIFACTS: artifacts, RUNNER_TEMP: fixture.directory, NPR_DEFAULT_BRANCH: "master",
-      GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/master",
+      GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: `refs/heads/${branch}`,
       GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"), GH_TOKEN: "isolated-test-only",
     };
     if (selfRelease) {
@@ -126,6 +133,17 @@ if (args[0] === "api") {
           cwd: fixture.cwd, env,
         });
       }
+    }
+    const remoteHead = async (name) => (await fixture.git("ls-remote", "origin", `refs/heads/${name}`)).split(/\s/u)[0];
+    const master = await remoteHead("master");
+    if (branch !== "master") {
+      // An unlisted branch fails in the real prepare command before anything is built.
+      await fixture.git("switch", "-c", "unlisted");
+      await assert.rejects(command("bash", ["-euo", "pipefail", "-c", steps[preparation].run], {
+        cwd: fixture.cwd, env: { ...env, GITHUB_REF: "refs/heads/unlisted" },
+      }), /Release checkout must be on a listed release branch: master, 0-1-stable\./u);
+      await fixture.git("switch", "-c", branch);
+      await fixture.git("push", "-u", "origin", branch);
     }
     await command("bash", ["-euo", "pipefail", "-c", steps[preparation].run], { cwd: fixture.cwd, env });
     await assert.rejects(readFile(publication), { code: "ENOENT" });
@@ -151,6 +169,11 @@ if (args[0] === "api") {
     const packageName = selfRelease ? "npm-package-release" : "@npr-test/example";
     assert.ok(output.includes(`[npr] verified: ${packageName}@${releasedVersion}`));
     assert.equal(JSON.parse(await readFile(hosted, "utf8")).tag_name, `v${releasedVersion}`);
+    // Only a maintenance branch keeps the latest dist-tag and GitHub Release where they are.
+    assert.equal(JSON.parse(await readFile(publication, "utf8")).tag, branch === "master" ? "--tag=latest" : `--tag=release-${branch}`);
+    assert.equal(JSON.parse(await readFile(hosted, "utf8")).latest, branch === "master" ? null : "--latest=false");
+    assert.equal(await remoteHead(branch), await fixture.commit());
+    if (branch !== "master") assert.equal(await remoteHead("master"), master);
     assert.equal(JSON.parse(await readFile(join(fixture.cwd, "package.json"), "utf8")).version, semantic ? releasedVersion : "0.2.1");
     const before = await readFile(publication, "utf8");
     await command("bash", ["-euo", "pipefail", "-c",

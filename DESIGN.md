@@ -30,7 +30,7 @@ From ruby-gem-release this adopts the context/provider separation and independen
 
 ## Release Sequence
 
-The reusable Actions workflow and composite action run the same CLI and configuration as local callers. The reusable workflow owns the release environment, manual default-branch guard, permissions, runner, dependency setup, concurrency, Git identity, and artifact uploads; composite callers supply these. It never references a moving composite-action version.
+The reusable Actions workflow and composite action run the same CLI and configuration as local callers. The reusable workflow owns the release environment, manual-dispatch guard, checkout of the dispatched branch, permissions, runner, dependency setup, concurrency, Git identity, and artifact uploads; composite callers supply these. It never references a moving composite-action version. The CLI, not the YAML, decides which branches may release, so both interfaces and local callers share one rule.
 
 This repository's `self-release.yml` calls the local `release.yml` with `build: true`, so it runs the checkout's own CLI rather than a published version of itself. Consumers default to `build: false` and use their installed tool. No enablement variable is required.
 
@@ -39,7 +39,7 @@ This repository's `self-release.yml` calls the local `release.yml` with `build: 
 npm configures Trusted Publishing only for an existing package, so a maintainer reserves a new name with an empty `0.0.0` placeholder, configures Trusted Publishing, and lets the workflow publish the first real release; no real release is published by hand.
 
 - `npr reserve` deprecates the placeholder instead of removing it with `npm unpublish`, because deprecation imposes no republication delay. If npm is still processing the new package, deprecate it after the first release.
-- The publisher looks up only the exact release version and publishes with `latest`, so the placeholder neither blocks the first release nor stays `latest`.
+- The publisher looks up only the exact release version and publishes with `latest` from the default branch, so the placeholder neither blocks the first release nor stays `latest`.
 - `npr reserve`, `trust`, and `bootstrap` run npm attached to the terminal so npm owns authentication and 2FA, refuse existing names, and validate trust inputs before publishing anything.
 - Staging is not supported; a pending stage blocks direct publication of that version.
 
@@ -83,6 +83,14 @@ Changelogs and `MarkdownSection` share one mdast parser and section implementati
 `projects` releases several projects with one version, rather than adding package options to `GitHubAction`. `project: x` means `projects: [x]`. The first project owns the version and lockfile, and all projects must read the same name and version. `BuildArtifact` keeps one entry per project in `artifacts` (older state with a single `artifact` reads as a list of one). At most one archive carries a build `commit`, used for tags and verification; later projects are packed from the files of that commit, extracted with `git archive` and scripts disabled, rather than from the working copy. Construction rejects zips without a host and a publisher with nothing to publish.
 
 `VersionPolicy` selects the release version and `DevelopmentPolicy` the version after it, instead of a boolean deciding whether to prepare one. `development: null` omits `PrepareNextVersion`, and `ReleaseState.nextVersion` exists only with a policy, so state never describes a commit that will not be made. A `next` hook without a policy is a configuration error. Older semantic plans recorded a `nextDevelopment` boolean, which is read and dropped.
+
+## Patch Branches
+
+A release runs from the default branch unless `branches` lists exact branch names. The list replaces the default rather than adding to it, so a configuration says in one place where releases may run. `Git` releases the checked-out branch when it is listed and remembers the default branch, which comes from the provider or the remote HEAD. All pushes, remote comparisons, and the Actions dispatch check then use the release branch.
+
+A listed branch other than the default is a maintenance branch. Its releases must not replace what users get by default, so the default publisher uses the dist-tag `release-BRANCH`, or `distTag`, and the default host passes `--latest=false`. The tag is set at publication and never changed afterwards. Explicit `publisher` and `host` instances are used as given. `distTag` is a plain name, because npm rejects tags that read as a version or range. Prerelease channels stay deferred: the default branch always publishes `latest`.
+
+`SemanticReleaseWorkflow` rejects `branches`. Commits on a maintenance branch could select a minor or major version that the default branch already owns.
 
 ## Verification and Recovery
 

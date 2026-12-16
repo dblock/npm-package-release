@@ -123,7 +123,7 @@ gh api "repos/$repo/environments/release" --jq .deployment_branch_policy
 gh api "repos/$repo/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"'
 ```
 
-Expect `{"custom_branch_policies":true,"protected_branches":false}` and `branch master` (or your default branch). Updating the environment is idempotent; adding an existing branch policy fails without changes. To require approval before each release, add reviewers in **Settings → Environments → release**.
+Expect `{"custom_branch_policies":true,"protected_branches":false}` and `branch master` (or your default branch). Repeat the `POST` with `name` set to each [patch branch](#patch-branches) you release from. Updating the environment is idempotent; adding an existing branch policy fails without changes. To require approval before each release, add reviewers in **Settings → Environments → release**.
 
 ### 6. Release From Actions
 
@@ -222,9 +222,11 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `hooks` | None | A `LifecycleHooks` instance; see [Lifecycle Hooks](hooks.md). |
 | `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. |
 | `branch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
+| `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `branch` or `branches`, not both. |
+| `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `remote` | `origin` | Git remote for concurrency checks and atomic pushes. |
 | `repository` | `Git` | A `ReleaseRepository`. |
-| `host` | `GitHubReleaseHost` | A `ReleaseHost`, or `null` for no hosted release. Owner/repository come from the HTTPS `repository` URL. |
+| `host` | `GitHubReleaseHost` | A `ReleaseHost`, or `null` for no hosted release. Owner/repository come from the HTTPS `repository` URL. `new GitHubReleaseHost(run, "owner/repository", { latest: false })` keeps the current latest release. |
 | `timezone` | `NPR_TIMEZONE` or `UTC` | Named timezone for dates and timestamps. |
 | `versionReferences` | None | Files kept at the package version; see [Version References](#version-references). |
 | `releaseReferences` | None | Files kept at the released version; see [Version References](#version-references). |
@@ -434,6 +436,39 @@ export default new ReleaseWorkflow({
 - No tag ruleset may block updates to `vX` and `vX.Y`.
 - Switching from `["major", "minor"]` to `["major"]` leaves `vX.Y` tags at their last release; tell your users.
 
+## Patch Branches
+
+Set `branches` to release patches from a maintenance branch, such as `1-stable` for the `1.x` line while the default branch moves on to `2.x`. It is off by default: releases run only from the default branch.
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  branches: ["master", "1-stable"],
+});
+```
+
+- Names are exact, not patterns. The list replaces the default, so list the default branch to keep releasing from it.
+- The release runs from the checked-out branch, which must be listed. Any other branch fails before files change.
+- On a listed branch other than the default, the release commit, tag, and next-version commit are pushed to that branch. The default branch is not touched.
+- The checkout is compared with that branch on the remote, and Actions must be dispatched from it.
+- npm moves `latest` to whatever is published last, so a patch to an older line would become what `npm install example` installs. A release from a listed branch other than the default is published with the dist-tag `release-BRANCH` instead, such as `release-1-stable`. Characters npm does not accept in a tag become `-`.
+- Set `distTag` to choose another tag, such as `distTag: "latest-1"`. Use `distTag: "latest"` only when the maintenance branch is the newest released line.
+- The default `GitHubReleaseHost` creates the GitHub Release with `--latest=false`. An explicit `host` is used as given.
+- The default branch always publishes `latest`.
+- [Floating tags](#floating-tags) still never move backwards: releasing `1.0.4` after `1.1.0` moves `v1.0` only.
+- `SemanticReleaseWorkflow` rejects `branches` and `distTag`; it releases only from the default branch.
+
+Create the branch from the last release tag of the line and push it. Commit the next patch version and its changelog section there, then dispatch from it:
+
+```sh
+git switch -c 1-stable v1.4.2
+git push -u origin 1-stable
+gh workflow run release.yml --ref 1-stable
+```
+
+The workflow file and `npr.config.js` are read from the dispatched branch, so both must exist there with `branches` listing it. The branch needs the same [rules](#4-configure-github) as the default branch, and a [restricted release environment](#restrict-the-release-environment) must allow it. Install a version from its tag with `npm install example@release-1-stable`.
+
 ## JavaScript API
 
 ```js
@@ -459,9 +494,9 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `timezone` | `UTC` |
 | `build` | `false`; `true` runs `npm run build` before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does |
 
-Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from the default branch, in the `release` environment, and releases only after the prepared artifacts [upload](recovery.md) successfully.
+Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the default branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch and default-branch guards, `release` environment, `contents: write` and `id-token: write` permissions, and non-canceling concurrency.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `contents: write` and `id-token: write` permissions, and non-canceling concurrency.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 

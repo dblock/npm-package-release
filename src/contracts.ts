@@ -87,6 +87,10 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly observer?: WorkflowObserver;
   readonly provider?: ExecutionProvider;
   readonly branch?: string;
+  /** Exact names of the branches a release may run from, replacing the default branch. */
+  readonly branches?: readonly string[];
+  /** The npm dist-tag for a release from a listed branch other than the default; `release-BRANCH` when omitted. */
+  readonly distTag?: string;
   readonly remote?: string;
   readonly timezone?: string;
   readonly versionReferences?: Readonly<Record<string, readonly RegExp[]>>;
@@ -112,6 +116,8 @@ export interface ReleaseOptions {
 
 export interface ReleaseRepository {
   readonly branch: string;
+  /** The default branch, set when the release branch was selected from a list of branches. */
+  readonly defaultBranch?: string;
   readonly remote: string;
   readonly initialCommit: string;
   initialize(sourceCommit?: string): Promise<void>;

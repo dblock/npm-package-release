@@ -12,7 +12,7 @@ import { SemanticReleaseWorkflow } from "npm-package-release";
 export default new SemanticReleaseWorkflow();
 ```
 
-The CLI and Actions workflow use it with no new commands or flags; set up publishing as in [Detailed Usage](usage.md#new-project-setup). It analyzes commits before editing files, writes the notes to `CHANGELOG.md`, then runs the usual release steps. Other `ReleaseWorkflow` options remain available.
+The CLI and Actions workflow use it with no new commands or flags; set up publishing as in [Detailed Usage](usage.md#new-project-setup). It analyzes commits before editing files, writes the notes to `CHANGELOG.md`, then runs the usual release steps. Other `ReleaseWorkflow` options remain available, except `branches` and `distTag`: semantic releases run only from the default branch.
 
 ## Version Selection
 
