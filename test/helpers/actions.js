@@ -8,10 +8,15 @@ import { releaseFixture } from "./release-fixture.js";
 import { selfReleaseFixture } from "./self-release.js";
 import { parse } from "yaml";
 
-// Each entry is a YAML interface, optionally followed by `@BRANCH` to release from that listed maintenance branch.
-export async function checkActions(t, archive, files = [".github/workflows/release.yml", "action.yml", "action.yml@0-1-stable"]) {
+// Each entry is a YAML interface, optionally followed by `@BRANCH` to release from that listed maintenance branch,
+// or by `+github-release-notes` to release with GitHub's generated notes instead of a changelog file.
+export async function checkActions(t, archive, files = [
+  ".github/workflows/release.yml", "action.yml", "action.yml@0-1-stable", "action.yml+github-release-notes",
+]) {
   for (const entry of files) {
-    const [file, branch = "master"] = entry.split("@");
+    const [interfaceName, mode] = entry.split("+");
+    const [file, branch = "master"] = interfaceName.split("@");
+    const githubNotes = mode === "github-release-notes";
     const selfRelease = file === ".github/workflows/self-release.yml";
     const semantic = file === ".github/workflows/release.yml";
     const releasedVersion = semantic ? "1.0.0" : "0.2.0";
@@ -53,14 +58,27 @@ export async function checkActions(t, archive, files = [".github/workflows/relea
       await writeFile(join(fixture.cwd, "npr.config.js"),
         semantic ?
           'import { SemanticReleaseWorkflow } from "npm-package-release"; export default new SemanticReleaseWorkflow();\n' :
-          'import { ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog()' +
-            (branch === "master" ? "" : `, branches: ["master", "${branch}"]`) + " });\n");
+          githubNotes ?
+            'import { ReleaseWorkflow, GitHubReleaseNotes } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new GitHubReleaseNotes() });\n' :
+            'import { ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog()' +
+              (branch === "master" ? "" : `, branches: ["master", "${branch}"]`) + " });\n");
+      // GitHub's notes replace the changelog file, and start after the previous stable release tag.
+      if (githubNotes) {
+        await fixture.git("tag", "v0.1.0");
+        await fixture.git("push", "origin", "v0.1.0");
+        await fixture.git("rm", "--quiet", "CHANGELOG.md");
+      }
       await fixture.git("add", ".");
       await fixture.git("commit", "-m", "feat: install release tooling");
       await fixture.git("push", "origin", "master");
     }
     const publication = join(fixture.directory, "publication.json");
     const hosted = join(fixture.directory, "hosted.json");
+    const generated = join(fixture.directory, "generated-notes.json");
+    const notesRequests = join(fixture.directory, "generated-notes-requests.jsonl");
+    const notes = "## What's Changed\n\n* Release from pull requests by @dev in https://github.com/npr-test/example/pull/42\n\n" +
+      "**Full Changelog**: https://github.com/npr-test/example/compare/v0.1.0...v0.2.0\n";
+    await writeFile(generated, JSON.stringify({ body: notes }));
     const npm = join(bin, "npm-shim.mjs");
     const realNpm = process.env.npm_execpath;
     await writeFile(npm, `
@@ -92,16 +110,23 @@ if (args[0] === "view") {
     const quotedNpm = "'" + npm.replaceAll("'", "'\\''") + "'";
     await writeFile(shell, `#!/bin/sh\nexport npm_execpath=${quotedNpm}\nexec /bin/sh "$@"\n`, { mode: 0o755 });
     await writeFile(join(bin, "gh"), `#!/usr/bin/env node
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
 import { basename } from "node:path";
 const args = process.argv.slice(2);
 const hosted = ${JSON.stringify(hosted)};
-if (args[0] === "api") {
+if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate-notes")) {
+  appendFileSync(${JSON.stringify(notesRequests)}, JSON.stringify(args) + "\\n");
+  process.stdout.write("HTTP/2.0 200 OK\\n\\n" + readFileSync(${JSON.stringify(generated)}, "utf8"));
+} else if (args[0] === "api") {
   if (args[1] === "repos/npr-test/example/releases/assets/42") process.stdout.write(readFileSync(hosted + ".tgz"));
   else if (existsSync(hosted)) process.stdout.write("HTTP/2.0 200 OK\\n\\n" + readFileSync(hosted, "utf8"));
   else { process.stdout.write("HTTP/2.0 404 Not Found\\n\\n{}"); process.exitCode = 1; }
 } else if (args[0] === "release" && args[1] === "create") {
   if (existsSync(hosted)) throw new Error("Duplicate hosted release");
+  if (existsSync(hosted + ".outage")) {
+    unlinkSync(hosted + ".outage");
+    throw new Error("Simulated hosting outage");
+  }
   writeFileSync(hosted, JSON.stringify({
     tag_name: args[2], name: args[args.indexOf("--title") + 1],
     body: readFileSync(args[args.indexOf("--notes-file") + 1], "utf8"),
@@ -165,7 +190,26 @@ if (args[0] === "api") {
       assert.equal(prepared.nextVersion, undefined);
       assert.equal(JSON.parse(await readFile(env.NPR_STATE_FILE, "utf8")).analysis.version, releasedVersion);
     }
+    const generatedRequests = async () => (await readFile(notesRequests, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    if (githubNotes) {
+      const [request, ...others] = await generatedRequests();
+      assert.equal(others.length, 0);
+      assert.deepEqual(request.filter((arg, index) => request[index - 1] === "-f"), [
+        "tag_name=v0.2.0", `target_commitish=${prepared.initialCommit}`, "previous_tag_name=v0.1.0",
+      ]);
+      assert.deepEqual(JSON.parse(await readFile(env.NPR_STATE_FILE, "utf8")), { notes });
+      // Publication and its retry reuse the prepared notes after GitHub would generate different ones.
+      await writeFile(generated, JSON.stringify({ body: "- Different notes after preparation." }));
+      await writeFile(hosted + ".outage", "");
+      await assert.rejects(command("bash", ["-euo", "pipefail", "-c", steps[publicationStep].run], { cwd: fixture.cwd, env }),
+        /Simulated hosting outage/u);
+    } else await assert.rejects(readFile(notesRequests), { code: "ENOENT" });
     const output = await command("bash", ["-euo", "pipefail", "-c", steps[publicationStep].run], { cwd: fixture.cwd, env });
+    if (githubNotes) {
+      assert.equal(JSON.parse(await readFile(hosted, "utf8")).body, notes + "\n");
+      assert.equal((await generatedRequests()).length, 1);
+      await assert.rejects(readFile(join(fixture.cwd, "CHANGELOG.md")), { code: "ENOENT" });
+    }
     const packageName = selfRelease ? "npm-package-release" : "@npr-test/example";
     assert.ok(output.includes(`[npr] verified: ${packageName}@${releasedVersion}`));
     assert.equal(JSON.parse(await readFile(hosted, "utf8")).tag_name, `v${releasedVersion}`);

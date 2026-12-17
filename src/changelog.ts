@@ -25,6 +25,11 @@ export function changelogTemplate(format: ChangelogFormat, template: ChangelogTe
   return Object.freeze({ placeholder, sections: Object.freeze([...sections]) });
 }
 
+/** Whether Markdown has notes beyond headings, HTML, comments, definitions, and thematic breaks. */
+export function meaningfulNotes(markdown: string): boolean {
+  return document(markdown).children.some(hasNotes);
+}
+
 function hasNotes(node: Nodes): boolean {
   if (["heading", "html", "definition", "thematicBreak"].includes(node.type)) return false;
   if ("value" in node) return Boolean(node.value.trim());

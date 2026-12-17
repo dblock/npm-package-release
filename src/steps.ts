@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import console from "node:console";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { gt, valid } from "semver";
 import { command, numericVersion } from "./command.js";
+import { meaningfulNotes } from "./changelog.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
@@ -16,11 +17,11 @@ import type { LifecycleInvocation, LifecycleFailure } from "./lifecycle.js";
 import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import {
-  DirectoryReleaseStore, GitHubReleaseHost, HookValidator, KeepAChangelog, NumericPatchVersions,
+  DirectoryReleaseStore, GitHubReleaseHost, githubRepository, HookValidator, KeepAChangelog, NumericPatchVersions,
   packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
+  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
@@ -47,6 +48,8 @@ export class ReleaseRuntime {
     readonly identity: ReleaseState,
     readonly provider: ExecutionProvider = currentExecutionProvider(env),
     readonly lifecycle?: LifecycleInvocation,
+    /** Notes the changelog generated from the captured source, retained for this release; see `Changelog.generate`. */
+    readonly generatedNotes?: string,
   ) {}
 
   description(): Release {
@@ -139,6 +142,9 @@ function validateConfig(config: ReleaseConfig): void {
   if (config.changelog !== undefined && config.changelog !== null &&
     (typeof config.changelog.release !== "function" || typeof config.changelog.next !== "function")) {
     throw new Error("Changelog must implement release and next; use a changelog class, not a format object.");
+  }
+  if (config.changelog?.generate !== undefined && typeof config.changelog.generate !== "function") {
+    throw new Error("Changelog generate must be a function.");
   }
   for (const hook of ["prepare", "next"] as const) {
     if (config[hook] !== undefined && typeof config[hook] !== "function") throw new Error(`${hook} must be a function.`);
@@ -261,23 +267,47 @@ async function sharedManifest(projects: readonly PackageProject[]): Promise<Pack
 }
 
 function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManifest, maintenance: boolean) {
-  const repository = manifest.repository?.url?.replace(/^git\+/u, "").match(
-    /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/u,
-  )?.[1];
   // A release from a maintenance branch never replaces the latest GitHub Release.
   return config.host !== undefined ? config.host :
-    new GitHubReleaseHost(run, repository || "", maintenance ? { latest: false } : {});
+    new GitHubReleaseHost(run, githubRepository(manifest) || "", maintenance ? { latest: false } : {});
+}
+
+/** Invocation state saved by an earlier command of the same Actions invocation, such as preparation. */
+async function savedInvocation(path: string | undefined): Promise<Readonly<Record<string, unknown>> | null> {
+  if (!path) return null;
+  const saved: unknown = JSON.parse(await readFile(path, "utf8"));
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("Invalid saved invocation state.");
+  return saved as Record<string, unknown>;
+}
+
+/**
+ * The notes a generating changelog produced for the captured source: restored from the invocation state saved by
+ * preparation, or generated once and saved there before any edits. Saved state never regenerates missing notes.
+ */
+async function generatedNotes(changelog: Changelog | null, saved: Readonly<Record<string, unknown>> | null,
+  state: string | undefined, source: Parameters<NonNullable<Changelog["generate"]>>[0]): Promise<string | undefined> {
+  if (!changelog?.generate) {
+    if (saved && Object.hasOwn(saved, "notes")) throw new Error("Saved release notes require a changelog that generates notes.");
+    return undefined;
+  }
+  if (saved) {
+    if (typeof saved.notes !== "string") throw new Error("Saved invocation state is missing generated release notes.");
+    return saved.notes;
+  }
+  const notes = await changelog.generate(Object.freeze({ ...source }));
+  if (typeof notes !== "string" || !meaningfulNotes(notes)) throw new Error("Generated release notes must not be empty.");
+  if (state) await writeFile(state, JSON.stringify({ notes }), { mode: 0o600 });
+  return notes;
 }
 
 function releaseServices(config: ReleaseConfig,
-  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host"> &
+  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host" | "changelog"> &
     { readonly projects: readonly PackageProject[] }): ReleaseServices {
   return Object.freeze({
     ...core,
     project: core.projects[0],
     projects: Object.freeze([...core.projects]),
     validator: config.validator || new HookValidator(),
-    changelog: config.changelog === undefined ? new KeepAChangelog() : config.changelog,
     verifier: core.publisher ? config.verifier || new RegistryVisibility(core.publisher) : null,
   });
 }
@@ -327,6 +357,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     validateConfig(config);
     const { cwd = process.cwd(), run = command, log = console.log } = options;
     let env = Object.freeze({ ...(options.env || process.env) });
+    const saved = await savedInvocation(env.NPR_STATE_FILE);
     const provider = options.provider || injectedProvider || config.provider || currentExecutionProvider(env);
     const timezone = config.timezone || provider.timezone || "UTC";
     const date = this.date(timezone, env);
@@ -350,6 +381,9 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     env = captured.env;
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
+    const changelog = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
+    const notes = await generatedNotes(changelog, saved,
+      env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute });
     // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
     const npm = new NpmPackage(cwd, execute, maintenance ? { tag: config.distTag ?? branchDistTag(repository.branch) } : {});
@@ -367,9 +401,9 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     });
     await store.initialize(state);
     const services = releaseServices(config, {
-      repository, projects: bindProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host,
+      repository, projects: bindProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host, changelog,
     });
-    const runtime = new ReleaseRuntime(config, cwd, run, log, env, services, state, provider, lifecycleFor(options));
+    const runtime = new ReleaseRuntime(config, cwd, run, log, env, services, state, provider, lifecycleFor(options), notes);
     return Object.freeze({ kind: "initialized", runtime, state, release: runtime.description() });
   }
 }
@@ -385,7 +419,9 @@ export class PrepareRelease implements Step<InitializedRelease, PreparedRelease>
       await runtime.lifecycle?.invoke("prepare", "before", before, before.execution);
       await project.setVersion(state.version);
       await updateVersionReferences(runtime, "prepare", state.version, execution);
-      notes = await changelog?.release({ ...input.release, cwd: runtime.cwd }) || "";
+      const generated = runtime.generatedNotes;
+      notes = await changelog?.release({ ...input.release, cwd: runtime.cwd, ...(generated === undefined ? {} : { notes: generated }) }) || "";
+      if (generated !== undefined && notes.trim() !== generated.trim()) throw new Error("Prepared notes differ from the generated release notes.");
       await runtime.config.prepare?.(runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes))));
       const after = runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes)));
       await runtime.lifecycle?.invoke("prepare", "after", after, after.execution);

@@ -28,7 +28,7 @@ export { GitHubAction, actionEntryPoints } from "./action.js";
 export type { GitHubActionOptions, ActionBuild } from "./action.js";
 export {
   NumericPatchVersions, PatchDevelopment, MarkdownChangelog, KeepAChangelog, IntrideaChangelog,
-  GitHubReleaseHost, HookValidator, DirectoryReleaseStore, RegistryVisibility,
+  GitHubReleaseHost, GitHubReleaseNotes, HookValidator, DirectoryReleaseStore, RegistryVisibility,
 } from "./services.js";
 export {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact, PublishArtifact,

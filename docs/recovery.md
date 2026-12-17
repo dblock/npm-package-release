@@ -40,7 +40,7 @@ A failed npm upload or GitHub Release change may still have been accepted, so th
 
 ## API Operations
 
-`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease` whose runtime carries the invocation inputs. Continue a numeric workflow with `await workflow.run({ ...options, env: built.runtime.env })`; Actions does this between CLI processes. A split semantic release also needs the invocation's analysis, so use the Actions provider or run both in one process.
+`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease` whose runtime carries the invocation inputs. Continue a numeric workflow with `await workflow.run({ ...options, env: built.runtime.env })`; Actions does this between CLI processes. A split semantic release also needs the invocation's analysis, and a split release with [GitHub Release Notes](changelogs.md#github-release-notes) needs its saved notes, so use the Actions provider or run both in one process. Otherwise the notes are generated again and may differ from an existing GitHub Release, which hosting refuses to overwrite.
 
 Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, and `PrepareNextVersion` each reconcile their typed input independently. Custom preparation, hooks, and notifications may run again, so make their effects idempotent; see [Composable Workflows](workflows.md#compose-a-release).
 

@@ -3,15 +3,15 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { inc, valid } from "semver";
+import { compare, inc, valid } from "semver";
 import { numericVersion } from "./command.js";
-import { releaseChangelog, nextChangelog, changelogTemplate } from "./changelog.js";
+import { releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
 import type { ChangelogTemplate } from "./changelog.js";
 import { matchingPublication } from "./package.js";
 import { semanticPlan } from "./semantic.js";
 import type {
-  Artifact, ArtifactContext, Changelog, ChangelogFormat, Command, HookContext, Log, PackagePublisher,
-  RegistryVerifier, ReleaseHost, ReleaseIdentity, ReleaseState, ReleaseStore,
+  Artifact, ArtifactContext, Changelog, ChangelogFormat, Command, HookContext, Log, PackageManifest, PackagePublisher,
+  RegistryVerifier, ReleaseNotesSource, ReleaseHost, ReleaseIdentity, ReleaseState, ReleaseStore,
   ReleaseValidator, ValidationHooks, Verification, VerificationOptions, VersionPolicy, DevelopmentPolicy,
 } from "./contracts.js";
 
@@ -97,6 +97,82 @@ export class IntrideaChangelog extends MarkdownChangelog {
   }
 }
 
+/** The GitHub owner/repository of an HTTPS `repository` URL in a package manifest. */
+export function githubRepository(manifest: Pick<PackageManifest, "repository">): string | undefined {
+  return manifest.repository?.url?.replace(/^git\+/u, "").match(
+    /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/u,
+  )?.[1];
+}
+
+/** A successful `gh api --include` response body, or an error naming the request. */
+function apiBody(output: string, request: string): string {
+  const response = /^HTTP\/[\d.]+ 200[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([\s\S]*)$/u.exec(output);
+  if (!response) throw new Error(`Invalid ${request} response.`);
+  return response[1];
+}
+
+/** Whether GitHub's generated notes say more than the comparison link it always appends. */
+function generatedNotesContent(body: string): boolean {
+  return meaningfulNotes(body.split(/\r?\n/u).filter((line) => !line.trimStart().startsWith("**Full Changelog**")).join("\n"));
+}
+
+/**
+ * GitHub's generated release notes, which summarize merged pull requests and contributors, instead of a changelog file.
+ * Never reads or writes a changelog. Supported only by numeric releases.
+ */
+export class GitHubReleaseNotes implements Changelog {
+  /** The GitHub owner/repository; read from the package `repository` URL when omitted. */
+  readonly repository?: string;
+
+  constructor(options: { readonly repository?: string } = {}) {
+    if (typeof options === "string") throw new Error("GitHubReleaseNotes never reads or writes a changelog file; it takes no path.");
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("Expected GitHubReleaseNotes options.");
+    for (const option of Object.keys(options)) {
+      if (option === "placeholder" || option === "sections") {
+        throw new Error("GitHubReleaseNotes does not accept handwritten changelog templates such as placeholder or sections.");
+      }
+      if (option !== "repository") throw new Error(`Unsupported GitHubReleaseNotes option: ${option}.`);
+    }
+    if (options.repository !== undefined && (typeof options.repository !== "string" ||
+      !/^[\w.-]+\/[\w.-]+$/u.test(options.repository))) throw new Error("Configure a GitHub owner/repository.");
+    this.repository = options.repository;
+    Object.freeze(this);
+  }
+
+  /** Asks GitHub to generate notes for the source, starting at the highest stable release tag it contains. */
+  async generate({ cwd, commit, version, run }: ReleaseNotesSource): Promise<string> {
+    numericVersion(version);
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error("GitHub release notes require a captured commit SHA.");
+    const repository = this.repository ??
+      githubRepository(JSON.parse(await readFile(resolve(cwd, "package.json"), "utf8")));
+    if (!repository) throw new Error("GitHub release notes require a GitHub repository; set an HTTPS GitHub repository URL.");
+    const git = (...args: string[]) => run("git", args, { cwd });
+    if ((await git("rev-parse", "--is-shallow-repository")).trim() === "true") {
+      throw new Error("GitHub release notes require full history and tags, not a shallow checkout.");
+    }
+    const previous = (await git("tag", "--merged", commit)).trim().split(/\r?\n/u)
+      .filter((tag) => /^v\d+\.\d+\.\d+$/u.test(tag) && valid(tag.slice(1)) && compare(tag.slice(1), version) < 0)
+      .sort((a, b) => compare(a.slice(1), b.slice(1))).at(-1);
+    const output = await run("gh", ["api", "--include", "--method", "POST", `repos/${repository}/releases/generate-notes`,
+      "-f", `tag_name=v${version}`, "-f", `target_commitish=${commit}`,
+      ...(previous ? ["-f", `previous_tag_name=${previous}`] : [])], { cwd });
+    const generated = JSON.parse(apiBody(output, "GitHub release notes"));
+    if (!generated || typeof generated !== "object" || typeof generated.body !== "string") {
+      throw new Error("Invalid GitHub release notes response.");
+    }
+    if (!generatedNotesContent(generated.body)) throw new Error("GitHub generated empty release notes.");
+    return generated.body;
+  }
+
+  /** Returns the generated notes unchanged, without touching any file. */
+  async release({ notes }: { readonly notes?: string }): Promise<string> {
+    if (typeof notes !== "string" || !generatedNotesContent(notes)) throw new Error("GitHub release notes were not generated.");
+    return notes;
+  }
+
+  async next(): Promise<void> {}
+}
+
 export class GitHubReleaseHost implements ReleaseHost {
   /** Whether the release is marked latest: `false` keeps the current latest release, and GitHub decides when omitted. */
   readonly latest?: boolean;
@@ -165,9 +241,7 @@ export class GitHubReleaseHost implements ReleaseHost {
       if (/^HTTP\/[\d.]+ 404\b/u.test((error as { stdout?: string }).stdout || "")) return null;
       throw error;
     }
-    const response = /^HTTP\/[\d.]+ 200[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([\s\S]*)$/u.exec(output);
-    if (!response) throw new Error("Invalid hosted release response.");
-    const metadata = JSON.parse(response[1]);
+    const metadata = JSON.parse(apiBody(output, "hosted release"));
     if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) throw new Error("Invalid hosted release metadata.");
     return metadata;
   }

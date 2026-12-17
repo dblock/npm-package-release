@@ -32,7 +32,7 @@ export default new ReleaseWorkflow({
 });
 ```
 
-Your package needs a numeric version, a GitHub `repository` URL, and a `CHANGELOG.md` with real notes under `## [Unreleased]`. `KeepAChangelog` is the default when omitted. By default, validation runs `npm test` and `npm run lint`.
+Your package needs a numeric version, a GitHub `repository` URL, and a `CHANGELOG.md` with real notes under `## [Unreleased]`. `KeepAChangelog` is the default when omitted. To publish GitHub's generated pull request notes without a changelog file, use `changelog: new GitHubReleaseNotes()`; see [GitHub Release Notes](docs/changelogs.md#github-release-notes). By default, validation runs `npm test` and `npm run lint`.
 
 ### 2. Add the Release Workflow
 

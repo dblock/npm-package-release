@@ -220,7 +220,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | Option | Default | Behavior |
 | --- | --- | --- |
 | `hooks` | None | A `LifecycleHooks` instance; see [Lifecycle Hooks](hooks.md). |
-| `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. |
+| `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, [`GitHubReleaseNotes()`](changelogs.md#github-release-notes) for GitHub's generated notes without a file, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. |
 | `branch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `branch` or `branches`, not both. |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
@@ -493,6 +493,8 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `version` | Checked-in version |
 | `timezone` | `UTC` |
 | `build` | `false`; `true` runs `npm run build` before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does |
+
+Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
 Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
 

@@ -2,6 +2,18 @@
 
 ## 0.6.0 to 0.7.0
 
+### GitHub Release Notes
+
+To publish GitHub's generated pull request notes instead of a changelog file, replace your changelog with `GitHubReleaseNotes`:
+
+```js
+import { GitHubReleaseNotes, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({ changelog: new GitHubReleaseNotes() });
+```
+
+Preparation then calls GitHub with the `GH_TOKEN` that both Actions interfaces already pass to it, and leaves any changelog file untouched. See [GitHub Release Notes](docs/changelogs.md#github-release-notes). Existing configurations are unchanged. The SDK changes are additive: `Changelog` gains an optional `generate` method, `release` may receive `notes`, and `ReleaseRuntime` takes an optional trailing `generatedNotes` argument.
+
 ### Release Branch Checks
 
 The reusable `release.yml` now checks out the dispatched branch instead of always the default branch, and no longer skips the job on other branches. The CLI makes the decision: a dispatch from a branch that is not the default, or not listed in [`branches`](docs/usage.md#patch-branches), fails in Prepare Release with `Release checkout must be on the configured default branch.` Nothing changes for releases from the default branch.

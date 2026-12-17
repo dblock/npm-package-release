@@ -70,4 +70,4 @@ The built-in failure reporter always runs too; if a reporter throws, the others 
 
 ## Input Transport and Recovery
 
-On GitHub, the provider passes the source commit, original manifest version, release date, source timestamp, and a private semantic-analysis path between steps through `GITHUB_ENV`; custom providers may implement `capture(inputs)`. A new dispatch never reuses them, and saved artifacts never restore a workflow; see [Recovery and Reconciliation](recovery.md).
+On GitHub, the provider passes the source commit, original manifest version, release date, source timestamp, and a private invocation-state path, holding semantic analysis or generated release notes, between steps through `GITHUB_ENV`; custom providers may implement `capture(inputs)`. A new dispatch never reuses them, and saved artifacts never restore a workflow; see [Recovery and Reconciliation](recovery.md).

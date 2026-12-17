@@ -1,6 +1,6 @@
 # Changelog Templates
 
-Pass a changelog class instance to `ReleaseWorkflow`. The path defaults to `CHANGELOG.md`, relative to the release invocation directory.
+Pass a changelog class instance to `ReleaseWorkflow`. The path defaults to `CHANGELOG.md`, relative to the release invocation directory. To publish [GitHub Release Notes](#github-release-notes) instead of maintaining a file, use `GitHubReleaseNotes`.
 
 Both classes preserve heading depth, surrounding text, history, Unicode, and LF/CRLF line endings. Headings inside code, quotes, and HTML examples are ignored. Empty notes fail before writing.
 
@@ -42,6 +42,28 @@ export const changelog = new IntrideaChangelog("CHANGELOG.md", {
 The default prompt is `- Your contribution here.`. A release must contain at least one prompt outside code, quotes, and HTML examples; all prompts are removed, and a section with only prompts or structural content fails.
 
 The next version's section gets the headings exactly one level below the released heading, each with the prompt, without old notes or deeper subsections. Changelogs without categories get a single prompt.
+
+## GitHub Release Notes
+
+Numeric releases can publish GitHub's generated release notes, which summarize merged pull requests and their authors, instead of a changelog file:
+
+```js
+import { GitHubReleaseNotes, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  changelog: new GitHubReleaseNotes(),
+});
+```
+
+[GitHub's generator](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) follows the repository's release-note configuration. The request names the new `vX.Y.Z` tag, the captured source commit, and the highest stable `vX.Y.Z` tag reachable from it as the previous release. Without one, GitHub picks its own baseline. Versions are selected as usual, and next-development preparation is unchanged.
+
+- Notes are generated once, before any edits, with `gh` and `GH_TOKEN`. This needs a GitHub repository, from the HTTPS `repository` URL or `new GitHubReleaseNotes({ repository: "owner/repository" })`, and full history with tags. It creates no tag or release.
+- A `gh` error or empty notes stop preparation. Notes with only GitHub's `**Full Changelog**` link count as empty.
+- In Actions, preparation saves the notes with the invocation's captured inputs. Publication and later commands in the same job reuse them without calling GitHub again, even if pull requests, tags, or configuration change. Saved inputs without notes fail rather than generating new ones, and saved notes fail with any other changelog. A re-run attempt, a new dispatch, or a separate local `npr prepare` and `npr release` generate notes again; if they differ from an existing GitHub Release, hosting refuses to overwrite it, so edit or remove that release's body before recovering.
+- `GitHubAction` release tags point at build commits outside the branch history, so they are never the previous tag, and GitHub picks its own baseline.
+- Any existing changelog file is left untouched. `GitHubReleaseNotes` takes no path and rejects `placeholder` and `sections`. `SemanticReleaseWorkflow` rejects it, because it generates notes from commits.
+
+A custom `Changelog` can generate notes the same way: implement `generate({ cwd, commit, version, run })`, and `release` receives the retained text as `notes`.
 
 ## Pure Transformations
 

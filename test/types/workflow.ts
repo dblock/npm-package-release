@@ -3,12 +3,12 @@ import {
   PublishArtifact, release, ReleaseWorkflow,
   LocalExecutionProvider, prepare,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
-  LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
+  GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
-  ExecutionContext, ExecutionProvider,
+  ExecutionContext, ExecutionProvider, ReleaseNotesSource,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
   LifecycleHook, LifecycleContext,
 } from "../../src/index.js";
@@ -94,6 +94,20 @@ new ReleaseWorkflow({ branches: "1-stable" });
 new ReleaseWorkflow();
 new ReleaseWorkflow({ changelog: new KeepAChangelog("docs/CHANGES.md"), validator: new HookValidator() });
 new ReleaseWorkflow({ changelog: new IntrideaChangelog() });
+new ReleaseWorkflow({ changelog: new GitHubReleaseNotes() });
+new ReleaseWorkflow({ changelog: new GitHubReleaseNotes({ repository: "owner/repository" }) });
+// @ts-expect-error GitHub release notes never read a changelog file.
+new GitHubReleaseNotes("CHANGELOG.md");
+// @ts-expect-error GitHub release notes have no handwritten template.
+new GitHubReleaseNotes({ placeholder: "* Contribute." });
+class CommandNotes implements Changelog {
+  async generate({ commit, version, run }: ReleaseNotesSource): Promise<string> {
+    return run("notes", [commit, version]);
+  }
+  async release({ notes }: { version: string; date: string; notes?: string }): Promise<string> { return notes ?? ""; }
+  async next(): Promise<void> {}
+}
+new ReleaseWorkflow({ changelog: new CommandNotes() });
 new KeepAChangelog("CHANGELOG.md", { placeholder: "* Contribute.", sections: ["Added", "Fixed"] });
 new IntrideaChangelog("CHANGELOG.md", { placeholder: "* Contribute." });
 new MarkdownSection("README.md", "## Stable").replace("New.", { cwd: "." });

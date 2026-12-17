@@ -3,6 +3,7 @@
 ## 0.7.0 (Next)
 
 - [#81](https://github.com/dblock/npm-package-release/pull/81): Release patches from maintenance branches listed in `branches`, published with the `release-BRANCH` dist-tag or `distTag` and a GitHub Release that is not marked latest; the reusable workflow checks out the dispatched branch - [@dblock](https://github.com/dblock).
+- [#82](https://github.com/dblock/npm-package-release/pull/82): Publish GitHub's generated pull request notes instead of a changelog file with `changelog: new GitHubReleaseNotes()`, generated once during preparation and reused by publication and retries in the same job - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

@@ -154,8 +154,24 @@ export interface PackagePublisher {
   view(name: string, version: string): Promise<RegistryMetadata | null>;
   publish(archive: string): Promise<void>;
 }
+/** The captured release source that a release notes generator describes. */
+export interface ReleaseNotesSource {
+  readonly cwd: string;
+  /** The captured source commit SHA, before any release edits. */
+  readonly commit: string;
+  readonly version: string;
+  readonly run: Command;
+}
 export interface Changelog {
-  release(identity: { readonly version: string; readonly date: string; readonly cwd?: string }): Promise<string>;
+  /**
+   * Generates the release notes from the captured source instead of reading them from a file. The workflow calls it
+   * once per release before edits, retains the text with the captured invocation inputs, and passes it to `release`.
+   */
+  generate?(source: ReleaseNotesSource): Promise<string>;
+  /** Updates the changelog and returns the release notes; `notes` holds the text `generate` returned. */
+  release(identity: {
+    readonly version: string; readonly date: string; readonly cwd?: string; readonly notes?: string;
+  }): Promise<string>;
   next(identity: { readonly version: string; readonly releasedVersion: string; readonly cwd?: string }): Promise<void>;
 }
 export interface VersionPolicy {

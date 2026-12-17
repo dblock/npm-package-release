@@ -62,6 +62,12 @@ export class GeneratedChangelog implements Changelog {
   async next(): Promise<void> {}
 }
 
+function numericNotesOnly(config: SemanticReleaseConfig): void {
+  if (typeof config?.changelog?.generate === "function") {
+    throw new Error("SemanticReleaseWorkflow does not support changelogs that generate notes, such as GitHubReleaseNotes; use ReleaseWorkflow.");
+  }
+}
+
 function defaultBranchOnly(config: SemanticReleaseConfig): void {
   if (config && typeof config === "object" && (config.branches !== undefined || config.distTag !== undefined)) {
     throw new Error("SemanticReleaseWorkflow does not support branches: it releases only from the default branch.");
@@ -73,6 +79,7 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
   constructor(readonly config: SemanticReleaseConfig = {}) {}
   async run(options: AnalyzedReleaseOptions, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<InitializedRelease> {
     defaultBranchOnly(this.config);
+    numericNotesOnly(this.config);
     const { analysis } = options;
     if (!analysis.releasable) throw new Error("Nothing to release: no release-eligible commits.");
     const { cwd = process.cwd(), run = command, env = process.env } = options;
@@ -115,6 +122,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
   constructor(config: SemanticReleaseConfig = {}) {
     validateDestinations(config);
     defaultBranchOnly(config);
+    numericNotesOnly(config);
     if (configuredProjects(config).some((project) => project instanceof GitHubAction)) {
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
