@@ -40,6 +40,9 @@ export async function checkActions(t, archive, files = [
     assert.ok(preparation >= 0 && publicationStep === preparation + 2, `Missing prepublication upload in ${file}`);
     const upload = steps[preparation + 1];
     assert.match(upload.uses, /^actions\/upload-artifact@/u);
+    assert.equal(upload.id, "preserve");
+    // Publication downloads and checks that upload before it publishes anything.
+    assert.equal(steps[publicationStep].env.NPR_ARTIFACT_ID, "${{ steps.preserve.outputs.artifact-id }}");
     assert.equal(upload.with["if-no-files-found"], "error");
     assert.equal(upload.with["include-hidden-files"], true);
     // A dry run of the reusable workflow stops after preflight; nothing else changes when a step runs.
@@ -216,6 +219,8 @@ if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate
     }
     const packageName = selfRelease ? "npm-package-release" : "@npr-test/example";
     assert.ok(output.includes(`[npr] verified: ${packageName}@${releasedVersion}`));
+    // The simulation has no GitHub API to download the upload from; test/preservation.test.js covers that.
+    assert.ok(output.includes("[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set"));
     assert.equal(JSON.parse(await readFile(hosted, "utf8")).tag_name, `v${releasedVersion}`);
     // Only a maintenance branch keeps the latest dist-tag and GitHub Release where they are.
     assert.equal(JSON.parse(await readFile(publication, "utf8")).tag, branch === "master" ? "--tag=latest" : `--tag=release-${branch}`);

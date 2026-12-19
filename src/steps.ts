@@ -11,7 +11,9 @@ import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
+import { verifyPreservation } from "./preservation.js";
 import { Download, GitHubDownloader, downloadFiles } from "./download.js";
+import type { Downloader } from "./download.js";
 import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
 import { updateReferences, versionReferences } from "./references.js";
@@ -598,6 +600,36 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     await repository.bundle(join(store.directory, "release.bundle"), state.version);
     await writeFile(join(store.directory, "release-notes.md"), notes + "\n");
     return Object.freeze({ kind: "built", runtime, release, state: await runtime.report(updated, "built") });
+  }
+}
+
+/**
+ * On GitHub Actions with `NPR_ARTIFACT_ID`, which both Actions interfaces set from the prepublication upload, downloads
+ * that upload through the REST API and checks that it belongs to this run attempt and holds the retained archives,
+ * notes, and release assets byte for byte, before anything is published. The `downloader` defaults to the configured
+ * one, or `GitHubDownloader`.
+ */
+export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> {
+  readonly id = "preservation";
+  constructor(readonly downloader?: Downloader) {}
+
+  async run(input: BuiltRelease): Promise<BuiltRelease> {
+    const { runtime, state } = input;
+    if (runtime.provider.name !== "github") return input;
+    if (runtime.env.NPR_ARTIFACT_ID === undefined) {
+      runtime.log("[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set");
+      return input;
+    }
+    const required = [
+      // Git bundles need not be byte-identical when rebuilt, so the archives, notes, and assets identify the release.
+      ...releaseArtifacts(state).map(({ filename }) => filename), "release-notes.md",
+      ...(state.assets ?? []).map(({ name }) => `${ASSET_DIRECTORY}/${name}`),
+    ];
+    const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
+    const configured = this.downloader ?? runtime.config.downloader ?? new GitHubDownloader();
+    const downloader = configured.bind ? configured.bind(Object.freeze({ cwd: runtime.cwd, run, env: runtime.env })) : configured;
+    runtime.log(`[npr] ${await verifyPreservation({ downloader, env: runtime.env, directory: runtime.services.store.directory, required })}`);
+    return input;
   }
 }
 

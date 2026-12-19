@@ -63,7 +63,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   Workflow, ReleaseObserver, InitializeRelease, PrepareRelease, ValidateRelease,
-  CommitRelease, BuildArtifact, PublishArtifact, PushRelease, CreateHostedRelease,
+  CommitRelease, BuildArtifact, VerifyPreservedRelease, PublishArtifact, PushRelease, CreateHostedRelease,
   PrepareNextVersion, VerifyRelease,
 } from "npm-package-release";
 
@@ -89,6 +89,7 @@ const preparation = Workflow.start(new ReleaseObserver())
   .then(new CheckArchiveSize());
 
 const publication = preparation
+  .then(new VerifyPreservedRelease())
   .then(new PublishArtifact())
   .then(new PushRelease())
   .then(new CreateHostedRelease())
