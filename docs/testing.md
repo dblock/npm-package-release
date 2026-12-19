@@ -73,6 +73,8 @@ Child commands drop inherited credentials, Actions state, npm settings, Git over
 - The host checks archive identity and the notes file only, not other GitHub Release metadata.
 - Both read the manifest inside the npm tarball. The host stores every other file, such as a zip, unchanged and without identity checks. To check GitHub Release behavior, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action tests.
 
+`TestGitHubDownloader` is a `GitHubDownloader` that also allows plain HTTP to loopback addresses, so [downloads](usage.md#download-files-built-elsewhere) can run against a local server that simulates the GitHub API and signed storage. Pass it as `downloader` with `apiUrl: "http://127.0.0.1:PORT"`.
+
 To test a failure, pass a failing instance to the same builder:
 
 ```js

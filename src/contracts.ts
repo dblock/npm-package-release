@@ -3,6 +3,7 @@ import type { WorkflowObserver } from "./workflow.js";
 import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
+import type { Download, Downloader } from "./download.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -101,6 +102,10 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly floatingTags?: readonly FloatingTag[];
   /** Project-built files attached to the GitHub Release next to the project archives. */
   readonly assets?: ReleaseAssets;
+  /** Files downloaded after the release commit, before the package command and the project archives. */
+  readonly download?: readonly Download[];
+  /** Fetches the downloads; `GitHubDownloader` by default. */
+  readonly downloader?: Downloader;
   readonly prepare?: (context: HookContext) => Promise<void>;
   readonly next?: (context: HookContext) => Promise<void>;
 }

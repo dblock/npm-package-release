@@ -270,7 +270,6 @@ test("release assets are validated when the workflow is constructed", () => {
     [{ files: [7], artifactCheckCommand: check, packageCommand: check }, /repository-relative globs/u],
     [{ files: ["a", "a"], artifactCheckCommand: check, packageCommand: check }, /must be distinct/u],
     [{ files: ["a"], packageCommand: check }, /artifactCheckCommand must be a nonempty array/u],
-    [{ files: ["a"], artifactCheckCommand: check }, /packageCommand must be a nonempty array/u],
     [{ files: ["{..,dist}/a"], artifactCheckCommand: check, packageCommand: check }, /repository-relative globs/u],
     [{ files: ["{.git,dist}/a"], artifactCheckCommand: check, packageCommand: check }, /repository-relative globs/u],
     [{ files: ["a"], packageCommand: check, artifactCheckCommand: "node check.mjs" }, /artifactCheckCommand must be a nonempty array/u],
@@ -285,6 +284,7 @@ test("release assets are validated when the workflow is constructed", () => {
   assert.throws(() => new ReleaseWorkflow({ assets: { files: ["dist/*"], packageCommand: check, artifactCheckCommand: check } }),
     /assets must be a ReleaseAssets instance/u);
   assert.throws(() => new ReleaseWorkflow({ assets, host: null }), /Release assets need a release host/u);
+  assert.equal(new ReleaseAssets({ files: ["a"], artifactCheckCommand: check }).packageCommand, undefined);
   assert.throws(() => new SemanticReleaseWorkflow({ assets, host: null }), /Release assets need a release host/u);
   assert.ok(new ReleaseWorkflow({ assets }).preparation);
 });

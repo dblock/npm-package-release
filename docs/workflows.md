@@ -116,7 +116,7 @@ In TypeScript, declare `class CheckArchiveSize implements Step<BuiltRelease, Bui
 
 ### Ordering and Safety
 
-Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. The standard workflows add `BuildAssets` between `CommitRelease` and `BuildArtifact` only when `assets` is configured, `MoveFloatingTags` after `CreateHostedRelease` only when `floatingTags` is configured, and `PrepareNextVersion` only when `development` is not `null`.
+Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. The standard workflows add `DownloadFiles` after `CommitRelease` only when `download` is configured, `BuildAssets` before `BuildArtifact` only when `assets` is configured, `MoveFloatingTags` after `CreateHostedRelease` only when `floatingTags` is configured, and `PrepareNextVersion` only when `development` is not `null`.
 
 Types describe data dependencies only; a custom workflow owns any safety guarantee it bypasses. See [DESIGN.md](../DESIGN.md#composition-boundaries).
 

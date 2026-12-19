@@ -6,6 +6,8 @@ import process from "node:process";
 import { Minimatch } from "minimatch";
 import { command, numericVersion } from "./command.js";
 import { LocalExecutionProvider } from "./execution.js";
+import { GitHubDownloader, LOOPBACK } from "./download.js";
+import type { GitHubDownloaderOptions } from "./download.js";
 import type {
   Command, Environment, PackagePublisher, RegistryMetadata, ReleaseHost, ReleaseIdentity, ReleaseOptions,
 } from "./contracts.js";
@@ -89,6 +91,13 @@ export class TestPublisher implements PackagePublisher {
     const bytes = await readFile(archive);
     const { name, version } = await archiveMetadata(archive, bytes);
     await retain(this.archive(name, version), bytes, this.failure);
+  }
+}
+
+/** A `GitHubDownloader` that also allows plain HTTP to loopback addresses, for a local test server. */
+export class TestGitHubDownloader extends GitHubDownloader {
+  constructor(options: GitHubDownloaderOptions = {}) {
+    super(options, LOOPBACK);
   }
 }
 

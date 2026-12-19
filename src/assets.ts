@@ -24,8 +24,11 @@ export interface ReleaseAssetInventory extends ReleaseIdentity {
 export interface ReleaseAssetsOptions {
   /** Repository-relative globs; each must match at least one regular file. */
   readonly files: readonly string[];
-  /** Runs without a shell from the repository root on the release commit, before the files are selected. */
-  readonly packageCommand: readonly string[];
+  /**
+   * Runs without a shell from the repository root on the release commit, after any downloads and before the files are
+   * selected. Optional when the release has downloads, whose files are then selected as they are.
+   */
+  readonly packageCommand?: readonly string[];
   /** Runs without a shell from the repository root against the retained copies. */
   readonly artifactCheckCommand: readonly string[];
 }
@@ -60,7 +63,7 @@ function assetPattern(pattern: unknown): string {
 /** Project-built files attached to the GitHub Release, selected after an optional package command. */
 export class ReleaseAssets {
   readonly #files: readonly string[];
-  readonly packageCommand: readonly string[];
+  readonly packageCommand?: readonly string[];
   readonly artifactCheckCommand: readonly string[];
 
   constructor(options: ReleaseAssetsOptions) {
@@ -74,9 +77,11 @@ export class ReleaseAssets {
     if (!Array.isArray(files) || !files.length) throw new Error("ReleaseAssets files must be a nonempty list of globs.");
     this.#files = Object.freeze(files.map(assetPattern));
     if (new Set(this.#files).size !== this.#files.length) throw new Error("ReleaseAssets files must be distinct.");
-    this.packageCommand = argv(packageCommand, "packageCommand");
-    if (this.packageCommand.some((part) => part.includes("{artifact-directory}"))) {
-      throw new Error("ReleaseAssets packageCommand runs before files are retained; {artifact-directory} is for artifactCheckCommand.");
+    if (packageCommand !== undefined) {
+      this.packageCommand = argv(packageCommand, "packageCommand");
+      if (this.packageCommand.some((part) => part.includes("{artifact-directory}"))) {
+        throw new Error("ReleaseAssets packageCommand runs before files are retained; {artifact-directory} is for artifactCheckCommand.");
+      }
     }
     this.artifactCheckCommand = argv(artifactCheckCommand, "artifactCheckCommand");
     Object.freeze(this);
@@ -260,9 +265,11 @@ export async function buildAssets(assets: ReleaseAssets, context: AssetContext):
   let records = await reusableAssets(root, inventoryFile, context);
   if (records) context.log(`[npr] reusing release assets retained for ${commit}`);
   else {
-    const [program, ...args] = assets.packageCommand;
-    await run(program, args.map((arg) => expand(arg, values)), { cwd, env });
-    await context.clean();
+    if (assets.packageCommand) {
+      const [program, ...args] = assets.packageCommand;
+      await run(program, args.map((arg) => expand(arg, values)), { cwd, env });
+      await context.clean();
+    }
     records = await retain(cwd, assets.files, directory, root, inventoryFile, { name, version, commit });
   }
   const [program, ...args] = assets.artifactCheckCommand;
