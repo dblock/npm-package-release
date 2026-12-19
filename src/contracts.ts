@@ -4,6 +4,7 @@ import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
 import type { Download, Downloader } from "./download.js";
+import type { ReleaseAttestation } from "./attestation.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -64,6 +65,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly assets?: readonly ReleaseAssetFile[];
   readonly nextCommit?: string;
   readonly floatingTags?: readonly string[];
+  /** The build provenance attestation of the released files, created before publication when the workflow attests. */
+  readonly attestation?: ReleaseAttestation;
   readonly verification?: Verification | "failed";
   readonly error?: string;
   readonly failedStep?: string;
@@ -237,4 +240,9 @@ export interface ReleaseServices {
 }
 export interface VerifyOptions extends ReleaseOptions {
   readonly services?: Partial<ReleaseServices>;
+  /**
+   * Also check every released file with `gh attestation verify`: `true` uses the repository the attestation recorded,
+   * and a string names the `OWNER/REPO` to verify against.
+   */
+  readonly attestations?: boolean | string;
 }

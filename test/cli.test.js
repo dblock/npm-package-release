@@ -23,7 +23,7 @@ test("CLI flags and configuration errors fail without publishing", async (t) => 
     ["release"], ["release", "--config", "missing.js"],
     ["release", "--unknown"], ["release", "--version"],
     ["release", "extra"], ["verify", "--config", "npr.config.js"],
-    ["verify", "--artifacts", cwd],
+    ["verify", "--artifacts", cwd], ["verify", "--repo", "owner/example"], ["verify", "--repo", "", "--artifacts", cwd],
     ["complete", "--version", "1.0.0"], ["complete"],
   ]) {
     const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: "utf8" });

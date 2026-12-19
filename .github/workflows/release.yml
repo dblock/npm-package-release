@@ -42,11 +42,13 @@ on:
         description: Only check release prerequisites; edit, push, and publish nothing.
         type: boolean
         default: false
+      attest:
+        description: Attest the release files with actions/attest before publication; the caller grants attestations write.
+        type: boolean
+        default: false
 
-permissions:
-  actions: read
-  contents: write
-  id-token: write
+# The job uses the caller's permissions: actions read, contents write, id-token write, and attestations write to attest.
+# A reusable workflow that declared attestations write would fail every caller that doesn't grant it.
 
 concurrency:
   group: npm-package-release-${{ github.repository }}
@@ -131,10 +133,19 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+      - name: Attest Release Files
+        id: attest
+        if: ${{ inputs.attest && !inputs.dry-run }}
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
       - name: Publish Release
         if: ${{ !inputs.dry-run }}
         env:
           NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
+          NPR_ATTEST: ${{ inputs.attest }}
+          NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
+          NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
         if: ${{ always() && !inputs.dry-run }}

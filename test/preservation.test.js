@@ -66,6 +66,7 @@ function uploadZip(files, { stored = false, directories = ["assets/"] } = {}) {
 
 const files = {
   "example-0.2.0.tgz": "archive bytes", "release-notes.md": "- Notes.\n", "assets/tool.bin": "binary",
+  "attestation-subjects.txt": "attested\n",
   "release.json": '{"phase":"built"}', "release.bundle": "bundle",
 };
 const required = ["example-0.2.0.tgz", "release-notes.md", "assets/tool.bin"];
@@ -186,7 +187,7 @@ test("the step downloads the upload from the GitHub REST API before publication"
     },
   };
   assert.equal(await new VerifyPreservedRelease(github).run(input), input);
-  assert.deepEqual(log, ["[npr] verified prepublication upload npm-release-prepared-1234-2 (artifact 7, 3 files)"]);
+  assert.deepEqual(log, ["[npr] verified prepublication upload npm-release-prepared-1234-2 (artifact 7, 4 files)"]);
   // The token goes only to the API, never to storage.
   assert.deepEqual(requests.map(({ path, authorization }) => [path.replace(/\?.*$/u, ""), authorization]), [
     ["/repos/owner/example/actions/runs/1234/artifacts", "Bearer test-token"],
@@ -209,8 +210,8 @@ test("the step downloads the upload from the GitHub REST API before publication"
   assert.equal(log.at(-1), "[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set");
 });
 
-test("Actions releases check the upload right before publication", async () => {
+test("Actions releases check the upload and record the attestation right before publication", async () => {
   const { finishRelease } = await import("../dist/release.js");
   const { Workflow } = await import("../dist/workflow.js");
-  assert.deepEqual(finishRelease(Workflow.start(), {}).steps.slice(0, 2), ["preservation", "publish"]);
+  assert.deepEqual(finishRelease(Workflow.start(), {}).steps.slice(0, 3), ["preservation", "attestation", "publish"]);
 });

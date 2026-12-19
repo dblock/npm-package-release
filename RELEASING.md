@@ -34,7 +34,7 @@ Build before invoking the checkout's CLI with `node bin/npr.js`. `release` and `
 
 4. Check the run summary, the registry version and checksums, the `vVERSION` tag, the GitHub Release, and the next-development commit on `master`.
 
-`self-release.yml` calls the local `./.github/workflows/release.yml` with `build: true`. That workflow owns the manual-dispatch guard, the `release` environment, permissions, concurrency, Git identity, artifact uploads, and publication. It installs Node.js 26, npm 12, and dependencies, builds the checkout, and runs its own CLI through `npm exec --offline -- npr` with the root `npr.config.js`, never a previously published copy. The CLI refuses any branch but `master`, because the root configuration lists no `branches`. Consumers leave `build` at `false`.
+`self-release.yml` calls the local `./.github/workflows/release.yml` with `build: true` and grants its permissions. `release.yml` owns the manual-dispatch guard, the `release` environment, concurrency, Git identity, artifact uploads, and publication. It installs Node.js 26, npm 12, and dependencies, builds the checkout, and runs its own CLI through `npm exec --offline -- npr` with the root `npr.config.js`, never a previously published copy. The CLI refuses any branch but `master`, because the root configuration lists no `branches`. Consumers leave `build` at `false`.
 
 The run then:
 
@@ -63,7 +63,7 @@ Setup was authorized on November 11, 2026. The GitHub environment and default-br
 
 - npm checks the caller filename `self-release.yml`, not the called `release.yml`.
 - No npm publishing secrets are stored. Do not use `NODE_AUTH_TOKEN` or long-lived npm tokens; Trusted Publishing supplies provenance automatically.
-- Both workflows request `actions: read`, `contents: write`, and `id-token: write`; repository-default workflow permissions stay read-only. The release runs on a GitHub-hosted runner.
+- `self-release.yml` requests `actions: read`, `contents: write`, and `id-token: write`, and `release.yml` uses them; repository-default workflow permissions stay read-only. It does not set `attest`. The release runs on a GitHub-hosted runner.
 - The PR requirement was removed from the ruleset so the release can push to `master`. Any writer can therefore fast-forward `master`, but ordinary development still requires PRs. Setup does not authorize dispatch, publication, or tags.
 
 To inspect the npm settings, use npm 11.15 or later (Node.js 26 and npm 12) and complete the browser 2FA prompt yourself:

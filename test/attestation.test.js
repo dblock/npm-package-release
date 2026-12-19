@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import test from "node:test";
+import {
+  attestationSubjects, attestedFiles, fileCount, releaseAttestation, verifyAttestations, writeAttestationSubjects,
+} from "../dist/attestation.js";
+import { ATTESTATION_SUBJECTS, DirectoryReleaseStore, RecordAttestation, ReleaseWorkflow, release, verify } from "../dist/index.js";
+import { releaseFixture } from "./helpers/release-fixture.js";
+
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const files = {
+  "example-0.2.0.tgz": "package", "example-v0.2.0.zip": "zip", "assets/tool.bin": "binary",
+  "assets/example-0.2.0.assets.json": "inventory", "release-notes.md": "- Notes.\n", "release.bundle": "bundle",
+};
+const state = {
+  name: "example", version: "0.2.0", timezone: "UTC", verificationOptions: { attempts: 1, delay: 0 },
+  artifacts: [{ filename: "example-0.2.0.tgz" }, { filename: "example-v0.2.0.zip" }],
+  assets: [{ name: "tool.bin" }, { name: "example-0.2.0.assets.json" }],
+};
+const subjects = [
+  { name: "example-0.2.0.tgz", sha256: sha256("package") }, { name: "example-v0.2.0.zip", sha256: sha256("zip") },
+  { name: "tool.bin", sha256: sha256("binary") }, { name: "example-0.2.0.assets.json", sha256: sha256("inventory") },
+];
+
+async function retained(t) {
+  const directory = await mkdtemp(join(tmpdir(), "npr-attestation-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, "assets"));
+  for (const [path, content] of Object.entries(files)) await writeFile(join(directory, ...path.split("/")), content);
+  return directory;
+}
+
+test("the release attests every archive and release asset it publishes or attaches, with the inventory", async (t) => {
+  const directory = await retained(t);
+  assert.deepEqual(attestedFiles(directory, state).map(({ path }) => path), [
+    join(directory, "example-0.2.0.tgz"), join(directory, "example-v0.2.0.zip"),
+    join(directory, "assets", "tool.bin"), join(directory, "assets", "example-0.2.0.assets.json"),
+  ]);
+  assert.deepEqual(await attestationSubjects(directory, state), subjects);
+  await writeAttestationSubjects(directory, state);
+  // The sha256sum format that the subject-checksums input of actions/attest reads; notes and bundles are not attested.
+  assert.equal(await readFile(join(directory, ATTESTATION_SUBJECTS), "utf8"),
+    subjects.map(({ name, sha256: digest }) => `${digest}  ${name}\n`).join(""));
+  const archiveOnly = { ...state, artifacts: [{ filename: "example-0.2.0.tgz" }], assets: undefined };
+  assert.deepEqual(await attestationSubjects(directory, archiveOnly), subjects.slice(0, 1));
+  await assert.rejects(attestationSubjects(directory, { ...state, artifacts: [], assets: undefined }),
+    /^Error: The release has no files to attest\.$/u);
+  await rm(join(directory, "example-v0.2.0.zip"));
+  await assert.rejects(attestationSubjects(directory, state), { code: "ENOENT" });
+  if (process.platform !== "win32") {
+    await symlink(join(directory, "example-0.2.0.tgz"), join(directory, "example-v0.2.0.zip"));
+    await assert.rejects(attestationSubjects(directory, state), /^Error: Retained example-v0\.2\.0\.zip is not a regular file\.$/u);
+  }
+});
+
+test("publication records the attestation only for the files that were attested", async (t) => {
+  const directory = await retained(t);
+  const env = {
+    NPR_ATTESTATION_ID: "77", NPR_ATTESTATION_URL: "https://github.com/owner/example/attestations/77", GITHUB_REPOSITORY: "owner/example",
+  };
+  for (const id of [undefined, "", " "]) {
+    assert.equal(await releaseAttestation(directory, state, { ...env, NPR_ATTESTATION_ID: id }), null);
+    assert.equal(await releaseAttestation(directory, state, { ...env, NPR_ATTEST: "false", NPR_ATTESTATION_ID: id }), null);
+    // With attest enabled, a missing attestation stops the release instead of publishing without one.
+    await assert.rejects(releaseAttestation(directory, state, { ...env, NPR_ATTEST: "true", NPR_ATTESTATION_ID: id }),
+      /^Error: Attestation was requested, but the attest step produced no attestation ID\.$/u);
+  }
+  await assert.rejects(releaseAttestation(directory, state, env), /^Error: Retained attestation-subjects\.txt is missing\.$/u);
+  await mkdir(join(directory, ATTESTATION_SUBJECTS));
+  await assert.rejects(releaseAttestation(directory, state, env), { code: "EISDIR" });
+  await rm(join(directory, ATTESTATION_SUBJECTS), { recursive: true });
+  await writeAttestationSubjects(directory, state);
+  assert.deepEqual(await releaseAttestation(directory, state, env), {
+    id: "77", url: env.NPR_ATTESTATION_URL, repository: "owner/example", subjects,
+  });
+  assert.deepEqual(await releaseAttestation(directory, state, { NPR_ATTESTATION_ID: "77", NPR_ATTESTATION_URL: "" }), { id: "77", subjects });
+  // A file that changed after the attest step signed its digest stops the release before publication.
+  await writeFile(join(directory, "assets", "tool.bin"), "other");
+  await assert.rejects(releaseAttestation(directory, state, env), /^Error: The attested files differ from the release files\.$/u);
+  // Preparation for publication keeps the attested list; without an attestation it writes the current one.
+  await writeAttestationSubjects(directory, state, env);
+  await assert.rejects(releaseAttestation(directory, state, env), /^Error: The attested files differ from the release files\.$/u);
+  await writeAttestationSubjects(directory, state);
+  assert.equal((await releaseAttestation(directory, state, env)).subjects[2].sha256, sha256("other"));
+  assert.equal(fileCount(1), "1 file");
+  assert.equal(fileCount(4), "4 files");
+});
+
+test("a release whose files differ from the attested ones publishes nothing", async (t) => {
+  const fixture = await releaseFixture(t);
+  const workflow = new ReleaseWorkflow(fixture.config);
+  const prepared = await workflow.prepare({ ...fixture, version: "0.1.0" });
+  const subjects = join(prepared.runtime.services.store.directory, ATTESTATION_SUBJECTS);
+  const [archive] = prepared.state.artifacts;
+  assert.equal(await readFile(subjects, "utf8"), `${sha256(await readFile(join(fixture.artifacts, archive.filename)))}  ${archive.filename}\n`);
+  // As if the attest step had signed other bytes than the ones the release rebuilds and publishes.
+  await writeFile(subjects, `${"0".repeat(64)}  ${archive.filename}\n`);
+  await assert.rejects(release(workflow, { ...fixture, version: "0.1.0", env: { ...fixture.env, NPR_ATTESTATION_ID: "77" } }),
+    /^Error: The attested files differ from the release files\.$/u);
+  assert.equal(fixture.published.length, 0);
+  assert.equal((await fixture.state()).failedStep, "attestation");
+});
+
+test("the attestation step saves the attestation in the release state and logs it", async (t) => {
+  const directory = await retained(t);
+  await writeAttestationSubjects(directory, state);
+  const store = new DirectoryReleaseStore(directory);
+  await store.initialize(state);
+  const log = [];
+  const input = Object.freeze({
+    kind: "built", state, runtime: { env: {}, log: (line) => log.push(line), services: { store } },
+  });
+  assert.equal(await new RecordAttestation().run(input), input);
+  assert.equal((await store.read()).attestation, undefined);
+  const attested = { ...input, runtime: { ...input.runtime, env: { NPR_ATTESTATION_ID: "77" } } };
+  const output = await new RecordAttestation().run(attested);
+  assert.deepEqual(output.state.attestation, { id: "77", subjects });
+  assert.ok(Object.isFrozen(output.state.attestation.subjects[0]));
+  assert.deepEqual((await store.read()).attestation, { id: "77", subjects });
+  assert.deepEqual(log, ["[npr] attested 4 files: 77"]);
+});
+
+test("verification checks each released file with gh attestation verify when asked", async (t) => {
+  const directory = await retained(t);
+  const calls = [];
+  const log = [];
+  const run = async (program, args) => {
+    calls.push([program, ...args]);
+    if (args.includes(join(directory, "assets", "tool.bin")) && args.includes("other/example")) throw new Error("no attestation");
+    return "";
+  };
+  const recorded = { ...state, attestation: { id: "77", repository: "owner/example", subjects } };
+  await verifyAttestations({ directory, state: recorded, run, log: (line) => log.push(line) });
+  assert.deepEqual(calls, attestedFiles(directory, state).map(({ path }) => ["gh", "attestation", "verify", path, "--repo", "owner/example"]));
+  assert.deepEqual(log, ["[npr] verified attestations of 4 files from owner/example"]);
+  await assert.rejects(verifyAttestations({ directory, state: recorded, repository: "other/example", run, log() {} }), (error) =>
+    error.message === "tool.bin has no valid attestation from other/example." && error.cause.message === "no attestation");
+  await assert.rejects(verifyAttestations({ directory, state, run, log() {} }),
+    /^Error: Name the repository whose attestations to verify with --repo OWNER\/REPO\.$/u);
+  await assert.rejects(verifyAttestations({ directory, state, repository: "owner/example --deny", run, log() {} }),
+    /^Error: Attestations need a GitHub OWNER\/REPO repository\.$/u);
+  await assert.rejects(verifyAttestations({ directory, state: { ...state, artifacts: [], assets: undefined }, repository: "o/r", run, log() {} }),
+    /^Error: The release has no files to attest\.$/u);
+});
+
+test("npr verify checks attestations before the release and leaves them alone by default", async (t) => {
+  const directory = await retained(t);
+  const store = new DirectoryReleaseStore(directory);
+  await store.initialize(state);
+  const calls = [];
+  const run = async (program, args) => { calls.push([program, ...args]); throw new Error("not attested"); };
+  // An attestation failure stops verification before any registry or Git check.
+  await assert.rejects(verify({ services: { store }, run, log() {}, attestations: "owner/example" }),
+    /^Error: example-0\.2\.0\.tgz has no valid attestation from owner\/example\.$/u);
+  assert.deepEqual(calls, [["gh", "attestation", "verify", join(directory, "example-0.2.0.tgz"), "--repo", "owner/example"]]);
+  await assert.rejects(verify({ services: { store }, run, log() {}, attestations: true }), /--repo OWNER\/REPO/u);
+  // Without a repository, the one recorded in release.json is used.
+  await store.save({ ...state, attestation: { id: "77", repository: "recorded/example", subjects } });
+  calls.length = 0;
+  await assert.rejects(verify({ services: { store }, run, log() {}, attestations: true }), /from recorded\/example\./u);
+  assert.deepEqual(calls[0].slice(-2), ["--repo", "recorded/example"]);
+  calls.length = 0;
+  await assert.rejects(verify({ services: { store }, run, log() {} }));
+  assert.equal(calls.some(([program, subcommand]) => program === "gh" && subcommand === "attestation"), false);
+});
