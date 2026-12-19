@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import process from "node:process";
 import { Minimatch } from "minimatch";
-import { command, numericVersion } from "./command.js";
+import { command, releaseVersion } from "./command.js";
 import { LocalExecutionProvider } from "./execution.js";
 import { GitHubDownloader, LOOPBACK } from "./download.js";
 import type { GitHubDownloaderOptions } from "./download.js";
@@ -25,7 +25,7 @@ function isolatedEnvironment(home: string): Environment {
 }
 
 function packagePath(directory: string, name: string, version: string): string {
-  numericVersion(version);
+  releaseVersion(version);
   if (typeof name !== "string" || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(name)) {
     throw new Error("Invalid test package name.");
   }

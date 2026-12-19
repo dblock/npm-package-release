@@ -7,6 +7,8 @@ import { HookValidator, IntrideaChangelog, LifecycleHooks, ReleaseWorkflow } fro
 class UpdateDocumentationPins {
   id = "update-documentation-pins";
   async run({ context: { cwd, releasedVersion } }) {
+    // Documentation pins the last stable release.
+    if (releasedVersion.includes("-")) return;
     let entries = [];
     try { entries = await readdir(join(cwd, "docs"), { recursive: true, withFileTypes: true }); } catch (error) {
       if (error.code !== "ENOENT") throw error;

@@ -98,6 +98,8 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly branches?: readonly string[];
   /** The npm dist-tag for a release from a listed branch other than the default; `release-BRANCH` when omitted. */
   readonly distTag?: string;
+  /** The npm dist-tag for a prerelease version such as `1.2.0-rc.1`, on any branch; `next` when omitted, never `latest`. */
+  readonly prereleaseDistTag?: string;
   readonly remote?: string;
   readonly timezone?: string;
   readonly versionReferences?: Readonly<Record<string, readonly RegExp[]>>;

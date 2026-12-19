@@ -50,6 +50,26 @@ export async function command(program: string, args: string[], options: CommandO
   return stdout.toString();
 }
 
+const identifier = "(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)";
+const releaseVersionPattern = new RegExp(
+  `^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-${identifier}(?:\\.${identifier})*)?$`, "u");
+
+/**
+ * A numeric `MAJOR.MINOR.PATCH` version, or a SemVer prerelease of one such as `1.2.0-rc.1`. Build metadata, such as
+ * `+build.1`, is rejected, because npm ignores it when it compares versions.
+ */
+export function releaseVersion(version: unknown): string {
+  if (typeof version !== "string" || !releaseVersionPattern.test(version)) {
+    throw new Error("Expected a numeric MAJOR.MINOR.PATCH version, or a MAJOR.MINOR.PATCH-PRERELEASE prerelease.");
+  }
+  return version;
+}
+
+/** Whether a release version is a prerelease, such as `1.2.0-rc.1`. */
+export function isPrerelease(version: string): boolean {
+  return releaseVersion(version).includes("-");
+}
+
 export function numericVersion(version: unknown): string {
   if (typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(version)) {
     throw new Error("Expected a numeric MAJOR.MINOR.PATCH version.");
