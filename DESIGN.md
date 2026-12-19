@@ -56,7 +56,7 @@ Each setup or registry mutation needs explicit approval. See [New Project Setup]
 3. **Commit.** Commit release metadata, or reuse an existing tagged commit only when its tree matches.
 4. **Download.** With `download`, check that every target directory is ignored, inside the repository, and empty, then download run artifacts, release assets, and pinned HTTPS files into them.
 5. **Assets.** With `assets`, run the package command on the release commit, copy the selected files unchanged with an inventory into the artifacts directory, and run the artifact check command against the copies.
-6. **Build.** Pack once, check the embedded manifest and SHA-512/SHA-1 checksums, and install the archive in an isolated strict-engine consumer without lifecycle scripts. Builds may not modify tracked or non-ignored source, and rebuilds must be byte-identical.
+6. **Build.** Pack once, check that every packed file matches its Git blob at the release commit unless it matches `generated` or lies in a download directory, check the embedded manifest and SHA-512/SHA-1 checksums, and install the archive in an isolated strict-engine consumer without lifecycle scripts. Builds may not modify tracked or non-ignored source, and rebuilds must be byte-identical.
 7. **Tag.** Create a lightweight tag and a Git recovery bundle, then repeat conflict checks.
 8. **Publish.** Publish the exact verified tarball with lifecycle scripts disabled.
 9. **Push.** Atomically push the release commit and tag and read back the remote refs.

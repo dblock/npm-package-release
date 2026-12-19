@@ -14,6 +14,18 @@ export default new ReleaseWorkflow({ changelog: new GitHubReleaseNotes() });
 
 Preparation then calls GitHub with the `GH_TOKEN` that both Actions interfaces already pass to it, and leaves any changelog file untouched. See [GitHub Release Notes](docs/changelogs.md#github-release-notes). Existing configurations are unchanged. The SDK changes are additive: `Changelog` gains an optional `generate` method, `release` may receive `notes`, and `ReleaseRuntime` takes an optional trailing `generatedNotes` argument.
 
+### Package Contents
+
+Every file in the npm tarball must now match Git at the release commit. If your package ships build output that Git ignores, such as a compiled `dist/`, list it in `generated`, or the release fails before tagging or publishing with the files to add:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({ generated: ["dist/**"] });
+```
+
+Files under `download` directories need no entry. See [Package Contents](docs/usage.md#package-contents).
+
 ### Release Workflow Permissions
 
 The reusable `release.yml` now requests `actions: read`, so that [artifact downloads](docs/usage.md#download-files-built-elsewhere) can read the run's artifacts. GitHub rejects a caller that grants less than the reusable workflow requests, so add it to your caller's permissions when you upgrade:

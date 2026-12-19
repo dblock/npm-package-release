@@ -94,7 +94,7 @@ test("a nonreproducible rebuild cannot replace the preserved prepublication arch
   await fixture.git("add", ".gitignore", "build.js");
   await fixture.git("commit", "-m", "Ignore generated build output");
   await fixture.git("push", "origin", "master");
-  const workflow = new api.ReleaseWorkflow(fixture.config);
+  const workflow = new api.ReleaseWorkflow({ ...fixture.config, generated: ["generated.js"] });
   const built = await workflow.prepare({ ...fixture, env: { ...fixture.env, NPR_TEST_BUILD_VALUE: "first" } });
   const archive = join(fixture.artifacts, built.state.artifacts[0].filename);
   const bytes = await readFile(archive);

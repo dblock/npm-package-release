@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import console from "node:console";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { gt, valid } from "semver";
 import { command, numericVersion } from "./command.js";
@@ -12,6 +12,7 @@ import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
 import { verifyPreservation } from "./preservation.js";
+import { auditPackage, generatedPatterns } from "./audit.js";
 import { Download, GitHubDownloader, downloadFiles } from "./download.js";
 import type { Downloader } from "./download.js";
 import { Release } from "./release-description.js";
@@ -158,6 +159,7 @@ function validateConfig(config: ReleaseConfig): void {
   floatingTagOptions(config);
   developmentOptions(config);
   branchOptions(config);
+  generatedOptions(config);
 }
 
 export function developmentOptions(config: ReleaseConfig,
@@ -237,6 +239,12 @@ export function downloadOptions(config: ReleaseConfig): Pick<ReleaseConfig, "dow
     throw new Error("download must be a list of Download instances.");
   }
   return { download: Object.freeze([...download]) };
+}
+
+/** The validated `generated` globs as a frozen copy. */
+export function generatedOptions(config: ReleaseConfig): Pick<ReleaseConfig, "generated"> {
+  const generated = config && typeof config === "object" ? generatedPatterns(config.generated) : undefined;
+  return generated ? { generated } : {};
 }
 
 /** The projects a configuration releases, in build order; empty for the default npm package. */
@@ -566,6 +574,13 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
   }
 }
 
+/** The directory of a project with a `cwd` inside the repository, with `/` separators; empty at the repository root. */
+function packagePrefix(root: string, project: PackageProject): string {
+  const cwd = (project as { readonly cwd?: unknown }).cwd;
+  const path = typeof cwd === "string" ? relative(root, resolve(root, cwd)) : "";
+  return !path || path.startsWith("..") || isAbsolute(path) ? "" : path.split(sep).join("/");
+}
+
 export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
   readonly id = "build";
   async run(input: CommittedRelease, execution?: ExecutionContext): Promise<BuiltRelease> {
@@ -579,6 +594,14 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
       for (const configured of releaseProjects(runtime.services)) {
         const project = build ? fromBuildCommit(configured, build.context) : configured;
         const artifact = await project.pack(store.directory, release);
+        if (packageArchive(artifact)) {
+          // A package packed from a build commit is checked against that commit, which holds the build output.
+          await auditPackage(join(store.directory, artifact.filename), {
+            run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
+            commit: buildCommit(artifacts) ?? state.releaseCommit, prefix: build ? "" : packagePrefix(runtime.cwd, project),
+            generated: runtime.config.generated, downloads: runtime.config.download?.map(({ into }) => into),
+          });
+        }
         artifacts.push(artifact);
         updated = snapshot({ ...updated, artifacts: [...artifacts] });
         await store.save(updated);

@@ -106,6 +106,11 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly download?: readonly Download[];
   /** Fetches the downloads; `GitHubDownloader` by default. */
   readonly downloader?: Downloader;
+  /**
+   * Globs of npm package files that the build writes instead of Git, such as `dist/**`. Every other packed file must
+   * match Git at the release commit byte for byte; files under `download` directories are always allowed.
+   */
+  readonly generated?: readonly string[];
   readonly prepare?: (context: HookContext) => Promise<void>;
   readonly next?: (context: HookContext) => Promise<void>;
 }
