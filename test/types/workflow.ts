@@ -4,7 +4,7 @@ import {
   LocalExecutionProvider, prepare, preflight,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
-  Channel, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, GitHubDownloader, ReleaseAssetDownload, UrlDownload,
+  Channel, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
@@ -13,6 +13,7 @@ import type {
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
   LifecycleHook, LifecycleContext,
 } from "../../src/index.js";
+import { TestGitHubDownloader, withDownloader } from "../../src/testing.js";
 
 export async function commitContract(repository: ReleaseRepository, tree: string) {
   await repository.commitRelease("0.1.2", tree);
@@ -262,10 +263,12 @@ new ReleaseWorkflow({
     new UrlDownload({ url: "https://example.com/tool.tar.gz", sha256: "0".repeat(64), name: "tool.tar.gz", into: "vendor" }),
     new UrlDownload({ url: "https://example.com/tool.tar.gz", sha256: "0".repeat(64), into: "vendor" }),
   ],
-  downloader: new GitHubDownloader({ repository: "owner/repo" }),
   assets: new ReleaseAssets({ files: ["release/*"], artifactCheckCommand: ["node", "check.js"] }),
 });
-new GitHubDownloader().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Downloader;
+new TestGitHubDownloader().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Downloader;
+void new ReleaseWorkflow(withDownloader({ download: [new ArtifactDownload({ name: "binary-*", into: "release" })] }, new TestGitHubDownloader()));
+// @ts-expect-error The downloader is not a configuration option.
+new ReleaseWorkflow({ downloader: new TestGitHubDownloader() });
 // @ts-expect-error Downloads are Download instances, not plain objects.
 new ReleaseWorkflow({ download: [{ name: "binary-*", into: "release" }] });
 // @ts-expect-error Each download needs a directory.

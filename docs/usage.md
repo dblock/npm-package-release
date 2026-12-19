@@ -248,7 +248,6 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
-| `downloader` | `GitHubDownloader` | Fetches the downloads. Requires `download`. |
 | `generated` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 

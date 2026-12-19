@@ -489,6 +489,18 @@ export interface GitHubDownloaderOptions {
 
 interface ResponseError extends Error { readonly status?: number }
 
+/**
+ * Where the testing subpath's `withDownloader` keeps a downloader on a configuration. It is a symbol, so it never
+ * appears as a configuration key, and it is not exported from the package.
+ */
+export const TEST_DOWNLOADER = Symbol("npr-test-downloader");
+
+/** The downloader for a release: the one `withDownloader` set for a test, or `GitHubDownloader`, bound to the release. */
+export function releaseDownloader(config: object, context: DownloaderContext): Downloader {
+  const configured = (config as { readonly [TEST_DOWNLOADER]?: Downloader })[TEST_DOWNLOADER] ?? new GitHubDownloader();
+  return configured.bind ? configured.bind(Object.freeze({ ...context })) : configured;
+}
+
 /** Lets the testing subpath allow plain HTTP to loopback addresses; not exported from the package. */
 export const LOOPBACK = Symbol("npr-loopback-http");
 

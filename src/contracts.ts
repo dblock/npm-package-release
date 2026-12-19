@@ -3,7 +3,7 @@ import type { WorkflowObserver } from "./workflow.js";
 import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
-import type { Download, Downloader } from "./download.js";
+import type { Download } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
 import type { Channel } from "./channel.js";
 
@@ -117,8 +117,6 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly assets?: ReleaseAssets;
   /** Files downloaded after the release commit, before the package command and the project archives. */
   readonly download?: readonly Download[];
-  /** Fetches the downloads; `GitHubDownloader` by default. */
-  readonly downloader?: Downloader;
   /**
    * Globs of npm package files that the build writes instead of Git, such as `dist/**`. Every other packed file must
    * match Git at the release commit byte for byte; files under `download` directories are always allowed.

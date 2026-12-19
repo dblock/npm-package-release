@@ -15,8 +15,7 @@ import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./a
 import { verifyPreservation } from "./preservation.js";
 import { ATTESTATION_SUBJECTS, fileCount, releaseAttestation, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
-import { Download, GitHubDownloader, downloadFiles } from "./download.js";
-import type { Downloader } from "./download.js";
+import { Download, downloadFiles, releaseDownloader } from "./download.js";
 import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
 import { updateReferences, versionReferences } from "./references.js";
@@ -237,17 +236,10 @@ function updateVersionReferences(runtime: ReleaseRuntime, phase: string, version
   ], runtime.cwd, runtime.hook(phase, execution).run);
 }
 
-/** The validated `download` list as a frozen copy, with the `downloader` that fetches it. */
+/** The validated `download` list as a frozen copy. */
 export function downloadOptions(config: ReleaseConfig): Pick<ReleaseConfig, "download"> {
   if (!config || typeof config !== "object") return {};
-  const { download, downloader } = config;
-  if (downloader !== undefined) {
-    if (download === undefined) throw new Error("downloader requires download.");
-    if (!downloader || typeof downloader !== "object" || typeof downloader.artifacts !== "function" ||
-      typeof downloader.releaseAssets !== "function" || typeof downloader.url !== "function") {
-      throw new Error("downloader must implement artifacts, releaseAssets, and url.");
-    }
-  }
+  const { download } = config;
   if (download === undefined) return {};
   if (!Array.isArray(download) || download.some((entry) => !(entry instanceof Download))) {
     throw new Error("download must be a list of Download instances.");
@@ -580,8 +572,7 @@ export class DownloadFiles implements Step<CommittedRelease, CommittedRelease> {
     if (!download?.length) return input;
     const { repository, store } = runtime.services;
     const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
-    const configured = runtime.config.downloader ?? new GitHubDownloader();
-    const downloader = configured.bind ? configured.bind(Object.freeze({ cwd: runtime.cwd, run, env: runtime.env })) : configured;
+    const downloader = releaseDownloader(runtime.config, { cwd: runtime.cwd, run, env: runtime.env });
     await downloadFiles(download, {
       cwd: runtime.cwd, run, directory: store.directory, commit: state.releaseCommit, downloader, log: runtime.log,
     });
@@ -665,12 +656,10 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
 /**
  * On GitHub Actions with `NPR_ARTIFACT_ID`, which both Actions interfaces set from the prepublication upload, downloads
  * that upload through the REST API and checks that it belongs to this run attempt and holds the retained archives,
- * notes, and release assets byte for byte, before anything is published. The `downloader` defaults to the configured
- * one, or `GitHubDownloader`.
+ * notes, and release assets byte for byte, before anything is published.
  */
 export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> {
   readonly id = "preservation";
-  constructor(readonly downloader?: Downloader) {}
 
   async run(input: BuiltRelease): Promise<BuiltRelease> {
     const { runtime, state } = input;
@@ -685,8 +674,7 @@ export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> 
       ...(state.assets ?? []).map(({ name }) => `${ASSET_DIRECTORY}/${name}`),
     ];
     const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
-    const configured = this.downloader ?? runtime.config.downloader ?? new GitHubDownloader();
-    const downloader = configured.bind ? configured.bind(Object.freeze({ cwd: runtime.cwd, run, env: runtime.env })) : configured;
+    const downloader = releaseDownloader(runtime.config, { cwd: runtime.cwd, run, env: runtime.env });
     runtime.log(`[npr] ${await verifyPreservation({ downloader, env: runtime.env, directory: runtime.services.store.directory, required })}`);
     return input;
   }

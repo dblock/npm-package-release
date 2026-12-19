@@ -11,9 +11,11 @@ import process from "node:process";
 import test from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import {
-  prepare, release, ArtifactDownload, Download, GitHubDownloader, ReleaseAssetDownload, UrlDownload, GitHubReleaseHost, IntrideaChangelog, ReleaseAssets, ReleaseWorkflow,
+  prepare, release, ArtifactDownload, Download, ReleaseAssetDownload, UrlDownload, GitHubReleaseHost, IntrideaChangelog, ReleaseAssets, ReleaseWorkflow,
 } from "../dist/index.js";
-import { ReleaseTestProject, TestGitHubDownloader } from "../dist/testing.js";
+import { ReleaseTestProject, TestGitHubDownloader, withDownloader } from "../dist/testing.js";
+import * as api from "../dist/index.js";
+import { GitHubDownloader } from "../dist/download.js";
 import { command } from "../dist/command.js";
 import { DownloadWriter, downloadFiles, extractArtifact, nameMatcher } from "../dist/download.js";
 import { simulatedGitHub } from "./helpers/hosting.js";
@@ -205,9 +207,16 @@ test("downloads validate their own fields and a repository-relative directory", 
   assert.ok(Object.isFrozen(artifact));
   assert.throws(() => new ReleaseWorkflow({ download: [{ name: "a", into: "d" }] }), /download must be a list of Download instances/u);
   assert.throws(() => new ReleaseWorkflow({ download: new ArtifactDownload({ name: "a", into: "d" }) }), /download must be a list of Download instances/u);
-  assert.throws(() => new ReleaseWorkflow({ downloader: new GitHubDownloader() }), /downloader requires download/u);
-  assert.throws(() => new ReleaseWorkflow({ download: [new ArtifactDownload({ name: "a", into: "d" })], downloader: {} }),
-    /downloader must implement artifacts, releaseAssets, and url/u);
+  // The downloader is not configuration: releases always download from GitHub, and only tests swap it in.
+  assert.equal(Object.hasOwn(api, "GitHubDownloader"), false);
+  assert.throws(() => withDownloader({ download: [new ArtifactDownload({ name: "a", into: "d" })] }, {}),
+    /^Error: A test downloader must implement artifacts, releaseAssets, and url\.$/u);
+  const swapped = withDownloader({ development: null }, new TestGitHubDownloader());
+  assert.deepEqual(Object.keys(swapped), ["development"]);
+  // Both workflows keep the test downloader in the configuration their steps read.
+  for (const Workflow of [ReleaseWorkflow, api.SemanticReleaseWorkflow]) {
+    assert.equal(Object.getOwnPropertySymbols(new Workflow(swapped).config).length, 1);
+  }
   assert.throws(() => new ReleaseWorkflow({ assets: new ReleaseAssets({ files: ["d/*"], artifactCheckCommand: ["node"] }) }),
     /ReleaseAssets needs a packageCommand unless download lists files/u);
   assert.ok(new ReleaseWorkflow({
@@ -503,7 +512,7 @@ test("downloaded files feed the npm package and the release assets, and a retry 
   server.storage.set("/storage/asset-19", previous);
   const hosted = { release: null, assets: new Map() };
   const env = { ...project.environment, GH_TOKEN: "test-token", GITHUB_REPOSITORY: "npr-test/widget", GITHUB_RUN_ID: "7" };
-  const workflow = new ReleaseWorkflow({
+  const workflow = new ReleaseWorkflow(withDownloader({
     changelog: new IntrideaChangelog(), publisher: project.publisher, development: null,
     host: new GitHubReleaseHost(simulatedGitHub(project.run, hosted), "npr-test/widget"),
     download: [
@@ -511,14 +520,13 @@ test("downloaded files feed the npm package and the release assets, and a retry 
       new ReleaseAssetDownload({ tag: "v1.1.0", name: "NOTES-*", into: "release" }),
       new UrlDownload({ url: `https://example.test/tool.txt`, sha256: sha256(tool), into: "vendor" }),
     ],
-    downloader: new LoopbackDownloader(server.base),
     // The package command reads the downloads and writes outside every download directory.
     assets: new ReleaseAssets({
       packageCommand: [process.execPath, "-e", `const fs = require("node:fs"); fs.mkdirSync("dist");
 fs.writeFileSync("dist/SHA256SUMS", fs.readdirSync("release").sort().join("\\n"));`],
       files: ["release/*", "dist/SHA256SUMS"], artifactCheckCommand: [process.execPath, "-e", ""],
     }),
-  });
+  }, new LoopbackDownloader(server.base)));
   const options = { ...project.options, env };
   const built = await prepare(workflow, options);
   const downloads = () => server.requests.filter(({ path }) => path.startsWith("/storage/") || path === "/tool.txt").length;

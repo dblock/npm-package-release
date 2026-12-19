@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { command } from "../dist/command.js";
 import { VerifyPreservedRelease } from "../dist/index.js";
 import { preservedArtifactName, verifyPreservation } from "../dist/preservation.js";
-import { TestGitHubDownloader } from "../dist/testing.js";
+import { TestGitHubDownloader, withDownloader } from "../dist/testing.js";
 
 // A ZIP as actions/upload-artifact streams it: data descriptors, extra fields, directory entries, stored or deflated data.
 function uploadZip(files, { stored = false, directories = ["assets/"] } = {}) {
@@ -182,11 +182,11 @@ test("the step downloads the upload from the GitHub REST API before publication"
   const input = {
     state: { timezone: "UTC", artifacts: [{ filename: "example-0.2.0.tgz" }], assets: [{ name: "tool.bin" }] },
     runtime: {
-      provider: { name: "github" }, cwd: directory, run: command, log: (line) => log.push(line), config: {},
+      provider: { name: "github" }, cwd: directory, run: command, log: (line) => log.push(line), config: withDownloader({}, github),
       env: { ...env, GH_TOKEN: "test-token" }, services: { store: { directory } },
     },
   };
-  assert.equal(await new VerifyPreservedRelease(github).run(input), input);
+  assert.equal(await new VerifyPreservedRelease().run(input), input);
   assert.deepEqual(log, ["[npr] verified prepublication upload npm-release-prepared-1234-2 (artifact 7, 4 files)"]);
   // The token goes only to the API, never to storage.
   assert.deepEqual(requests.map(({ path, authorization }) => [path.replace(/\?.*$/u, ""), authorization]), [
@@ -200,13 +200,13 @@ test("the step downloads the upload from the GitHub REST API before publication"
     [{ workflow_run: { id: 99 } }, /GitHub listed an artifact of another run\./u],
   ]) {
     const other = await api(t, [listed(bytes, overrides)]);
-    await assert.rejects(new VerifyPreservedRelease(other.github).run(input), error);
+    await assert.rejects(new VerifyPreservedRelease().run({ ...input, runtime: { ...input.runtime, config: withDownloader({}, other.github) } }), error);
   }
   // Outside GitHub Actions the step does nothing; on Actions without the id it says so.
   const local = { ...input, runtime: { ...input.runtime, provider: { name: "local" } } };
-  assert.equal(await new VerifyPreservedRelease(github).run(local), local);
+  assert.equal(await new VerifyPreservedRelease().run(local), local);
   const unset = { ...input, runtime: { ...input.runtime, env: {}, log: (line) => log.push(line) } };
-  assert.equal(await new VerifyPreservedRelease(github).run(unset), unset);
+  assert.equal(await new VerifyPreservedRelease().run(unset), unset);
   assert.equal(log.at(-1), "[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set");
 });
 

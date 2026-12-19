@@ -25,9 +25,9 @@ export { bootstrap, reserve, trust } from "./bootstrap.js";
 export type { BootstrapOptions, InteractiveCommand } from "./bootstrap.js";
 export { ReleaseAssets } from "./assets.js";
 export type { ReleaseAssetsOptions, ReleaseAssetFile, ReleaseAssetInventory } from "./assets.js";
-export { ArtifactDownload, Download, GitHubDownloader, ReleaseAssetDownload, UrlDownload } from "./download.js";
+export { ArtifactDownload, Download, ReleaseAssetDownload, UrlDownload } from "./download.js";
 export type {
-  DownloadedFile, Downloader, DownloaderContext, DownloadRecordFile, DownloadWriter, GitHubDownloaderOptions,
+  DownloadedFile, Downloader, DownloadRecordFile, DownloadWriter,
 } from "./download.js";
 export { CHANNEL_DESTINATIONS, Channel } from "./channel.js";
 export type { ChannelDestination } from "./channel.js";

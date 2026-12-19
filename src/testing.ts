@@ -6,11 +6,13 @@ import process from "node:process";
 import { Minimatch } from "minimatch";
 import { command, releaseVersion } from "./command.js";
 import { LocalExecutionProvider } from "./execution.js";
-import { GitHubDownloader, LOOPBACK } from "./download.js";
-import type { GitHubDownloaderOptions } from "./download.js";
+import { GitHubDownloader, LOOPBACK, TEST_DOWNLOADER } from "./download.js";
+import type { Downloader, GitHubDownloaderOptions } from "./download.js";
+
 import type {
   Command, Environment, PackagePublisher, RegistryMetadata, ReleaseHost, ReleaseIdentity, ReleaseOptions,
 } from "./contracts.js";
+export type { Downloader, DownloaderContext, GitHubDownloaderOptions } from "./download.js";
 
 function isolatedEnvironment(home: string): Environment {
   const env: Record<string, string | undefined> = Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined]));
@@ -99,6 +101,18 @@ export class TestGitHubDownloader extends GitHubDownloader {
   constructor(options: GitHubDownloaderOptions = {}) {
     super(options, LOOPBACK);
   }
+}
+
+/**
+ * A copy of a configuration whose downloads and prepublication check use `downloader`, such as a `TestGitHubDownloader`
+ * for a local server, instead of GitHub. There is no configuration key for it; releases always download from GitHub.
+ */
+export function withDownloader<Config extends object>(config: Config, downloader: Downloader): Config {
+  if (!downloader || typeof downloader !== "object" || typeof downloader.artifacts !== "function" ||
+    typeof downloader.releaseAssets !== "function" || typeof downloader.url !== "function") {
+    throw new Error("A test downloader must implement artifacts, releaseAssets, and url.");
+  }
+  return { ...config, [TEST_DOWNLOADER]: downloader };
 }
 
 export class TestReleaseHost implements ReleaseHost {
