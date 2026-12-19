@@ -51,7 +51,7 @@ Each setup or registry mutation needs explicit approval. See [New Project Setup]
 
 ### Steps
 
-1. **Initialize.** Validate inputs and the checkout (root, default branch, clean tree, remote tip, version, tags, registry availability, configuration), then assemble services.
+1. **Initialize.** Validate inputs and the checkout (root, default branch, clean tree, remote tip, version, tags, registry availability, configuration), then assemble services. A dirty tree fails with its paths. Git folds each untracked directory into one entry, and the error lists a `.gitignore` line for each untracked entry.
 2. **Prepare.** Synchronize the manifest and optional lockfile. `versionReferences` follow the package version in both commits, and `releaseReferences` pin the released version, like ruby-gem-release's `Version::References`. Every selected file and pattern is matched before anything is written, and only captures change. Preparation runs inside trusted staging: only its changes are staged, and any later unstaged, untracked, or index change fails validation.
 3. **Commit.** Commit release metadata, or reuse an existing tagged commit only when its tree matches.
 4. **Download.** With `download`, check that every target directory is ignored, inside the repository, and empty, then download run artifacts, release assets, and pinned HTTPS files into them.
