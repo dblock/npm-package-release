@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { lstat, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, win32 } from "node:path";
 import { Minimatch } from "minimatch";
-import { numericVersion } from "./command.js";
+import { releaseVersion } from "./command.js";
 import type { Command, ReleaseIdentity } from "./contracts.js";
 
 /** A file attached to the GitHub Release next to the project archives, as retained and recorded in the inventory. */
@@ -93,7 +93,7 @@ export class ReleaseAssets {
 
 /** The inventory filename of a release: `NAME-VERSION.assets.json`, with `@` removed and `/` replaced by `-`. */
 export function inventoryName(identity: ReleaseIdentity): string {
-  numericVersion(identity.version);
+  releaseVersion(identity.version);
   return `${identity.name.replace(/^@/u, "").replace("/", "-")}-${identity.version}.assets.json`;
 }
 

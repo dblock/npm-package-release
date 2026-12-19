@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional numeric release version overriding package.json.
+        description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1.
         type: string
       timezone:
         description: Named timezone for release dates and Git timestamps.

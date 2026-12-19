@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { compare, inc, valid } from "semver";
-import { numericVersion } from "./command.js";
+import { isPrerelease, releaseVersion } from "./command.js";
 import { releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
 import type { ChangelogTemplate } from "./changelog.js";
 import { matchingPublication } from "./package.js";
@@ -56,15 +56,16 @@ export function snapshot<State extends ReleaseState>(state: State): Readonly<Sta
 
 export class NumericPatchVersions implements VersionPolicy {
   select(current: string, requested?: string) {
-    const version = numericVersion(requested?.trim() || current);
+    const version = releaseVersion(requested?.trim() || current);
     if (!valid(version)) throw new Error("Invalid semantic version.");
     return Object.freeze({ version });
   }
 }
 
 export class PatchDevelopment implements DevelopmentPolicy {
+  /** The next patch, or after a prerelease such as `1.2.0-rc.1`, the next prerelease, `1.2.0-rc.2`. */
   next(version: string): string {
-    const nextVersion = valid(version) && inc(version, "patch");
+    const nextVersion = valid(version) && inc(version, isPrerelease(version) ? "prerelease" : "patch");
     if (!nextVersion) throw new Error("Cannot increment the selected version.");
     return nextVersion;
   }
@@ -145,7 +146,7 @@ export class GitHubReleaseNotes implements Changelog {
 
   /** Asks GitHub to generate notes for the source, starting at the highest stable release tag it contains. */
   async generate({ cwd, commit, version, run }: ReleaseNotesSource): Promise<string> {
-    numericVersion(version);
+    releaseVersion(version);
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error("GitHub release notes require a captured commit SHA.");
     const repository = this.repository ??
       githubRepository(JSON.parse(await readFile(resolve(cwd, "package.json"), "utf8")));
@@ -188,7 +189,8 @@ export class GitHubReleaseHost implements ReleaseHost {
   }
 
   async create(release: ReleaseIdentity, { archive, notes }: { archive: string; notes: string }) {
-    numericVersion(release.version);
+    // A prerelease is marked as one and never replaces the latest release.
+    const prerelease = isPrerelease(release.version);
     const body = (await readFile(notes, "utf8")).replaceAll("\r\n", "\n").trimEnd();
     const digest = "sha256:" + createHash("sha256").update(await readFile(archive)).digest("hex");
     const name = basename(archive);
@@ -197,7 +199,7 @@ export class GitHubReleaseHost implements ReleaseHost {
       if (!metadata) return null;
       if (metadata.tag_name !== `v${release.version}` || metadata.name !== release.version ||
         typeof metadata.body !== "string" || metadata.body.replaceAll("\r\n", "\n").trimEnd() !== body ||
-        metadata.draft !== false || metadata.prerelease !== false || !Array.isArray(metadata.assets)) {
+        metadata.draft !== false || metadata.prerelease !== prerelease || !Array.isArray(metadata.assets)) {
         throw new Error("Hosted release metadata differs; refusing to overwrite it.");
       }
       const assets = metadata.assets.filter((asset) => asset.name === name);
@@ -212,7 +214,7 @@ export class GitHubReleaseHost implements ReleaseHost {
       await this.run("gh", existing === null
         ? ["release", "create", `v${release.version}`, archive, "--repo", this.repository,
           "--verify-tag", "--title", release.version, "--notes-file", notes,
-          ...(this.latest === undefined ? [] : [`--latest=${this.latest}`])]
+          ...(prerelease ? ["--prerelease", "--latest=false"] : this.latest === undefined ? [] : [`--latest=${this.latest}`])]
         : ["release", "upload", `v${release.version}`, archive, "--repo", this.repository]);
     } catch (error) {
       if (await inspect() === true) return;

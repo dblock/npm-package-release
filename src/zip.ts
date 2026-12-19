@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import process from "node:process";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
-import { command, numericVersion } from "./command.js";
+import { command, releaseVersion } from "./command.js";
 import { manifestLockfile, readManifest, setManifestVersion } from "./package.js";
 import type {
   Artifact, Command, Environment, Lockfile, PackageManifest, PackageProject, ProjectContext, ReleaseIdentity,
@@ -228,7 +228,7 @@ export class ZipArchive implements PackageProject {
   }
 
   filename(identity: ReleaseIdentity): string {
-    numericVersion(identity.version);
+    releaseVersion(identity.version);
     const name = this.name ?? identity.name.replace(/^@/u, "").replace("/", "-");
     return `${name}-v${identity.version}.zip`;
   }

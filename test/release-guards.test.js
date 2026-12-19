@@ -76,11 +76,11 @@ test("invalid inputs fail safely and repeated artifact directories preserve unre
     { ...fixture.config, repository: "not-a-repository" },
     { ...fixture.config, remote: "--upload-pack=bad" },
   ]) await assert.rejects(release(new ReleaseWorkflow(config), fixture));
-  await assert.rejects(release(new ReleaseWorkflow(fixture.config), { ...fixture, version: "1.0.0-beta.1" }), /numeric/u);
+  await assert.rejects(release(new ReleaseWorkflow(fixture.config), { ...fixture, version: "1.0.0+build.1" }), /numeric/u);
   await assert.rejects(release(new ReleaseWorkflow(fixture.config), { ...fixture, version: "9007199254740992.0.0" }), /semantic/u);
   for (const invalid of [
     { NPR_SOURCE_COMMIT: "not-a-commit" }, { NPR_RELEASE_DATE: "yesterday" },
-    { NPR_MANIFEST_VERSION: "0.1.0-beta.1" }, { SOURCE_DATE_EPOCH: "not-a-timestamp" },
+    { NPR_MANIFEST_VERSION: "0.1.0+build.1" }, { SOURCE_DATE_EPOCH: "not-a-timestamp" },
   ]) await assert.rejects(release(new ReleaseWorkflow(fixture.config), {
     ...fixture, env: { ...fixture.env, ...invalid },
   }));

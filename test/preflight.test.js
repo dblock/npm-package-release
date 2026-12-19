@@ -157,6 +157,11 @@ test("preflight fails on rules the token cannot bypass and warns about classic b
       'required_status_checks; tag v0.1.0: ruleset "Release tags" requires creation; tag v0: ruleset "Release tags" requires creation; tag v0: ruleset "Excluded" requires creation; ' +
       'tag v0: ruleset "Floating" requires creation, non_fast_forward.',
   });
+  // A prerelease never moves floating tags, so only its release tag's rules apply.
+  await assert.rejects(new ReleaseWorkflow({ ...fixture.config, floatingTags: ["major"] }).preflight({ ...fixture.options, version: "0.1.0-rc.1" }), {
+    message: 'GitHub rules would reject the release push: branch master: ruleset "Protect master" requires pull_request, ' +
+      'required_status_checks; tag v0.1.0-rc.1: ruleset "Release tags" requires creation.',
+  });
   const allowed = await githubFixture(t, { responses: {
     ...responses,
     [`${repository}/rules/branches/master?per_page=100`]: [{ type: "required_signatures", ruleset_id: 9 }],

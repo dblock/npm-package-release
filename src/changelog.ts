@@ -1,4 +1,4 @@
-import { numericVersion } from "./command.js";
+import { numericVersion, releaseVersion } from "./command.js";
 import {
   markdownDocument as document, markdownHeadings as headings, ParsedMarkdown, newline,
 } from "./markdown.js";
@@ -61,6 +61,9 @@ export function generatedChangelog(source: string, { version, date, notes }:
   return prefix + entry + source.slice(position);
 }
 
+/** An Intridea development heading, such as `1.2.0 (Next)` or `1.2.0-rc.2 (Next)`. */
+const NEXT_HEADING = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)? \(Next\)$/u;
+
 function replace(source: string, edits: [number, number, string][]) {
   for (const [start, end, value] of edits.sort((a, b) => b[0] - a[0])) {
     source = source.slice(0, start) + value + source.slice(end);
@@ -112,10 +115,11 @@ function compareReference(source: string, version: string) {
   const definitions = document(source).children.filter((node) => node.type === "definition");
   const references = definitions.filter((node) => node.identifier.toLowerCase() === "unreleased");
   if (references.length > 1) throw new Error("Duplicate Unreleased comparison references.");
-  if (definitions.some((node) => node.identifier === version)) throw new Error("Release reference already exists.");
+  // Markdown matches reference labels case-insensitively.
+  if (definitions.some((node) => node.identifier.toLowerCase() === version.toLowerCase())) throw new Error("Release reference already exists.");
   if (!references.length) return source;
   const reference = references[0];
-  const match = /^(https?:\/\/\S+\/compare\/)([^/\s]*?)(\d+\.\d+\.\d+)\.\.\.([^/\s]+)$/u.exec(reference.url);
+  const match = /^(https?:\/\/\S+\/compare\/)([^/\s]*?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+?)?)\.\.\.([^/\s]+)$/u.exec(reference.url);
   if (!match) throw new Error("Unreleased reference must be a VERSION...BRANCH comparison URL.");
   const [, prefix, tag, previous, branch] = match;
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
@@ -126,7 +130,7 @@ function compareReference(source: string, version: string) {
 
 export function releaseChangelog(source: string, { format, version, date, ...options }:
   ChangelogTemplate & { format: ChangelogFormat; version: string; date: string }) {
-  numericVersion(version);
+  releaseVersion(version);
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error("Expected a YYYY-MM-DD release date.");
   if (!["intridea", "keep-a-changelog"].includes(format)) throw new Error("Unknown changelog format.");
   const intridea = format === "intridea";
@@ -143,7 +147,7 @@ export function releaseChangelog(source: string, { format, version, date, ...opt
     }
     return { source, notes: notes.trim() };
   }
-  const current = parsed.section(intridea ? /^\d+\.\d+\.\d+ \(Next\)$/u : /^\[Unreleased\]$/u);
+  const current = parsed.section(intridea ? NEXT_HEADING : /^\[Unreleased\]$/u);
   if (parsed.headings.some(({ text }) =>
     intridea ? text.startsWith(`${version} (`) && !text.endsWith("(Next)") : text.startsWith(`[${version}] - `),
   )) throw new Error("Release heading already exists.");
@@ -159,8 +163,8 @@ export function releaseChangelog(source: string, { format, version, date, ...opt
 
 export function nextChangelog(source: string, { format, version, releasedVersion, ...options }:
   ChangelogTemplate & { format: ChangelogFormat; version: string; releasedVersion: string }) {
-  numericVersion(version);
-  numericVersion(releasedVersion);
+  releaseVersion(version);
+  releaseVersion(releasedVersion);
   const intridea = format === "intridea";
   if (!["intridea", "keep-a-changelog"].includes(format)) throw new Error("Unknown changelog format.");
   const template = changelogTemplate(format, options);
@@ -172,7 +176,7 @@ export function nextChangelog(source: string, { format, version, releasedVersion
   if (pending.length) {
     const expected = intridea ? `${version} (Next)` : "[Unreleased]";
     if (pending.length === 1 && pending[0].text === expected &&
-      parsed.section(intridea ? /^\d+\.\d+\.\d+ \(Next\)$/u : /^\[Unreleased\]$/u).end === current.start) return source;
+      parsed.section(intridea ? NEXT_HEADING : /^\[Unreleased\]$/u).end === current.start) return source;
     throw new Error("Unreleased heading already exists with conflicting version or position.");
   }
   const newline = source.includes("\r\n") ? "\r\n" : "\n";

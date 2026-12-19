@@ -45,7 +45,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional numeric release version.
+        description: Optional release version.
         type: string
         required: false
 

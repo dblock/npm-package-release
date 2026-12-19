@@ -2,11 +2,11 @@
 
 ## Requirements
 
-- One public root npm package on `registry.npmjs.org`, with a numeric version, no workspaces, and an optional matching `package-lock.json`.
+- One public root npm package on `registry.npmjs.org`, with a numeric version or a [prerelease](#prerelease-versions), no workspaces, and an optional matching `package-lock.json`.
 - Node.js 22.14+, 24, or 26+, Git, and npm 11.5.1+ for Trusted Publishing. The workflow defaults to Node.js 26 and npm 12.
 - `gh` and `GH_TOKEN` for GitHub Releases, and for the repository rules check on GitHub Actions.
 
-Built-in services do not support alternate registries, prerelease versions or channels, or workspace publication; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
+Built-in services do not support alternate registries or workspace publication; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
 
 The CLI is `npr`, installed with this package (not the unrelated npm package named `npr`). Always upgrade the dependency and the pinned workflow or action together.
 
@@ -45,7 +45,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional numeric release version.
+        description: Optional release version.
         type: string
         required: false
 
@@ -174,7 +174,7 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attes
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (numeric), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -228,6 +228,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `branch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `branch` or `branches`, not both. |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
+| `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
 | `remote` | `origin` | Git remote for concurrency checks and atomic pushes. |
 | `repository` | `Git` | A `ReleaseRepository`. |
 | `host` | `GitHubReleaseHost` | A `ReleaseHost`, or `null` for no hosted release. Owner/repository come from the HTTPS `repository` URL. `new GitHubReleaseHost(run, "owner/repository", { latest: false })` keeps the current latest release. |
@@ -284,20 +285,21 @@ export default new ReleaseWorkflow({
     "public/manifest.json": [/"version": "(?<version>\d+\.\d+\.\d+)"/u],
   },
   releaseReferences: {
-    "README.md": [/npm install example@(?<version>\d+\.\d+\.\d+)/u],
-    "docs/**/*.md": [/example@(?<version>\d+\.\d+\.\d+)(?![\w.+-])/u],
+    "README.md": [/npm install example@(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u],
+    "docs/**/*.md": [/example@(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?![\w.+-])/u],
   },
 });
 ```
 
 - `versionReferences` follow the package version: released version in the release commit, next version in the next-development commit (for example a browser extension's `manifest.json`).
-- `releaseReferences` hold the released version in both commits (for example install snippets).
+- `releaseReferences` hold the released version in both commits (for example install snippets). [Prereleases](#prerelease-versions) leave them at the last stable release.
 
 Rules:
 
 - Paths are relative to the repository root with `/` separators. Absolute paths, `..`, backslashes, and `.git` paths are rejected.
 - A literal path must be an existing file. A glob (`*`, `?`, `[...]`, `{a,b}`) matches tracked files, including hidden ones, and may match nothing.
 - Every pattern must match at least once in every selected UTF-8 file. Only the `version` captures change; all other bytes are kept.
+- A capture followed by `-` or `+` and a letter or digit fails, because it would leave a prerelease suffix such as `-rc.1` behind. If your versions can be prereleases, capture the suffix with `(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`.
 - Files selected by several entries get all their patterns, `versionReferences` first.
 - Never select files under `.github/workflows/`: a workflow's `GITHUB_TOKEN` cannot push them, so the push would fail after publication. Such paths and globs (including `.github/**`, `**/*.yml`, and `**`) are rejected. Read versions at run time instead. Composite `action.yml` files are fine.
 
@@ -354,7 +356,7 @@ Releasing `1.0.0` updates `package.json`, `package-lock.json`, and `public/manif
 | `directory` | `build` | Directory to zip, relative and inside the project. Ignore it in Git: a build that changes tracked or unignored files fails. |
 | `name` | Package name without `@`, `/` replaced by `-` | Archive is `NAME-vVERSION.zip`. |
 
-- `package.json` needs a valid name and numeric version; `"private": true` is allowed and workspaces are not.
+- `package.json` needs a valid name and a numeric or prerelease version, though browser extension manifests accept only numeric versions; `"private": true` is allowed and workspaces are not.
 - The build directory must contain at least one file and no empty directories, Git metadata, or special files. Symbolic links to files inside it are stored as files; other links fail.
 - Zips are [byte-reproducible](../DESIGN.md#verification-and-recovery) with the same Node.js version.
 - `validateArtifact` receives the extracted zip as `consumer`.
@@ -587,6 +589,7 @@ export default new ReleaseWorkflow({
 - `["major", "minor"]` moves `vX` and `vX.Y`; `["major"]` moves only `vX`. Releasing `1.2.3` with both moves `v1` and `v1.2` to the `v1.2.3` commit (the build commit for `GitHubAction`). `v1.2.3` itself never moves.
 - Tags move after the GitHub Release is created, with a leased push that fails on concurrent changes.
 - Tags never move backwards: releasing `1.0.4` after `1.1.0` moves `v1.0` and leaves `v1` at `1.1.0`. If an existing tag's commit has no release tag in its line, the step fails without changes so you can inspect it.
+- [Prereleases](#prerelease-versions) never move them.
 - `release.json` records the moved tags as `floatingTags`.
 - No tag ruleset may block updates to `vX` and `vX.Y`.
 - Switching from `["major", "minor"]` to `["major"]` leaves `vX.Y` tags at their last release; tell your users.
@@ -610,9 +613,10 @@ export default new ReleaseWorkflow({
 - npm moves `latest` to whatever is published last, so a patch to an older line would become what `npm install example` installs. A release from a listed branch other than the default is published with the dist-tag `release-BRANCH` instead, such as `release-1-stable`. Characters npm does not accept in a tag become `-`.
 - Set `distTag` to choose another tag, such as `distTag: "latest-1"`. Use `distTag: "latest"` only when the maintenance branch is the newest released line.
 - The default `GitHubReleaseHost` creates the GitHub Release with `--latest=false`. An explicit `host` is used as given.
-- The default branch always publishes `latest`.
+- The default branch publishes stable versions with `latest`.
 - [Floating tags](#floating-tags) still never move backwards: releasing `1.0.4` after `1.1.0` moves `v1.0` only.
 - `SemanticReleaseWorkflow` rejects `branches` and `distTag`; it releases only from the default branch.
+- A [prerelease](#prerelease-versions) from a maintenance branch uses `prereleaseDistTag`, not `release-BRANCH` or `distTag`.
 
 Create the branch from the last release tag of the line and push it. Commit the next patch version and its changelog section there, then dispatch from it:
 
@@ -623,6 +627,21 @@ gh workflow run release.yml --ref 1-stable
 ```
 
 The workflow file and `npr.config.js` are read from the dispatched branch, so both must exist there with `branches` listing it. The branch needs the same [rules](#4-configure-github) as the default branch, and a [restricted release environment](#restrict-the-release-environment) must allow it. Install a version from its tag with `npm install example@release-1-stable`.
+
+## Prerelease Versions
+
+To publish a release candidate, set the version to a SemVer prerelease, such as `1.2.0-rc.1`, in `package.json` or with the `version` input. Build metadata, such as `+build.1`, is rejected.
+
+- npm publishes it with the dist-tag `next`, never `latest`, so `npm install example` keeps installing the last stable release. Install the prerelease with `npm install example@next`. Set `prereleaseDistTag` to use another tag, such as `prereleaseDistTag: "rc"`.
+- The default `GitHubReleaseHost` creates the `v1.2.0-rc.1` GitHub Release with `--prerelease` and `--latest=false`.
+- [Floating tags](#floating-tags) and [`releaseReferences`](#version-references) don't move, and a prerelease from a [maintenance branch](#patch-branches) leaves `release-BRANCH` alone. `versionReferences` follow the prerelease, so their patterns must [capture the suffix](#version-references).
+- An explicit `publisher: new NpmPackage(cwd, run, { tag })` is used as given, but it refuses to publish a prerelease with `latest`.
+- The changelog gets its own `## 1.2.0-rc.1 (YYYY/MM/DD)` or `## [1.2.0-rc.1] - YYYY-MM-DD` section. With `IntrideaChangelog`, write the notes under `## 1.2.0-rc.1 (Next)`.
+- The next development version is the next prerelease, `1.2.0-rc.2`, with a new `## 1.2.0-rc.2 (Next)` or `## [Unreleased]` section.
+
+For the final release, dispatch with `version: 1.2.0`, or set `package.json` to `1.2.0` first. It publishes `latest`, moves floating tags, and continues with `1.2.1`. With `IntrideaChangelog`, the `1.2.0-rc.2 (Next)` section becomes `1.2.0 (YYYY/MM/DD)`.
+
+`SemanticReleaseWorkflow` rejects prerelease versions and `prereleaseDistTag`.
 
 ## JavaScript API
 

@@ -94,7 +94,7 @@ export async function releaseFixture(t, settings = {}) {
         hosted = {
           tag_name: args[2], name: args[args.indexOf("--title") + 1],
           body: await readFile(args[args.indexOf("--notes-file") + 1], "utf8"),
-          draft: false, prerelease: false, assets: [asset],
+          draft: false, prerelease: args.includes("--prerelease"), assets: [asset],
         };
       } else if (args[1] === "upload") hosted.assets.push(asset);
       else throw new Error("Unexpected hosted operation");

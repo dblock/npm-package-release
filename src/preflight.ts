@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import process from "node:process";
 import { minimatch } from "minimatch";
 import { attestationKinds } from "./attestation.js";
-import { command } from "./command.js";
+import { command, isPrerelease } from "./command.js";
 import { currentExecutionProvider } from "./execution.js";
 import { Git, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
@@ -83,7 +83,9 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   const github = env.GITHUB_REPOSITORY;
   if (provider.name !== "github" || !github) report("Skipped GitHub repository rules: not running on GitHub Actions");
   else {
-    const floating = version !== undefined && config.floatingTags?.length ? floatingTagNames(version, config.floatingTags) : [];
+    // Prereleases never move floating tags.
+    const floating = version !== undefined && !isPrerelease(version) && config.floatingTags?.length
+      ? floatingTagNames(version, config.floatingTags) : [];
     for (const line of await repositoryRules(execute, github, branch, tag, floating)) report(line);
   }
   if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
