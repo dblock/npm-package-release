@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import process from "node:process";
@@ -37,8 +38,21 @@ export async function checkActions(t, archive, files = [
     const executable = "npm exec --offline -- npr";
     const preparation = steps.findIndex((step) => step.run?.startsWith(`${executable} prepare `));
     const publicationStep = steps.findIndex((step) => step.run?.startsWith(`${executable} release `));
-    assert.ok(preparation >= 0 && publicationStep === preparation + 2, `Missing prepublication upload in ${file}`);
+    assert.ok(preparation >= 0 && publicationStep === preparation + 3, `Missing prepublication upload in ${file}`);
     const upload = steps[preparation + 1];
+    // Opt-in attestation signs the prepared files after the upload, so a failed attestation publishes nothing.
+    const attest = steps[preparation + 2];
+    assert.equal(attest.uses, "actions/attest@v4.2.2");
+    assert.equal(attest.id, "attest");
+    assert.equal(attest.if, file === "action.yml" ? "${{ contains(inputs.attestations, 'build-provenance') }}" :
+      "${{ contains(inputs.attestations, 'build-provenance') && !inputs.dry-run }}");
+    assert.deepEqual(attest.with, { "subject-checksums": "${{ runner.temp }}/npr-release/attestation-subjects.txt" });
+    // Preflight validates the attestation kinds before anything is built, and publication requires the requested ones.
+    for (const step of [steps[preparation - 1], steps[publicationStep]]) {
+      assert.equal((file === "action.yml" ? step.env : releaseDefinition.jobs.release.env).NPR_ATTESTATIONS, "${{ inputs.attestations }}");
+    }
+    assert.equal(steps[publicationStep].env.NPR_ATTESTATION_ID, "${{ steps.attest.outputs.attestation-id }}");
+    assert.equal(steps[publicationStep].env.NPR_ATTESTATION_URL, "${{ steps.attest.outputs.attestation-url }}");
     assert.match(upload.uses, /^actions\/upload-artifact@/u);
     assert.equal(upload.id, "preserve");
     // Publication downloads and checks that upload before it publishes anything.
@@ -83,6 +97,7 @@ export async function checkActions(t, archive, files = [
     const hosted = join(fixture.directory, "hosted.json");
     const generated = join(fixture.directory, "generated-notes.json");
     const notesRequests = join(fixture.directory, "generated-notes-requests.jsonl");
+    const attestationRequests = join(fixture.directory, "attestation-requests.jsonl");
     const notes = "## What's Changed\n\n* Release from pull requests by @dev in https://github.com/npr-test/example/pull/42\n\n" +
       "**Full Changelog**: https://github.com/npr-test/example/compare/v0.1.0...v0.2.0\n";
     await writeFile(generated, JSON.stringify({ body: notes }));
@@ -121,7 +136,9 @@ import { appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync } f
 import { basename } from "node:path";
 const args = process.argv.slice(2);
 const hosted = ${JSON.stringify(hosted)};
-if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate-notes")) {
+if (args[0] === "attestation") {
+  appendFileSync(${JSON.stringify(attestationRequests)}, JSON.stringify(args) + "\\n");
+} else if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate-notes")) {
   appendFileSync(${JSON.stringify(notesRequests)}, JSON.stringify(args) + "\\n");
   process.stdout.write("HTTP/2.0 200 OK\\n\\n" + readFileSync(${JSON.stringify(generated)}, "utf8"));
 } else if (args[0] === "api") {
@@ -152,7 +169,7 @@ if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate
       NPR_CONFIG: "npr.config.js", NPR_VERSION: semantic ? "" : releasedVersion, NPR_TIMEZONE: "America/New_York",
       NPR_ARTIFACTS: artifacts, RUNNER_TEMP: fixture.directory, NPR_DEFAULT_BRANCH: "master",
       GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: `refs/heads/${branch}`,
-      GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"), GH_TOKEN: "isolated-test-only",
+      GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"), GH_TOKEN: "isolated-test-only", GITHUB_REPOSITORY: "npr-test/example",
     };
     if (selfRelease) {
       await assert.rejects(readFile(join(fixture.cwd, "dist/index.js")), { code: "ENOENT" });
@@ -183,6 +200,12 @@ if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate
     await cp(artifacts, durable, { recursive: true });
     const prepared = JSON.parse(await readFile(join(durable, "release.json"), "utf8"));
     const bytes = await readFile(join(durable, prepared.artifacts[0].filename));
+    // The attest step signs exactly the files the release publishes or attaches, as sha256sum lines.
+    assert.equal(await readFile(join(durable, "attestation-subjects.txt"), "utf8"),
+      `${createHash("sha256").update(bytes).digest("hex")}  ${prepared.artifacts[0].filename}\n`);
+    // As the attest step would output them, for the publication step's environment; maintenance releases don't attest.
+    const attested = branch === "master";
+    if (attested) Object.assign(env, { NPR_ATTESTATIONS: "build-provenance", NPR_ATTESTATION_ID: "77", NPR_ATTESTATION_URL: "https://github.com/npr-test/example/attestations/77" });
     await assert.rejects(readFile(join(durable, "checkpoint.json")), { code: "ENOENT" });
     for (const line of (await readFile(env.GITHUB_ENV, "utf8")).trim().split("\n")) {
       const equals = line.indexOf("=");
@@ -233,8 +256,28 @@ if (args[0] === "api" && args.includes("repos/npr-test/example/releases/generate
       `${executable} verify --artifacts "$NPR_ARTIFACTS"`,
     ], { cwd: fixture.cwd, env });
     assert.equal(await readFile(publication, "utf8"), before);
-    assert.equal(JSON.parse(await readFile(join(artifacts, "release.json"), "utf8")).verification, "verified");
+    const verified = JSON.parse(await readFile(join(artifacts, "release.json"), "utf8"));
+    assert.equal(verified.verification, "verified");
     assert.deepEqual(await readFile(join(artifacts, prepared.artifacts[0].filename)), bytes);
     assert.deepEqual(await readFile(join(durable, prepared.artifacts[0].filename)), bytes);
+    const summary = await readFile(env.GITHUB_STEP_SUMMARY, "utf8");
+    if (!attested) {
+      assert.equal(verified.attestation, undefined);
+      assert.doesNotMatch(summary, /Attested/u);
+      continue;
+    }
+    assert.deepEqual(verified.attestation, {
+      kind: "build-provenance", id: "77", url: env.NPR_ATTESTATION_URL, repository: "npr-test/example",
+      subjects: [{ name: prepared.artifacts[0].filename, sha256: createHash("sha256").update(bytes).digest("hex") }],
+    });
+    assert.ok(output.includes(`[npr] attested 1 file (build-provenance): ${env.NPR_ATTESTATION_URL}`));
+    assert.match(summary, /Attested 1 file \(build-provenance\) before publication: https:\/\/github\.com\/npr-test\/example\/attestations\/77\./u);
+    // Without --repo, verification uses the repository the attestation recorded.
+    await command("bash", ["-euo", "pipefail", "-c",
+      `${executable} verify --artifacts "$NPR_ARTIFACTS" --attestations build-provenance`,
+    ], { cwd: fixture.cwd, env });
+    assert.deepEqual((await readFile(attestationRequests, "utf8")).trim().split("\n").map((line) => JSON.parse(line)), [
+      ["attestation", "verify", join(artifacts, prepared.artifacts[0].filename), "--repo", "npr-test/example"],
+    ]);
   }
 }

@@ -2,6 +2,7 @@ import console from "node:console";
 import { realpath } from "node:fs/promises";
 import process from "node:process";
 import { minimatch } from "minimatch";
+import { attestationKinds } from "./attestation.js";
 import { command } from "./command.js";
 import { currentExecutionProvider } from "./execution.js";
 import { Git, floatingTagNames } from "./git.js";
@@ -62,6 +63,9 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   provider.validateReleaseBranch(repository.branch);
   const { branch, remote } = repository;
   report(`Verified checkout: clean on release branch ${branch}`);
+  // An unknown attestation kind, such as a typo in the attestations input, fails before anything is built.
+  const attestations = attestationKinds(env.NPR_ATTESTATIONS);
+  if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
   const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
   const version = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, options.version).version;
   const tag = version === undefined ? undefined : `v${version}`;

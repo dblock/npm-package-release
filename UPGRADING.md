@@ -28,7 +28,7 @@ Files under `download` directories need no entry. See [Package Contents](docs/us
 
 ### Release Workflow Permissions
 
-The reusable `release.yml` now requests `actions: read`, so that [artifact downloads](docs/usage.md#download-files-built-elsewhere) can read the run's artifacts. GitHub rejects a caller that grants less than the reusable workflow requests, so add it to your caller's permissions when you upgrade:
+The reusable `release.yml` now needs `actions: read`, so that [artifact downloads](docs/usage.md#download-files-built-elsewhere) and the check of the prepublication upload can read the run's artifacts. It no longer declares permissions of its own and uses the ones your caller grants. So add `actions: read` to your caller's permissions when you upgrade, and keep declaring them: a caller without `permissions` passes the repository's default token permissions to the job. To create [build provenance attestations](docs/usage.md#build-provenance-attestations), also grant `attestations: write`.
 
 ```yaml
 permissions:

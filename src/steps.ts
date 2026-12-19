@@ -12,6 +12,7 @@ import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
 import { verifyPreservation } from "./preservation.js";
+import { ATTESTATION_SUBJECTS, fileCount, releaseAttestation, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
 import { Download, GitHubDownloader, downloadFiles } from "./download.js";
 import type { Downloader } from "./download.js";
@@ -626,6 +627,7 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     await repository.tag(state.version, buildCommit(artifacts), runtime.generatedNotes);
     await repository.bundle(join(store.directory, "release.bundle"), state.version);
     await writeFile(join(store.directory, "release-notes.md"), notes + "\n");
+    await writeAttestationSubjects(store.directory, updated, runtime.env);
     return Object.freeze({ kind: "built", runtime, release, state: await runtime.report(updated, "built") });
   }
 }
@@ -649,7 +651,7 @@ export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> 
     }
     const required = [
       // Git bundles need not be byte-identical when rebuilt, so the archives, notes, and assets identify the release.
-      ...releaseArtifacts(state).map(({ filename }) => filename), "release-notes.md",
+      ...releaseArtifacts(state).map(({ filename }) => filename), "release-notes.md", ATTESTATION_SUBJECTS,
       ...(state.assets ?? []).map(({ name }) => `${ASSET_DIRECTORY}/${name}`),
     ];
     const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
@@ -657,6 +659,27 @@ export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> 
     const downloader = configured.bind ? configured.bind(Object.freeze({ cwd: runtime.cwd, run, env: runtime.env })) : configured;
     runtime.log(`[npr] ${await verifyPreservation({ downloader, env: runtime.env, directory: runtime.services.store.directory, required })}`);
     return input;
+  }
+}
+
+/**
+ * Records the build provenance attestation that the Actions interfaces create with `actions/attest` between the
+ * prepublication upload and publication, when `NPR_ATTESTATIONS` lists `build-provenance`: `NPR_ATTESTATION_ID` and
+ * `NPR_ATTESTATION_URL` carry its outputs. Preparation in the same job keeps the checksums file that was attested, and
+ * the retained files must still have its digests. Without an attestation ID it does nothing, unless `NPR_ATTESTATIONS`
+ * lists `build-provenance`.
+ */
+export class RecordAttestation implements Step<BuiltRelease, BuiltRelease> {
+  readonly id = "attestation";
+  async run(input: BuiltRelease): Promise<BuiltRelease> {
+    const { runtime, state } = input;
+    const { store } = runtime.services;
+    const attestation = await releaseAttestation(store.directory, state, runtime.env);
+    if (!attestation) return input;
+    const updated = snapshot({ ...state, attestation });
+    await store.save(updated);
+    runtime.log(`[npr] attested ${fileCount(attestation.subjects.length)} (${attestation.kind}): ${attestation.url ?? attestation.id}`);
+    return Object.freeze({ ...input, state: updated });
   }
 }
 
@@ -807,9 +830,12 @@ export async function verifyRetained(
     await services.store.save(state);
     const message = verification === "verified" ? "verified" : "release could not be verified";
     log(`[npr] ${message}: ${state.name}@${state.version}`);
-    await provider.summary(registry
+    const { attestation } = state;
+    const attested = attestation
+      ? `\nAttested ${fileCount(attestation.subjects.length)} (${attestation.kind}) before publication: ${attestation.url ?? `attestation ${attestation.id}`}.\n` : "";
+    await provider.summary((registry
       ? `\n## npm Release Verification\n\n${state.name}@${state.version}: ${message}.\n`
-      : `\n## Release Verification\n\n${state.name}@${state.version}: ${message} without a package registry.\n`);
+      : `\n## Release Verification\n\n${state.name}@${state.version}: ${message} without a package registry.\n`) + attested);
     return state;
   } catch (error) {
     await services.store.save({ ...state, verification: "failed", error: error instanceof Error ? error.message : String(error) });

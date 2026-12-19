@@ -12,6 +12,7 @@
 - [#89](https://github.com/dblock/npm-package-release/pull/89): Check that every file in the npm tarball matches Git at the release commit before tagging or publishing. Packages that ship build output Git ignores must list it in the new `generated` option, such as `generated: ["dist/**"]`; see UPGRADING. Files under `download` directories are always allowed - [@dblock](https://github.com/dblock).
 - [#90](https://github.com/dblock/npm-package-release/pull/90): Name the changed paths when the checkout is not clean, and the `.gitignore` lines that would ignore untracked setup or build output, such as `/node_modules/` - [@dblock](https://github.com/dblock).
 - [#91](https://github.com/dblock/npm-package-release/pull/91): Keep generated release notes in the message of an annotated release tag, so a re-run attempt or a new dispatch after the tag is pushed reuses them instead of calling GitHub again - [@dblock](https://github.com/dblock).
+- [#92](https://github.com/dblock/npm-package-release/pull/92): Attest the npm tarball, zip archives, and release assets with `actions/attest` before publication with the new `attestations: build-provenance` input. The attestation is recorded in `release.json` with its kind, and `npr verify --attestations build-provenance` checks it. npm provenance is unchanged. The reusable workflow now uses its caller's permissions, so callers grant `attestations: write` only for `build-provenance` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

@@ -48,6 +48,9 @@ export function snapshot<State extends ReleaseState>(state: State): Readonly<Sta
     ...(state.floatingTags ? { floatingTags: Object.freeze([...state.floatingTags]) } : {}),
     ...(state.assets ? { assets: Object.freeze(state.assets.map((asset) => Object.freeze({ ...asset }))) } : {}),
     ...(state.semantic ? { semantic: semanticPlan(state.semantic) } : {}),
+    ...(state.attestation ? { attestation: Object.freeze({
+      ...state.attestation, subjects: Object.freeze(state.attestation.subjects.map((subject) => Object.freeze({ ...subject }))),
+    }) } : {}),
   });
 }
 

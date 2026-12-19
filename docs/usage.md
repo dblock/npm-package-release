@@ -163,6 +163,7 @@ npm exec --offline -- npr release --version 1.2.3 --config npr.config.js
 npm exec --offline -- npr prepare --artifacts /path/to/artifacts
 npm exec --offline -- npr preflight --version 1.2.3
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
+npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attestations build-provenance --repo owner/example
 ```
 
 | Command | What It Does |
@@ -171,9 +172,9 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
 | `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. Get authorization and configure authentication first. |
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
-| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. |
+| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (numeric), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts only `--artifacts`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (numeric), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -321,7 +322,7 @@ Setup differences:
 
 - A host is required: `host: null` or a registry `verifier` fails at construction.
 - Skip [Trusted Publishing](#5-configure-trusted-publishing) and name reservation.
-- Keep `actions: read`, `contents: write`, and `id-token: write` in the caller; GitHub rejects a caller that grants less than the reusable workflow requests. No OIDC token is requested.
+- Keep `actions: read`, `contents: write`, and `id-token: write` in the caller; the reusable workflow uses the caller's permissions. No OIDC token is requested.
 - The `release` environment and [branch rules](#4-configure-github) still apply.
 
 The default `NpmPackage` project still rejects private packages and attaches an npm tarball. Use [`ZipArchive`](#zip-archives) to attach a zip of a build directory instead.
@@ -651,6 +652,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `container` | None |
 | `system-setup-command` | None |
 | `dry-run` | `false`; `true` only checks [release prerequisites](#release-prerequisites) |
+| `attestations` | None; `build-provenance` creates [build provenance attestations](#build-provenance-attestations) before publication |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
@@ -664,6 +666,7 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 
 - **Checkout:** the checkout is clean and on the release branch, and the run was dispatched from it. Both interfaces check after setup: the reusable workflow's `npm ci` and optional build, or the caller's steps before the composite action. So a missing `.gitignore` entry, such as for `node_modules/` or a build directory, fails here. The error lists the changed paths and the `.gitignore` lines that would ignore untracked ones.
 - **Trusted Publishing:** with the default npm publisher on GitHub Actions, it exchanges the job's OIDC token at npm as `npm publish` does. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow, and environment. It prints the token's repository, workflow, and environment, which also appear in the error when npm rejects them. The short-lived npm credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this check.
+- **Attestations:** the `attestations` kinds are valid; an unknown kind, such as a typo, fails before anything is built.
 - **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing.
 - **Repository rules:** on GitHub Actions it reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the release branch and the `vVERSION` tag. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check. So do tag rules that restrict creation or require signatures. With [`floatingTags`](#floating-tags), tag rules that restrict creation, updates, or force pushes of `vX` or `vX.Y`, or that require signatures, fail too. Rules the token can bypass are fine. Preflight reads them with `gh` and `GH_TOKEN`, which both Actions interfaces pass.
 
@@ -706,9 +709,39 @@ A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or
 
 The image must use glibc, because GitHub runs JavaScript actions such as checkout, Node.js setup, and the artifact upload with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. Steps run as the image's user, usually root, so project commands and hooks run as that user too.
 
+### Build Provenance Attestations
+
+npm Trusted Publishing already adds [npm provenance](https://docs.npmjs.com/generating-provenance-statements) to every package the workflow publishes. To also attest the files with GitHub, set `attestations: build-provenance` and grant `attestations: write`:
+
+```yaml
+permissions:
+  actions: read
+  attestations: write
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.6.0
+    with:
+      attestations: build-provenance
+```
+
+The reusable workflow doesn't declare permissions of its own, so the job gets the ones your caller grants. `attestations` is a space- or comma-separated list of kinds; `build-provenance` is the only kind now, and preflight rejects unknown ones. Without it, callers need not grant `attestations: write`. Always declare `permissions` in the caller: without them, the job gets the repository's default token permissions.
+
+After the prepared files upload, [`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets, and the asset inventory. Release notes and Git bundles are not attested. Preparation lists the files and their SHA-256 digests in `attestation-subjects.txt` in the artifacts directory. If the attestation fails, nothing is published, pushed, or hosted. Publication keeps the list that was attested, and it checks the list against the prepublication upload and the files it rebuilt. Files that differ from the attested digests, or a missing attestation ID with `build-provenance` requested, stop the release before publication. The attestation kind, ID, URL, repository, and files go into `release.json` and the job summary. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
+
+To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify FILE --repo OWNER/REPO` for each attested file, with the repository from `release.json` or `--repo`:
+
+```sh
+npm exec --offline -- npr verify --artifacts ./npm-release-123-1 --attestations build-provenance --repo owner/example
+```
+
+Anyone can also check a downloaded file with `gh attestation verify example-1.0.0.tgz --repo owner/example`. `--repo` accepts an attestation from any workflow in that repository; add `--signer-workflow` to `gh attestation verify` to require a specific one.
+
 ### Composite Action
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations: build-provenance`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
 
 ## Recovery
 

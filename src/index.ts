@@ -29,6 +29,8 @@ export { ArtifactDownload, Download, GitHubDownloader, ReleaseAssetDownload, Url
 export type {
   DownloadedFile, Downloader, DownloaderContext, DownloadRecordFile, DownloadWriter, GitHubDownloaderOptions,
 } from "./download.js";
+export { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds } from "./attestation.js";
+export type { AttestationKind, AttestationSubject, ReleaseAttestation } from "./attestation.js";
 export { ZipArchive } from "./zip.js";
 export type { ZipArchiveOptions, ZipEntry } from "./zip.js";
 export { GitHubAction, actionEntryPoints } from "./action.js";
@@ -39,7 +41,7 @@ export {
 } from "./services.js";
 export {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, VerifyPreservedRelease,
-  PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
+  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {
   ReleaseContext, InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,

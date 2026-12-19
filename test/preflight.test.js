@@ -203,3 +203,12 @@ test("preflight fails before contacting npm when the checkout or push access is 
   }), /Actions publication requires manual dispatch from the release branch\./u);
   await assert.rejects(preflight({}, denied.options), /Export a workflow instance implementing preflight\./u);
 });
+
+test("preflight reports the requested attestation kinds and rejects unknown ones before anything is built", async (t) => {
+  const fixture = await releaseFixture(t);
+  const options = (kinds) => ({ cwd: fixture.cwd, run: fixture.run, env: { ...fixture.env, NPR_ATTESTATIONS: kinds }, log: () => {} });
+  const report = await preflight(new ReleaseWorkflow(fixture.config), options("build-provenance"));
+  assert.equal(report.checks[1], "Verified attestation kinds: build-provenance");
+  await assert.rejects(preflight(new ReleaseWorkflow(fixture.config), options("build-provenance, true")),
+    /^Error: Unknown attestation kind "true"; expected build-provenance\.$/u);
+});
