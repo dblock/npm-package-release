@@ -764,7 +764,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `config` | `npr.config.js` |
 | `version` | Checked-in version; a declared channel name, such as `next`, releases a [channel build](#pre-release-channels) |
 | `timezone` | `UTC` |
-| `build` | `false`; `true` runs `npm run build` before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does |
+| `build-command` | None; a shell command, such as `npm run build`, that builds the checkout after `npm ci` and before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does. It runs in the default shell of the runner, `sh` in a container without bash, without `pipefail`, and with the job environment, like any other step |
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
 | `container` | None |
 | `system-setup-command` | None |
@@ -791,7 +791,7 @@ The check cannot confirm that npm will accept the package. It does not check rul
 
 ### Dry Run
 
-Set `dry-run: true` to run only the prerequisite checks. The job still installs dependencies, builds with `build: true`, and runs in the `release` environment, so its required reviewers still approve it. It never edits, commits, tags, pushes, packs, or publishes, and uploads no artifacts. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
+Set `dry-run: true` to run only the prerequisite checks. The job still installs dependencies, runs `build-command`, and runs in the `release` environment, so its required reviewers still approve it. It never edits, commits, tags, pushes, packs, or publishes, and uploads no artifacts. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
 
 ```yaml
 on:

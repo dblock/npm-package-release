@@ -24,7 +24,7 @@ jobs:
   release:
     uses: ./.github/workflows/release.yml
     with:
-      build: true
+      build-command: npm run build
       version: ${{ inputs.version }}
       timezone: ${{ inputs.timezone }}
       dry-run: ${{ inputs.dry-run }}

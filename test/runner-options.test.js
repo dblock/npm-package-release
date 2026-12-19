@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -34,6 +35,24 @@ test("the reusable workflow keeps its runner unless a caller selects another run
   assert.deepEqual(job.steps.slice(0, 3).map(({ name }) => name), [
     "Keep Container Search Path", "Set Up System", "Check Out Release Branch",
   ]);
+});
+
+test("the build command is a shell command from the environment, run where npm run build ran", async (t) => {
+  const { inputs } = workflow.on.workflow_call;
+  assert.deepEqual([inputs["build-command"].type, inputs["build-command"].default], ["string", ""]);
+  assert.equal(inputs.build, undefined);
+  const build = step("Build Release Tooling");
+  assert.equal(build.if, "${{ inputs.build-command != '' }}");
+  assert.equal(build.env.NPR_BUILD_COMMAND, "${{ inputs.build-command }}");
+  assert.equal(job.steps.indexOf(build), job.steps.indexOf(step("Install Project Dependencies")) + 1);
+  // Linux containers without bash run steps with sh -e; quoting and && work there, and a failing command fails the step.
+  if (process.platform === "win32") return;
+  const directory = await mkdtemp(join(tmpdir(), "npr-build-command-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const run = (command) => spawnSync("sh", ["-e", "-c", build.run], { cwd: directory, env: { ...process.env, NPR_BUILD_COMMAND: command } });
+  assert.equal(run(`printf '%s' "a b" > out && printf ' c' >> out`).status, 0);
+  assert.equal(await readFile(join(directory, "out"), "utf8"), "a b c");
+  assert.notEqual(run("printf x > failed && false").status, 0);
 });
 
 test("system setup runs JSON argv without the repository token or runner credentials", async (t) => {

@@ -43,6 +43,17 @@ Composite action callers need `actions: read` only to download artifacts.
 
 A `versionReferences` or `releaseReferences` capture followed by `-` or `+` and a letter or digit now fails, because replacing it would leave a [prerelease](docs/usage.md#prerelease-versions) suffix such as `-rc.1` behind. If a pattern fails, capture the whole version with `(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`.
 
+### Build Command
+
+The reusable `release.yml` replaces the `build` boolean input with `build-command`, a shell command run in the same place. Callers that passed `build: true` now pass the command instead:
+
+```yaml
+    with:
+      build-command: npm run build
+```
+
+A caller that still passes `build` fails, because GitHub rejects inputs a reusable workflow doesn't declare. Callers that didn't pass `build` need no change.
+
 ### Release Branch Checks
 
 The reusable `release.yml` now checks out the dispatched branch instead of always the default branch, and no longer skips the job on other branches. The CLI makes the decision: a dispatch from a branch that is not the default, or not listed in [`branches`](docs/usage.md#patch-branches), fails in Prepare Release with `Release checkout must be on the configured default branch.` Nothing changes for releases from the default branch.

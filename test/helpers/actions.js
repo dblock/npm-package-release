@@ -187,12 +187,16 @@ if (args[0] === "attestation") {
     if (selfRelease) {
       await assert.rejects(readFile(join(fixture.cwd, "dist/index.js")), { code: "ENOENT" });
       const build = steps.find((step) => step.name === "Build Release Tooling");
-      assert.equal(build.if, "${{ inputs.build }}");
+      assert.equal(build.if, "${{ inputs.build-command != '' }}");
+      assert.deepEqual(build.env, { NPR_BUILD_COMMAND: "${{ inputs.build-command }}" });
       const setup = [steps.find((step) => step.name === "Install Project Dependencies")];
-      if (definition.jobs.release.with.build) setup.push(build);
+      const buildCommand = definition.jobs.release.with["build-command"];
+      assert.equal(buildCommand, "npm run build");
+      setup.push(build);
       for (const step of setup) {
+        // The build command reaches the shell through the environment, never by expanding the input into the script.
         await command("bash", ["-euo", "pipefail", "-c", step.run], {
-          cwd: fixture.cwd, env,
+          cwd: fixture.cwd, env: step === build ? { ...env, NPR_BUILD_COMMAND: buildCommand } : env,
         });
       }
     }

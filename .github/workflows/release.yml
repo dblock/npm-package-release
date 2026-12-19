@@ -23,10 +23,10 @@ on:
         description: Compatible npm CLI version with Trusted Publishing support.
         type: string
         default: '12'
-      build:
-        description: Build the checkout with npm run build before invoking the CLI.
-        type: boolean
-        default: false
+      build-command:
+        description: Optional shell command that builds the checkout before invoking the CLI, such as npm run build.
+        type: string
+        default: ''
       config:
         description: Trusted ESM configuration module in the calling repository.
         type: string
@@ -124,8 +124,10 @@ jobs:
       - name: Install Project Dependencies
         run: npm ci
       - name: Build Release Tooling
-        if: ${{ inputs.build }}
-        run: npm run build
+        if: ${{ inputs.build-command != '' }}
+        env:
+          NPR_BUILD_COMMAND: ${{ inputs.build-command }}
+        run: eval "$NPR_BUILD_COMMAND"
       - name: Configure Git Identity
         run: |
           git config --local user.name 'github-actions[bot]'

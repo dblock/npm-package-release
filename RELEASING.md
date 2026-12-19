@@ -34,7 +34,7 @@ Build before invoking the checkout's CLI with `node bin/npr.js`. `release` and `
 
 4. Check the run summary, the registry version and checksums, the `vVERSION` tag, the GitHub Release, and the next-development commit on `master`.
 
-`self-release.yml` calls the local `./.github/workflows/release.yml` with `build: true` and grants its permissions. `release.yml` owns the manual-dispatch guard, the `release` environment, concurrency, Git identity, artifact uploads, and publication. It installs Node.js 26, npm 12, and dependencies, builds the checkout, and runs its own CLI through `npm exec --offline -- npr` with the root `npr.config.js`, never a previously published copy. The CLI refuses any branch but `master`, because the root configuration lists no `branches`. Consumers leave `build` at `false`.
+`self-release.yml` calls the local `./.github/workflows/release.yml` with `build-command: npm run build` and grants its permissions. `release.yml` owns the manual-dispatch guard, the `release` environment, concurrency, Git identity, artifact uploads, and publication. It installs Node.js 26, npm 12, and dependencies, builds the checkout, and runs its own CLI through `npm exec --offline -- npr` with the root `npr.config.js`, never a previously published copy. The CLI refuses any branch but `master`, because the root configuration lists no `branches`. Consumers leave `build-command` empty.
 
 The run then:
 
