@@ -13,7 +13,7 @@ import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
-  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
+  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
 } from "./steps.js";
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
@@ -129,7 +129,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

@@ -9,6 +9,7 @@
 - [#86](https://github.com/dblock/npm-package-release/pull/86): Run the reusable workflow on a pinned runner or in a container with `runs-on` and `container`, and install missing system tools first with `system-setup-command` - [@dblock](https://github.com/dblock).
 - [#87](https://github.com/dblock/npm-package-release/pull/87): Check release prerequisites with `npr preflight` before every Actions release: a clean checkout, npm Trusted Publishing, push access, and GitHub rulesets. The reusable workflow's `dry-run` input runs only these checks - [@dblock](https://github.com/dblock).
 - [#88](https://github.com/dblock/npm-package-release/pull/88): Before publishing from Actions, download the `npm-release-prepared-RUN-ATTEMPT` upload through the GitHub REST API with the new `VerifyPreservedRelease` step. It checks the run, attempt, size, and digest of the upload, and compares the retained archives, notes, and assets byte for byte. Custom Actions workflows should pass the `artifact-id` of the upload as `NPR_ARTIFACT_ID` - [@dblock](https://github.com/dblock).
+- [#89](https://github.com/dblock/npm-package-release/pull/89): Check that every file in the npm tarball matches Git at the release commit before tagging or publishing. Packages that ship build output Git ignores must list it in the new `generated` option, such as `generated: ["dist/**"]`; see UPGRADING. Files under `download` directories are always allowed - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

@@ -245,6 +245,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `downloader` | `GitHubDownloader` | Fetches the downloads. Requires `download`. |
+| `generated` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds). See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
@@ -255,6 +256,20 @@ Changelog formats:
 - `IntrideaChangelog`: write notes under `## 0.1.0 (Next)` with at least one `- Your contribution here.` placeholder; releases become `## 0.1.0 (YYYY/MM/DD)`.
 
 Empty sections fail before publication. See [Changelog Templates](changelogs.md) for prompts and categories. Custom `Changelog.release`/`next` methods receive `cwd` with the version and date data.
+
+## Package Contents
+
+Before tagging or publishing, every file in the npm tarball must match its blob in Git at the release commit, byte for byte. This catches a package that ships files you never committed, or edited after the release commit. Build output, such as TypeScript compiled into an ignored `dist/`, is not in Git, so list it in `generated`:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({ generated: ["dist/**"] });
+```
+
+Patterns use `/` separators and match paths inside the package, such as `dist/**` or `types/*.d.ts`. Files under a [`download`](#download-files-built-elsewhere) directory are always allowed. Line endings that Git converts on checkout, such as with `core.autocrlf`, still match.
+
+A package packed from a [GitHub Action's build commit](#several-projects) is checked against that commit, which already holds the build output. A package in a subdirectory of the repository is checked against the files in that directory. Zip archives and action build commits are not audited.
 
 ## Version References
 
