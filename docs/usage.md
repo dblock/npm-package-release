@@ -4,7 +4,7 @@
 
 - One public root npm package on `registry.npmjs.org`, with a numeric version, no workspaces, and an optional matching `package-lock.json`.
 - Node.js 22.14+, 24, or 26+, Git, and npm 11.5.1+ for Trusted Publishing. The workflow defaults to Node.js 26 and npm 12.
-- `gh` and `GH_TOKEN` for GitHub Releases.
+- `gh` and `GH_TOKEN` for GitHub Releases, and for the repository rules check on GitHub Actions.
 
 Built-in services do not support alternate registries, prerelease versions or channels, or workspace publication; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
 
@@ -161,6 +161,7 @@ npm exec --offline -- npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER
 npm exec --offline -- npr release
 npm exec --offline -- npr release --version 1.2.3 --config npr.config.js
 npm exec --offline -- npr prepare --artifacts /path/to/artifacts
+npm exec --offline -- npr preflight --version 1.2.3
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
 ```
 
@@ -169,9 +170,10 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
 | `reserve`, `trust`, `bootstrap` | Set up a [new package](#new-project-setup). They change npm and prompt for authentication; `--dry-run` prints the placeholder and npm commands without contacting the registry. Also exported from `npm-package-release`. |
 | `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. Get authorization and configure authentication first. |
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
+| `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (numeric), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `verify` accepts only `--artifacts`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (numeric), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts only `--artifacts`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -633,6 +635,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
 | `container` | None |
 | `system-setup-command` | None |
+| `dry-run` | `false`; `true` only checks [release prerequisites](#release-prerequisites) |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
@@ -640,11 +643,44 @@ Node.js and npm versions must be compatible with your package. The workflow runs
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 
+### Release Prerequisites
+
+Both interfaces run `npr preflight` before preparation, so missing permissions fail before any edit, push, or publication. It checks:
+
+- **Checkout:** the checkout is clean and on the release branch, and the run was dispatched from it.
+- **Trusted Publishing:** with the default npm publisher on GitHub Actions, it exchanges the job's OIDC token at npm as `npm publish` does. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow, and environment. It prints the token's repository, workflow, and environment, which also appear in the error when npm rejects them. The short-lived npm credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this check.
+- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing.
+- **Repository rules:** on GitHub Actions it reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the release branch and the `vVERSION` tag. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check. So do tag rules that restrict creation or require signatures. With [`floatingTags`](#floating-tags), tag rules that restrict creation, updates, or force pushes of `vX` or `vX.Y`, or that require signatures, fail too. Rules the token can bypass are fine. Preflight reads them with `gh` and `GH_TOKEN`, which both Actions interfaces pass.
+
+The check cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection needs admin access to read, so it only produces a warning. [Semantic releases](semantic.md) choose the version during preparation, so their preflight skips the release tag rules. Run `npr preflight` locally to check the checkout and your own push access.
+
+### Dry Run
+
+Set `dry-run: true` to run only the prerequisite checks. The job still installs dependencies, builds with `build: true`, and runs in the `release` environment, so its required reviewers still approve it. It never edits, commits, tags, pushes, packs, or publishes, and uploads no artifacts. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Check release prerequisites without releasing.
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.6.0
+    with:
+      dry-run: ${{ inputs.dry-run }}
+```
+
+Then run `gh workflow run release.yml -f dry-run=true`.
+
 ### Run on a Pinned Runner or Container
 
 By default the release job runs on `ubuntu-latest`. To release on the same environment as your CI, pin the runner label with `runs-on` and run the job in a container image with `container`. npm Trusted Publishing needs a GitHub-hosted runner, such as `ubuntu-24.04` or a larger runner. Pin the image by digest. An empty `container` runs the job on the runner itself.
 
-A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or later for full history, and setting up Node.js needs `tar` and `gzip`. Install them with `system-setup-command`, JSON argv that runs first in the job, as the container's user, before checkout. It can't call a file from your repository, which isn't checked out yet. It gets no action inputs, no `GH_TOKEN`, and no `ACTIONS_*` runner credentials for the cache, artifacts, or OIDC. Shell syntax needs an explicit shell in argv. For example, on Azure Linux:
+A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or later for full history, setting up Node.js needs `tar` and `gzip`, and the prerequisite check and GitHub Releases need `gh`. Install them with `system-setup-command`, JSON argv that runs first in the job, as the container's user, before checkout. It can't call a file from your repository, which isn't checked out yet. It gets no action inputs, no `GH_TOKEN`, and no `ACTIONS_*` runner credentials for the cache, artifacts, or OIDC. Shell syntax needs an explicit shell in argv. For example, on Azure Linux:
 
 ```yaml
     with:

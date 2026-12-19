@@ -7,6 +7,7 @@
 - [#83](https://github.com/dblock/npm-package-release/pull/83): Attach project-built files to the GitHub Release with `assets: new ReleaseAssets({ files, packageCommand, artifactCheckCommand })`, retained with a SHA-256 inventory, checked by a project command, preserved with the prepared artifacts, and verified by `npr verify`; `TestReleaseHost` keeps files other than the npm tarball at `host.asset(name, version, filename)` - [@dblock](https://github.com/dblock).
 - [#84](https://github.com/dblock/npm-package-release/pull/84): Download artifacts of the current Actions run, assets of an earlier release, and pinned HTTPS files with `download: [new ArtifactDownload({ name, into })]`, `ReleaseAssetDownload`, and `UrlDownload`, after the release commit and before the package command, for the npm tarball or release assets; callers of the reusable workflow must now grant `actions: read` - [@dblock](https://github.com/dblock).
 - [#86](https://github.com/dblock/npm-package-release/pull/86): Run the reusable workflow on a pinned runner or in a container with `runs-on` and `container`, and install missing system tools first with `system-setup-command` - [@dblock](https://github.com/dblock).
+- [#87](https://github.com/dblock/npm-package-release/pull/87): Check release prerequisites with `npr preflight` before every Actions release: a clean checkout, npm Trusted Publishing, push access, and GitHub rulesets. The reusable workflow's `dry-run` input runs only these checks - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

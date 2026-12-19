@@ -7,6 +7,8 @@ import { Workflow } from "./workflow.js";
 import { GitHubAction } from "./action.js";
 import { prepareRelease, finishRelease } from "./release.js";
 import { lifecycleOptions } from "./lifecycle.js";
+import { preflight } from "./preflight.js";
+import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, semanticPlan } from "./semantic.js";
 import {
@@ -143,5 +145,10 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
   }
   async prepare(options: ReleaseOptions = {}): Promise<BuiltRelease> {
     return this.preparation.run(lifecycleOptions(this.config, options, false));
+  }
+
+  /** Check release prerequisites without changes; the release tag is unknown until analysis, so tag rules are skipped. */
+  async preflight(options: PreflightOptions = {}): Promise<PreflightReport> {
+    return preflight(this.config, options, { semantic: true });
   }
 }

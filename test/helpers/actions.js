@@ -42,8 +42,12 @@ export async function checkActions(t, archive, files = [
     assert.match(upload.uses, /^actions\/upload-artifact@/u);
     assert.equal(upload.with["if-no-files-found"], "error");
     assert.equal(upload.with["include-hidden-files"], true);
-    assert.equal(upload.if, undefined);
-    assert.equal(steps[publicationStep].if, undefined);
+    // A dry run of the reusable workflow stops after preflight; nothing else changes when a step runs.
+    const gate = file === "action.yml" ? undefined : "${{ !inputs.dry-run }}";
+    for (const index of [preparation, preparation + 1, publicationStep]) assert.equal(steps[index].if, gate);
+    const prerequisites = steps[preparation - 1];
+    assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"`);
+    assert.equal(prerequisites.if, undefined);
     const fixture = selfRelease ?
       await selfReleaseFixture(t, fileURLToPath(new URL("../../", import.meta.url)), true) :
       await releaseFixture(t);
