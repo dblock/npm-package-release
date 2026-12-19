@@ -144,7 +144,13 @@ export interface ReleaseRepository {
   commitRelease(version: string, tree: string): Promise<string>;
   commitNext(version: string, tree: string): Promise<string>;
   nextIteration(releaseCommit: string, nextVersion: string): Promise<{ readonly commit: string; readonly tree: string } | null>;
-  tag(version: string, commit?: string): Promise<void>;
+  /** Tag the release; with generated `notes`, an annotated tag whose message carries them, so reruns reuse them. */
+  tag(version: string, commit?: string, notes?: string): Promise<void>;
+  /**
+   * The notes in an existing release tag's message: `undefined` when there is no tag, `null` when the tag carries none.
+   * Optional; without it, a new invocation generates notes again.
+   */
+  releaseNotes?(version: string): Promise<string | null | undefined>;
   bundle(path: string, version: string): Promise<void>;
   push(commit: string, version?: string, tagCommit?: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;

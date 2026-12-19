@@ -11,6 +11,7 @@
 - [#88](https://github.com/dblock/npm-package-release/pull/88): Before publishing from Actions, download the `npm-release-prepared-RUN-ATTEMPT` upload through the GitHub REST API with the new `VerifyPreservedRelease` step. It checks the run, attempt, size, and digest of the upload, and compares the retained archives, notes, and assets byte for byte. Custom Actions workflows should pass the `artifact-id` of the upload as `NPR_ARTIFACT_ID` - [@dblock](https://github.com/dblock).
 - [#89](https://github.com/dblock/npm-package-release/pull/89): Check that every file in the npm tarball matches Git at the release commit before tagging or publishing. Packages that ship build output Git ignores must list it in the new `generated` option, such as `generated: ["dist/**"]`; see UPGRADING. Files under `download` directories are always allowed - [@dblock](https://github.com/dblock).
 - [#90](https://github.com/dblock/npm-package-release/pull/90): Name the changed paths when the checkout is not clean, and the `.gitignore` lines that would ignore untracked setup or build output, such as `/node_modules/` - [@dblock](https://github.com/dblock).
+- [#91](https://github.com/dblock/npm-package-release/pull/91): Keep generated release notes in the message of an annotated release tag, so a re-run attempt or a new dispatch after the tag is pushed reuses them instead of calling GitHub again - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

@@ -20,7 +20,7 @@ Pass service instances to `ReleaseWorkflow(options)` or `InitializeRelease(optio
 
 | Service | Interface | Default and Alternatives |
 | --- | --- | --- |
-| `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, and optional [floating tag](usage.md#floating-tags) methods. |
+| `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, optional [floating tag](usage.md#floating-tags) methods, and an optional `releaseNotes(version)` that reads [generated notes](changelogs.md#github-release-notes) from a release tag. |
 | `project` | `PackageProject` | `NpmPackage`; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; [`GitHubAction`](usage.md#github-actions-releases) for a build commit tagged on top of the release commit. |
 | `publisher` | `PackagePublisher` | `NpmPackage`, with checksum reconciliation and exact-archive publication, under `latest` or the [patch branch](usage.md#patch-branches) dist-tag; `null` for [releases without a registry](usage.md#releases-without-a-registry). |
 | `changelog` | `Changelog` | `KeepAChangelog`; `IntrideaChangelog`, [`GitHubReleaseNotes`](changelogs.md#github-release-notes), a custom class, or `null` to skip built-in notes. A changelog with `generate` produces notes once before edits; see [Changelog Templates](changelogs.md#github-release-notes). |

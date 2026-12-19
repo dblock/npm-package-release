@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { compare } from "semver";
 import { numericVersion } from "./command.js";
 import type { Command, FloatingTag, ReleaseRepository } from "./contracts.js";
@@ -5,6 +8,11 @@ import type { Command, FloatingTag, ReleaseRepository } from "./contracts.js";
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
 export function buildCommitMessage(version: string): string {
   return `Build release ${numericVersion(version)}`;
+}
+
+/** The subject of an annotated release tag that carries generated notes after an empty line. */
+export function releaseTagSubject(version: string): string {
+  return `Release ${numericVersion(version)}.`;
 }
 
 /** Floating tag names for a numeric release version, in option order: `major` is `vX`, `minor` is `vX.Y`. */
@@ -177,6 +185,11 @@ export class Git implements ReleaseRepository {
     }
   }
 
+  private async remoteTagObject(version: string): Promise<string | undefined> {
+    const line = (await this.run("ls-remote", "--tags", this.remote, `refs/tags/v${version}`)).trim().split(/\r?\n/u)[0];
+    return line?.split(/\s+/u)[0] || undefined;
+  }
+
   private async remoteTag(version: string): Promise<string | null> {
     const entries = (await this.run("ls-remote", "--tags", this.remote,
       `refs/tags/v${version}`, `refs/tags/v${version}^{}`)).trim().split(/\r?\n/u).filter(Boolean).map((line) => line.split(/\s+/u));
@@ -201,12 +214,61 @@ export class Git implements ReleaseRepository {
     return parent.length === 1 && parent[0] && subject === buildCommitMessage(version) ? parent[0] : commit;
   }
 
-  async tag(version: string, commit?: string) {
+  async tag(version: string, commit?: string, notes?: string) {
     commit ||= (await this.run("rev-parse", "HEAD")).trim();
     const local = await this.tagCommit(version);
     const remote = await this.remoteTag(version);
     if ((local && local !== commit) || (remote && remote !== commit)) throw new Error("Release tag points at another commit.");
-    if (!local) await this.run("tag", "--no-sign", `v${version}`, commit);
+    if (local || remote) {
+      const existing = await this.releaseNotes(version);
+      if (notes !== undefined && existing !== notes) {
+        throw new Error(existing === null ?
+          `Release tag v${version} has no generated release notes; inspect it before retrying.` :
+          `Release tag v${version} has other release notes; inspect it before retrying.`);
+      }
+      if (notes === undefined && typeof existing === "string") {
+        throw new Error(`Release tag v${version} carries generated release notes, but the changelog does not generate notes.`);
+      }
+    }
+    if (local) {
+      // An annotated tag must be the very object on the remote, or its notes could differ from the pushed ones.
+      if (remote && notes !== undefined && (await this.run("rev-parse", `refs/tags/v${version}`)).trim() !== await this.remoteTagObject(version)) {
+        throw new Error(`Release tag v${version} differs from the remote tag; inspect it before retrying.`);
+      }
+      return;
+    }
+    if (remote) {
+      // Reuse the pushed tag object rather than creating another one with a different tagger date.
+      await this.run("fetch", "--no-tags", this.remote, `refs/tags/v${version}:refs/tags/v${version}`);
+      return;
+    }
+    if (notes === undefined) {
+      await this.run("tag", "--no-sign", `v${version}`, commit);
+      return;
+    }
+    // Git keeps the message verbatim from a file, so the notes survive exactly, also when they are long.
+    const directory = await mkdtemp(join(tmpdir(), "npr-tag-"));
+    try {
+      const message = join(directory, "message");
+      await writeFile(message, `${releaseTagSubject(version)}\n\n${notes}\n`);
+      await this.run("tag", "--no-sign", "--annotate", "--cleanup=verbatim", "--file", message, `v${version}`, commit);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  async releaseNotes(version: string): Promise<string | null | undefined> {
+    let object: string;
+    if (await this.tagCommit(version)) object = `refs/tags/v${version}`;
+    else if (await this.remoteTag(version)) {
+      await this.run("fetch", "--no-tags", this.remote, `refs/tags/v${version}`);
+      object = (await this.run("rev-parse", "FETCH_HEAD")).trim();
+    } else return undefined;
+    if ((await this.run("cat-file", "-t", object)).trim() !== "tag") return null;
+    const tag = await this.run("cat-file", "tag", object);
+    const message = tag.slice(tag.indexOf("\n\n") + 2);
+    const header = `${releaseTagSubject(version)}\n\n`;
+    return message.startsWith(header) && message.endsWith("\n") ? message.slice(header.length, -1) : null;
   }
 
   async bundle(path: string, version: string) {
