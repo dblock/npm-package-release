@@ -38,8 +38,8 @@ export {
   GitHubReleaseHost, GitHubReleaseNotes, HookValidator, DirectoryReleaseStore, RegistryVisibility,
 } from "./services.js";
 export {
-  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
-  PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
+  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, VerifyPreservedRelease,
+  PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {
   ReleaseContext, InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,

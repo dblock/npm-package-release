@@ -122,6 +122,7 @@ jobs:
         if: ${{ !inputs.dry-run }}
         run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Prepared Release Artifacts
+        id: preserve
         if: ${{ !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -132,6 +133,8 @@ jobs:
           retention-days: 30
       - name: Publish Release
         if: ${{ !inputs.dry-run }}
+        env:
+          NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
         if: ${{ always() && !inputs.dry-run }}
