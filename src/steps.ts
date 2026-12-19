@@ -11,6 +11,7 @@ import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
+import { Download, GitHubDownloader, downloadFiles } from "./download.js";
 import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
 import { updateReferences, versionReferences } from "./references.js";
@@ -218,6 +219,24 @@ function updateVersionReferences(runtime: ReleaseRuntime, phase: string, version
   ], runtime.cwd, runtime.hook(phase, execution).run);
 }
 
+/** The validated `download` list as a frozen copy, with the `downloader` that fetches it. */
+export function downloadOptions(config: ReleaseConfig): Pick<ReleaseConfig, "download"> {
+  if (!config || typeof config !== "object") return {};
+  const { download, downloader } = config;
+  if (downloader !== undefined) {
+    if (download === undefined) throw new Error("downloader requires download.");
+    if (!downloader || typeof downloader !== "object" || typeof downloader.artifacts !== "function" ||
+      typeof downloader.releaseAssets !== "function" || typeof downloader.url !== "function") {
+      throw new Error("downloader must implement artifacts, releaseAssets, and url.");
+    }
+  }
+  if (download === undefined) return {};
+  if (!Array.isArray(download) || download.some((entry) => !(entry instanceof Download))) {
+    throw new Error("download must be a list of Download instances.");
+  }
+  return { download: Object.freeze([...download]) };
+}
+
 /** The projects a configuration releases, in build order; empty for the default npm package. */
 export function configuredProjects(config: ReleaseConfig): readonly PackageProject[] {
   if (config.projects === undefined) return config.project ? [config.project] : [];
@@ -242,9 +261,13 @@ export function validateDestinations(config: ReleaseConfig): void {
   if (projects.length && projects.every(zip) && config.publisher !== null) {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
+  const { download } = downloadOptions(config);
   if (config.assets !== undefined) {
     if (!(config.assets instanceof ReleaseAssets)) throw new Error("assets must be a ReleaseAssets instance.");
     if (config.host === null) throw new Error("Release assets need a release host to attach them to; omit host: null.");
+    if (!config.assets.packageCommand && !download?.length) {
+      throw new Error("ReleaseAssets needs a packageCommand unless download lists files to attach.");
+    }
   }
   if (config.publisher === null) {
     if (config.host === null) {
@@ -501,6 +524,25 @@ async function buildCommitFiles(runtime: ReleaseRuntime, commit: string) {
 function fromBuildCommit(project: PackageProject, context: ProjectContext): PackageProject {
   if (!project.bind) throw new Error("A project after the one that builds the tagged commit must implement bind.");
   return project.bind(context);
+}
+
+/** Download the configured files on the release commit, before the release assets and the project archives. */
+export class DownloadFiles implements Step<CommittedRelease, CommittedRelease> {
+  readonly id = "download";
+  async run(input: CommittedRelease): Promise<CommittedRelease> {
+    const { runtime, state } = input;
+    const { download } = runtime.config;
+    if (!download?.length) return input;
+    const { repository, store } = runtime.services;
+    const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
+    const configured = runtime.config.downloader ?? new GitHubDownloader();
+    const downloader = configured.bind ? configured.bind(Object.freeze({ cwd: runtime.cwd, run, env: runtime.env })) : configured;
+    await downloadFiles(download, {
+      cwd: runtime.cwd, run, directory: store.directory, commit: state.releaseCommit, downloader, log: runtime.log,
+    });
+    await repository.clean();
+    return input;
+  }
 }
 
 /** Build or reuse the configured release assets on the release commit, before the project archives. */

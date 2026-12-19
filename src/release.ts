@@ -15,16 +15,17 @@ import {
   DirectoryReleaseStore, HookValidator, NumericPatchVersions, RegistryVisibility, releaseArtifacts,
 } from "./services.js";
 import {
-  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildAssets, BuildArtifact, PublishArtifact,
+  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
   PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseObserver,
-  artifactDirectory, branchOptions, developmentOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
+  artifactDirectory, branchOptions, developmentOptions, downloadOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
 export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedRelease>,
-  config: Pick<ReleaseConfig, "assets"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
+  config: Pick<ReleaseConfig, "assets" | "download"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
   const committed = workflow.then(new ValidateRelease()).then(new CommitRelease());
-  return (config.assets !== undefined ? committed.then(new BuildAssets()) : committed).then(new BuildArtifact());
+  const downloaded = config.download?.length ? committed.then(new DownloadFiles()) : committed;
+  return (config.assets !== undefined ? downloaded.then(new BuildAssets()) : downloaded).then(new BuildArtifact());
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
@@ -43,7 +44,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config),
+      ...branchOptions(config), ...downloadOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

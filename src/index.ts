@@ -24,6 +24,10 @@ export { bootstrap, reserve, trust } from "./bootstrap.js";
 export type { BootstrapOptions, InteractiveCommand } from "./bootstrap.js";
 export { ReleaseAssets } from "./assets.js";
 export type { ReleaseAssetsOptions, ReleaseAssetFile, ReleaseAssetInventory } from "./assets.js";
+export { ArtifactDownload, Download, GitHubDownloader, ReleaseAssetDownload, UrlDownload } from "./download.js";
+export type {
+  DownloadedFile, Downloader, DownloaderContext, DownloadRecordFile, DownloadWriter, GitHubDownloaderOptions,
+} from "./download.js";
 export { ZipArchive } from "./zip.js";
 export type { ZipArchiveOptions, ZipEntry } from "./zip.js";
 export { GitHubAction, actionEntryPoints } from "./action.js";
@@ -33,7 +37,7 @@ export {
   GitHubReleaseHost, GitHubReleaseNotes, HookValidator, DirectoryReleaseStore, RegistryVisibility,
 } from "./services.js";
 export {
-  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildAssets, BuildArtifact, PublishArtifact,
+  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
   PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {

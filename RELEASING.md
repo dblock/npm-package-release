@@ -63,7 +63,7 @@ Setup was authorized on November 11, 2026. The GitHub environment and default-br
 
 - npm checks the caller filename `self-release.yml`, not the called `release.yml`.
 - No npm publishing secrets are stored. Do not use `NODE_AUTH_TOKEN` or long-lived npm tokens; Trusted Publishing supplies provenance automatically.
-- Both workflows request `contents: write` and `id-token: write`; repository-default workflow permissions stay read-only. The release runs on a GitHub-hosted runner.
+- Both workflows request `actions: read`, `contents: write`, and `id-token: write`; repository-default workflow permissions stay read-only. The release runs on a GitHub-hosted runner.
 - The PR requirement was removed from the ruleset so the release can push to `master`. Any writer can therefore fast-forward `master`, but ordinary development still requires PRs. Setup does not authorize dispatch, publication, or tags.
 
 To inspect the npm settings, use npm 11.15 or later (Node.js 26 and npm 12) and complete the browser 2FA prompt yourself:

@@ -104,8 +104,8 @@ test("the actual tarball installs with strict engines and exposes its API and CL
   await checkSelfRelease(t, join(consumer, "node_modules/npm-package-release"));
   const typed = join(consumer, "consumer.ts");
   await writeFile(typed, `
-import { Workflow, InitializeRelease, PrepareRelease, PublishArtifact, LocalExecutionProvider, ReleaseWorkflow, prepare, release, SemanticReleaseWorkflow, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction } from "npm-package-release";
-import type { Step, ReleaseOptions, PreparedRelease, ExecutionContext, LifecycleHook, LifecycleContext } from "npm-package-release";
+import { Workflow, InitializeRelease, PrepareRelease, PublishArtifact, LocalExecutionProvider, ReleaseWorkflow, prepare, release, SemanticReleaseWorkflow, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, ArtifactDownload, ReleaseAssetDownload, UrlDownload, Download } from "npm-package-release";
+import type { Step, ReleaseOptions, PreparedRelease, ExecutionContext, LifecycleHook, LifecycleContext, DownloadWriter } from "npm-package-release";
 import { ReleaseTestProject, TestPublisher, TestReleaseHost } from "npm-package-release/testing";
 export async function commitContract(repository: import("npm-package-release").ReleaseRepository, tree: string) {
   await repository.commitRelease("0.1.2", tree);
@@ -132,6 +132,15 @@ export async function testProjectContracts() {
   new TestPublisher(".");
   new TestReleaseHost(".");
 }
+export const downloads: readonly Download[] = [
+  new ArtifactDownload({ name: "binary-*", into: "release" }),
+  new ReleaseAssetDownload({ tag: "v1.0.0", name: "*.tgz", into: "previous" }),
+  new UrlDownload({ url: "https://example.com/tool.tgz", sha256: "0".repeat(64), into: "vendor" }),
+];
+new ReleaseWorkflow({ download: downloads });
+export function writeContract(writer: DownloadWriter) { return writer.write("vendor", ["tool.tgz"], new Uint8Array()); }
+// @ts-expect-error Download is abstract.
+new Download({ into: "vendor" });
 class Inspect implements Step<PreparedRelease, PreparedRelease> {
   readonly id = "inspect";
   async run(input: PreparedRelease, execution?: ExecutionContext) {

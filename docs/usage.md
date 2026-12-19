@@ -50,6 +50,7 @@ on:
         required: false
 
 permissions:
+  actions: read
   contents: write
   id-token: write
 
@@ -240,6 +241,8 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
+| `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
+| `downloader` | `GitHubDownloader` | Fetches the downloads. Requires `download`. |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds). See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
@@ -301,7 +304,7 @@ Setup differences:
 
 - A host is required: `host: null` or a registry `verifier` fails at construction.
 - Skip [Trusted Publishing](#5-configure-trusted-publishing) and name reservation.
-- Keep `contents: write` and `id-token: write` in the caller; GitHub rejects a caller that grants less than the reusable workflow requests. No OIDC token is requested.
+- Keep `actions: read`, `contents: write`, and `id-token: write` in the caller; GitHub rejects a caller that grants less than the reusable workflow requests. No OIDC token is requested.
 - The `release` environment and [branch rules](#4-configure-github) still apply.
 
 The default `NpmPackage` project still rejects private packages and attaches an npm tarball. Use [`ZipArchive`](#zip-archives) to attach a zip of a build directory instead.
@@ -434,16 +437,119 @@ export default new ReleaseWorkflow({
 | Option | Default | Behavior |
 | --- | --- | --- |
 | `files` | Required | Repository-relative globs with `/` separators. Each must match at least one regular file. `node_modules` is searched only when a glob names it. |
-| `packageCommand` | Required | Command run without a shell from the repository root on the release commit, before tagging or publication, with `SOURCE_DATE_EPOCH`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` set. |
+| `packageCommand` | Required without `download` | Command run without a shell from the repository root on the release commit, before tagging or publication, with `SOURCE_DATE_EPOCH`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` set. |
 | `artifactCheckCommand` | Required | Command run without a shell from the repository root against the retained copies, before tagging. |
 
-1. After the release commit, the package command builds the files. Write them to an ignored directory: a command that changes tracked or unignored files fails.
+1. After the release commit and any [downloads](#download-files-built-elsewhere), the package command builds the files. Write them to an ignored directory: a command that changes tracked or unignored files fails.
 2. The globs select the files. Symbolic links, two files with the same name, and names that collide with a project archive or the inventory fail. Names may use only letters, digits, `.`, `_`, `+`, and `-`, and may not start or end with a period, because GitHub renames other names.
 3. The files are copied unchanged into `assets/` of the artifacts directory, with an inventory `NAME-VERSION.assets.json` (`@` removed, `/` replaced by `-`) that lists the package name, version, release commit, and each file's name, size, and SHA-256.
 4. The artifact check command checks those copies. In its arguments, `{artifact-directory}` is the absolute path of the copies, `{release-version}` the released version, and `{release-commit}` the release commit; `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` hold the same values. The copies must still match the inventory afterwards.
 5. The GitHub Release gets every file and the inventory, after the project archives. A hosted asset with the same name and SHA-256 is reused; a different one fails without being replaced.
 
 Assets need a release host. The prepared Actions artifact includes them, and `npr verify` checks the copies against `release.json` and the inventory. `npr release` after `npr prepare`, or a retry from the same artifacts directory, reuses assets retained for the same release commit without running the package command again; the check runs again. Assets retained for another version are rebuilt, and assets of the same version from another commit fail until you remove `assets/`. A retry with a new artifacts directory runs the package command again; if its output differs, for example because it signs files, assets that were already attached fail as conflicts. To recover, retry with the `assets/` directory from the preserved artifacts.
+
+## Download Files Built Elsewhere
+
+A release can include files that it does not build: binaries that other jobs built on Windows or macOS runners, assets of an earlier release, or a pinned file from the web. List them in `download`. They are downloaded after the release commit, before the package command and the npm tarball:
+
+```js
+import { ArtifactDownload, ReleaseAssetDownload, ReleaseAssets, ReleaseWorkflow, UrlDownload } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  download: [
+    // Every artifact of this workflow run whose name matches, each ZIP extracted.
+    new ArtifactDownload({ name: "binary-*", into: "release" }),
+    // Every asset of this repository's published release v1.2.0 whose name matches.
+    new ReleaseAssetDownload({ tag: "v1.2.0", name: "widget-1.2.0-*.tar.gz", into: "previous" }),
+    // One file, which must have this SHA-256.
+    new UrlDownload({ url: "https://example.com/tools/signer-2.1.tar.gz", sha256: "<64 hexadecimal digits>", into: "vendor" }),
+  ],
+  assets: new ReleaseAssets({
+    artifactCheckCommand: ["node", "scripts/check-assets.js", "{artifact-directory}"],
+    files: ["release/*"],
+  }),
+});
+```
+
+Each download is one of three `Download` classes, and each takes `into`:
+
+| Class | Downloads |
+| --- | --- |
+| `ArtifactDownload({ name, into })` | Every artifact of the current GitHub Actions run whose name matches `name`, a name or a glob, in which `*`, `?`, `[`, and `{` are glob characters. Each ZIP is extracted into `into`. The `npm-release-*` artifacts of the release workflow never match. The run must have at least one match, none expired, and no two with the same name. |
+| `ReleaseAssetDownload({ tag, name, into })` | Every uploaded asset of this repository's published release `tag` whose name matches `name`, a name or a glob. There must be at least one match. |
+| `UrlDownload({ url, sha256, name, into })` | One HTTPS file, saved as `name`, which defaults to the last path segment of the URL. The download fails unless its SHA-256 equals `sha256`. |
+
+Downloaded files can go into three places:
+
+- **The npm tarball.** `npm pack` includes them when `package.json` `files` lists the directory, such as `"files": ["index.js", "vendor/"]`, even though Git ignores it. Do not put a `.gitignore` or `.npmignore` inside the directory, since npm applies those. Projects packed from a `GitHubAction` build commit do not see downloads.
+- **Release assets.** `assets` selects them like any other file. With `download`, `packageCommand` is optional: without one, `assets` selects the downloaded files as they are; with one, it runs after the downloads, so it can repackage them into another directory or add files it builds.
+- **A `ZipArchive` build directory**, if its build command copies them there from `into`.
+
+Commands must write outside every `into` directory and leave downloaded files unchanged. `npr release` after `npr prepare` checks that the directories still hold exactly what was downloaded, and fails if a command added, changed, or removed a file there.
+
+Before downloading anything, every `into` must be a repository-relative directory that Git ignores, such as `vendor/` listed in `.gitignore`, that does not pass through a file or symbolic link, and that is empty or does not exist yet. Files land under it unchanged. Two downloads that produce the same path fail rather than replace each other, and a ZIP entry that is not a regular file or that leaves its directory is rejected. Path names must be valid on every platform, so `:`, Windows device names such as `CON`, and names that end in a period or space fail. Each artifact, asset, file, and extracted artifact is limited to 1 GiB, all downloaded files together to 4 GiB, and files download one at a time. Artifact ZIPs drop executable permissions, so a package command that repackages binaries sets them again.
+
+GitHub downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`; both Actions interfaces pass `GH_TOKEN`. They check GitHub's size and SHA-256 digest when GitHub provides one. Neither the token nor any other credential reaches signed storage or a `url` download, and redirects must stay on HTTPS. Artifact downloads work only in GitHub Actions and need the `actions: read` permission. Release downloads read the repository from `GITHUB_REPOSITORY` or the `repository` URL in `package.json`.
+
+`npr release` after `npr prepare`, or a retry in the same job, finds the files it downloaded for the same release commit and downloads nothing again. A new attempt downloads again. A failed download leaves files that you remove before retrying in the same checkout.
+
+After a release fails part of the way, re-run only the failed jobs. The new attempt downloads the same artifacts of the run. Re-running all jobs rebuilds them, and rebuilt files that differ from those already published or attached fail as conflicts.
+
+### Release Files Built by Other Jobs
+
+Build each file in a job that the release job `needs`, upload it with `actions/upload-artifact`, and list the artifacts in `download`:
+
+```yaml
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+jobs:
+  binaries:
+    name: Build Binary
+    runs-on: ${{ matrix.entry.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        entry:
+          - { os: windows-latest, name: widget-windows.exe }
+          - { os: macos-latest, name: widget-macos }
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26'
+      - name: Build Binary
+        shell: bash
+        env:
+          NAME: ${{ matrix.entry.name }}
+        run: |
+          npm ci
+          npm run build:binary -- --output "release/$NAME"
+      - name: Upload Binary
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: binary-${{ matrix.entry.os }}
+          path: release/*
+          if-no-files-found: error
+          overwrite: true
+  release:
+    needs: binaries
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.6.0
+```
+
+The earlier jobs build the dispatched commit, before the release commit, so release the version already in `package.json`, and do not let their files depend on what the release edits, such as the changelog. The release retains and checks the downloaded files, but cannot prove which source an earlier job built them from. Give the files of different artifacts different names. A release fails when two artifacts of the run share a name, so upload with `overwrite: true`: re-running all jobs then replaces each artifact instead of adding another.
 
 ## Floating Tags
 
@@ -529,7 +635,7 @@ Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as
 
 Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `contents: write` and `id-token: write` permissions, and non-canceling concurrency.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 

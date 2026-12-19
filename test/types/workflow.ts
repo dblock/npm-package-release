@@ -4,12 +4,12 @@ import {
   LocalExecutionProvider, prepare,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
-  ReleaseAssets, BuildAssets,
+  ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, GitHubDownloader, ReleaseAssetDownload, UrlDownload,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
-  ExecutionContext, ExecutionProvider, ReleaseNotesSource, ReleaseState, ReleaseAssetFile, CommittedRelease,
+  ExecutionContext, ExecutionProvider, ReleaseNotesSource, ReleaseState, ReleaseAssetFile, CommittedRelease, Downloader,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
   LifecycleHook, LifecycleContext,
 } from "../../src/index.js";
@@ -240,6 +240,30 @@ new ReleaseWorkflow({ assets: { files: ["dist/*"], packageCommand: ["npm", "run"
 // @ts-expect-error Commands run an argument array without a shell.
 new ReleaseAssets({ files: ["dist/*"], packageCommand: ["npm", "run", "package"], artifactCheckCommand: "node check.js" });
 new BuildAssets() satisfies Step<CommittedRelease, CommittedRelease>;
+new DownloadFiles() satisfies Step<CommittedRelease, CommittedRelease>;
+new ReleaseWorkflow({
+  download: [
+    new ArtifactDownload({ name: "binary-*", into: "release" }),
+    new ReleaseAssetDownload({ tag: "v1.0.0", name: "*.tar.gz", into: "previous" }),
+    new UrlDownload({ url: "https://example.com/tool.tar.gz", sha256: "0".repeat(64), name: "tool.tar.gz", into: "vendor" }),
+    new UrlDownload({ url: "https://example.com/tool.tar.gz", sha256: "0".repeat(64), into: "vendor" }),
+  ],
+  downloader: new GitHubDownloader({ repository: "owner/repo" }),
+  assets: new ReleaseAssets({ files: ["release/*"], artifactCheckCommand: ["node", "check.js"] }),
+});
+new GitHubDownloader().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Downloader;
+// @ts-expect-error Downloads are Download instances, not plain objects.
+new ReleaseWorkflow({ download: [{ name: "binary-*", into: "release" }] });
+// @ts-expect-error Each download needs a directory.
+new ArtifactDownload({ name: "binary-*" });
+// @ts-expect-error Download is abstract.
+new Download({ into: "release" });
+// @ts-expect-error A release asset download needs a tag.
+new ReleaseAssetDownload({ name: "*.tar.gz", into: "previous" });
+// @ts-expect-error A URL download needs a SHA-256.
+new UrlDownload({ url: "https://example.com/tool.tar.gz", into: "vendor" });
+// @ts-expect-error An artifact download takes no URL.
+new ArtifactDownload({ name: "binary-*", url: "https://example.com/tool.tar.gz", into: "release" });
 export function assetState(state: ReleaseState): readonly ReleaseAssetFile[] | undefined { return state.assets; }
 // @ts-expect-error Builds run an argument array without a shell.
 new ZipArchive({ build: "npm run build" });

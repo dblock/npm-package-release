@@ -26,6 +26,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | --- | --- | --- |
 | Release commit | The prepared tree equals the existing tagged tree (with its changelog heading and notes). | Commit; a conflicting tree fails. |
 | Archive build | Rebuilt bytes equal the existing archive. | Keep the new archive; different existing bytes fail. |
+| Downloads | `downloads.json` records the same release commit and the directories hold exactly the recorded files and checksums. | Download into empty directories; a non-empty or changed directory fails until you remove it. In Actions, re-run only failed jobs so that artifacts keep their bytes. |
 | Release assets | Retained copies and inventory match the release commit and checksums. | Package and retain them; copies of the same version from another commit, or changed copies, fail. |
 | npm publication | Registry SHA-512 and SHA-1 both match. | Upload once on a structured E404; other lookup errors or mismatches fail. Skipped without a registry. |
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
