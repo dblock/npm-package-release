@@ -10,6 +10,7 @@ import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
+import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
 import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
 import { updateReferences, versionReferences } from "./references.js";
@@ -240,6 +241,10 @@ export function validateDestinations(config: ReleaseConfig): void {
   }
   if (projects.length && projects.every(zip) && config.publisher !== null) {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
+  }
+  if (config.assets !== undefined) {
+    if (!(config.assets instanceof ReleaseAssets)) throw new Error("assets must be a ReleaseAssets instance.");
+    if (config.host === null) throw new Error("Release assets need a release host to attach them to; omit host: null.");
   }
   if (config.publisher === null) {
     if (config.host === null) {
@@ -478,6 +483,7 @@ async function intact(services: ReleaseServices, state: ReleaseState): Promise<v
   for (const [index, artifact] of artifacts.entries()) {
     await projects[index].intact(services.store.directory, { ...state, artifact });
   }
+  await retainedAssets(services.store.directory, state);
 }
 
 /** Extract the files of a build commit, so that the projects after the one that built it pack what the tag holds. */
@@ -495,6 +501,25 @@ async function buildCommitFiles(runtime: ReleaseRuntime, commit: string) {
 function fromBuildCommit(project: PackageProject, context: ProjectContext): PackageProject {
   if (!project.bind) throw new Error("A project after the one that builds the tagged commit must implement bind.");
   return project.bind(context);
+}
+
+/** Build or reuse the configured release assets on the release commit, before the project archives. */
+export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
+  readonly id = "assets";
+  async run(input: CommittedRelease): Promise<CommittedRelease> {
+    const { runtime, state } = input;
+    const { assets } = runtime.config;
+    if (!assets) return input;
+    const { repository, store } = runtime.services;
+    const records = await buildAssets(assets, {
+      cwd: runtime.cwd, run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
+      directory: store.directory, name: state.name, version: state.version, commit: state.releaseCommit,
+      clean: () => repository.clean(), log: runtime.log,
+    });
+    const updated = snapshot({ ...state, assets: records });
+    await store.save(updated);
+    return Object.freeze({ ...input, state: updated });
+  }
 }
 
 export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
@@ -522,6 +547,9 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     } finally {
       if (build) await rm(build.temporary, { recursive: true, force: true });
     }
+    const filenames = new Set(artifacts.map(({ filename }) => filename));
+    const collision = state.assets?.find(({ name }) => filenames.has(name));
+    if (collision) throw new Error(`Release asset ${collision.name} collides with a project archive.`);
     await repository.clean();
     await repository.current(state.initialCommit, state.version);
     await repository.tag(state.version, buildCommit(artifacts));
@@ -562,10 +590,13 @@ export class CreateHostedRelease implements Step<PushedRelease, HostedRelease> {
   async run(input: PushedRelease): Promise<HostedRelease> {
     const { runtime, state } = input;
     const { store, host } = runtime.services;
-    for (const artifact of host ? releaseArtifacts(state) : []) {
-      await host!.create(input.release, {
-        archive: join(store.directory, artifact.filename), notes: join(store.directory, "release-notes.md"),
-      });
+    if (host) await retainedAssets(store.directory, state);
+    const files = [
+      ...releaseArtifacts(state).map(({ filename }) => join(store.directory, filename)),
+      ...(state.assets ?? []).map(({ name }) => join(store.directory, ASSET_DIRECTORY, name)),
+    ];
+    for (const archive of host ? files : []) {
+      await host!.create(input.release, { archive, notes: join(store.directory, "release-notes.md") });
     }
     return Object.freeze({ ...input, kind: "hosted", state: await runtime.report(state, "hosted") });
   }

@@ -134,7 +134,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
       .then(new AnalyzeSemanticRelease(config))
       .then(new InitializeSemanticRelease(config))
       .then(new PrepareRelease())
-      .then(new ValidateSemanticDecision()));
+      .then(new ValidateSemanticDecision()), config);
     this.workflow = finishRelease(this.preparation, config);
   }
 

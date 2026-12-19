@@ -46,6 +46,7 @@ export function snapshot<State extends ReleaseState>(state: State): Readonly<Sta
     verificationOptions: Object.freeze({ ...state.verificationOptions }),
     ...(state.artifacts !== undefined || state.artifact ? { artifacts: Object.freeze(artifacts.map((item) => Object.freeze({ ...item }))) } : {}),
     ...(state.floatingTags ? { floatingTags: Object.freeze([...state.floatingTags]) } : {}),
+    ...(state.assets ? { assets: Object.freeze(state.assets.map((asset) => Object.freeze({ ...asset }))) } : {}),
     ...(state.semantic ? { semantic: semanticPlan(state.semantic) } : {}),
   });
 }

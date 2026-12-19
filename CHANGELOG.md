@@ -4,6 +4,7 @@
 
 - [#81](https://github.com/dblock/npm-package-release/pull/81): Release patches from maintenance branches listed in `branches`, published with the `release-BRANCH` dist-tag or `distTag` and a GitHub Release that is not marked latest; the reusable workflow checks out the dispatched branch - [@dblock](https://github.com/dblock).
 - [#82](https://github.com/dblock/npm-package-release/pull/82): Publish GitHub's generated pull request notes instead of a changelog file with `changelog: new GitHubReleaseNotes()`, generated once during preparation and reused by publication and retries in the same job - [@dblock](https://github.com/dblock).
+- [#83](https://github.com/dblock/npm-package-release/pull/83): Attach project-built files to the GitHub Release with `assets: new ReleaseAssets({ files, packageCommand, artifactCheckCommand })`, retained with a SHA-256 inventory, checked by a project command, preserved with the prepared artifacts, and verified by `npr verify`; `TestReleaseHost` keeps files other than the npm tarball at `host.asset(name, version, filename)` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

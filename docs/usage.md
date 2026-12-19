@@ -239,6 +239,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` for the next version; `null` skips the next-version commit (the `SemanticReleaseWorkflow` default). |
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
+| `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds). See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
@@ -413,6 +414,36 @@ export default new ReleaseWorkflow({
 - npm tarballs are published; every archive is attached to the GitHub Release. A zip project requires a host, and a publisher requires at least one tarball.
 - Put `GitHubAction` first: later projects are packed from its build commit with lifecycle scripts off, so list the build output in the package's `files` (otherwise npm applies `.gitignore` and leaves it out). Only one project can build the tagged commit, and later projects must implement `bind`, as built-in ones do.
 - `NpmPackage` requires a public package: [reserve its name](#3-reserve-the-package-name) and [configure Trusted Publishing](#5-configure-trusted-publishing) as usual.
+
+## Release Assets
+
+Attach files that your project builds, such as binaries, installers, or checksums, to the GitHub Release next to the npm tarball or zip:
+
+```js
+import { ReleaseAssets, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  assets: new ReleaseAssets({
+    packageCommand: ["npm", "run", "package"],
+    artifactCheckCommand: ["node", "scripts/check-assets.js", "{artifact-directory}", "{release-version}"],
+    files: ["release/*.tar.gz", "release/SHA256SUMS"],
+  }),
+});
+```
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `files` | Required | Repository-relative globs with `/` separators. Each must match at least one regular file. `node_modules` is searched only when a glob names it. |
+| `packageCommand` | Required | Command run without a shell from the repository root on the release commit, before tagging or publication, with `SOURCE_DATE_EPOCH`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` set. |
+| `artifactCheckCommand` | Required | Command run without a shell from the repository root against the retained copies, before tagging. |
+
+1. After the release commit, the package command builds the files. Write them to an ignored directory: a command that changes tracked or unignored files fails.
+2. The globs select the files. Symbolic links, two files with the same name, and names that collide with a project archive or the inventory fail. Names may use only letters, digits, `.`, `_`, `+`, and `-`, and may not start or end with a period, because GitHub renames other names.
+3. The files are copied unchanged into `assets/` of the artifacts directory, with an inventory `NAME-VERSION.assets.json` (`@` removed, `/` replaced by `-`) that lists the package name, version, release commit, and each file's name, size, and SHA-256.
+4. The artifact check command checks those copies. In its arguments, `{artifact-directory}` is the absolute path of the copies, `{release-version}` the released version, and `{release-commit}` the release commit; `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` hold the same values. The copies must still match the inventory afterwards.
+5. The GitHub Release gets every file and the inventory, after the project archives. A hosted asset with the same name and SHA-256 is reused; a different one fails without being replaced.
+
+Assets need a release host. The prepared Actions artifact includes them, and `npr verify` checks the copies against `release.json` and the inventory. `npr release` after `npr prepare`, or a retry from the same artifacts directory, reuses assets retained for the same release commit without running the package command again; the check runs again. Assets retained for another version are rebuilt, and assets of the same version from another commit fail until you remove `assets/`. A retry with a new artifacts directory runs the package command again; if its output differs, for example because it signs files, assets that were already attached fail as conflicts. To recover, retry with the `assets/` directory from the preserved artifacts.
 
 ## Floating Tags
 

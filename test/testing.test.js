@@ -156,10 +156,24 @@ test("local publication adapters retain exact bytes, fail explicitly and reject 
   assert.deepEqual(await readdir(join(project.publisher.directory, encodeURIComponent(name))), ["0.1.0.tgz"]);
   await project.host.create({ name, version: "0.1.0" }, { archive, notes });
   await project.host.create({ name, version: "0.1.0" }, { archive, notes });
-  await assert.rejects(project.host.create({ name, version: "0.2.0" }, { archive, notes }), /identity/u);
+  const renamed = join(project.directory, "npr-test-local-0.2.0.tgz");
+  await copyFile(archive, renamed);
+  await assert.rejects(project.host.create({ name, version: "0.2.0" }, { archive: renamed, notes }), /identity/u);
   await assert.rejects(new TestPublisher(join(project.directory, "failure"), { failure: "Rejected" }).publish(archive), /Rejected/u);
   await assert.rejects(new TestReleaseHost(join(project.directory, "failure-host"), { failure: "Rejected" })
     .create({ name, version: "0.1.0" }, { archive, notes }), /Rejected/u);
+  const tarball = join(project.directory, "widget-linux.tgz");
+  await copyFile(archive, tarball);
+  await project.host.create({ name, version: "0.1.0" }, { archive: tarball, notes });
+  assert.deepEqual(await readFile(project.host.asset(name, "0.1.0", "widget-linux.tgz")), await readFile(archive));
+  const asset = join(project.directory, "widget-linux.tar.gz");
+  await writeFile(asset, "binary");
+  await project.host.create({ name, version: "0.1.0" }, { archive: asset, notes });
+  await project.host.create({ name, version: "0.1.0" }, { archive: asset, notes });
+  assert.equal(await readFile(project.host.asset(name, "0.1.0", "widget-linux.tar.gz"), "utf8"), "binary");
+  await writeFile(asset, "different");
+  await assert.rejects(project.host.create({ name, version: "0.1.0" }, { archive: asset, notes }), /checksum differs/u);
+  assert.throws(() => project.host.asset(name, "0.1.0", "../escape"), /Invalid test asset filename/u);
   await project.write("index.js", "module.exports = 2;\n");
   const conflicting = join(project.directory, "conflicting");
   await mkdir(conflicting);
