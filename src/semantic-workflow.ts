@@ -1,3 +1,4 @@
+import { namesChannel } from "./channel.js";
 import process from "node:process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -32,6 +33,7 @@ export class AnalyzeSemanticRelease implements Step<ReleaseOptions, AnalyzedRele
   readonly id = "analyze";
   constructor(readonly config: SemanticReleaseConfig = {}) {}
   async run(options: ReleaseOptions): Promise<AnalyzedReleaseOptions> {
+    rejectChannel(options.version);
     const { cwd = process.cwd(), run = command, env = process.env } = options;
     const execute = scopedCommand(cwd, run, this.config.timezone || "UTC", "analyze", env);
     const head = env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim();
@@ -64,6 +66,11 @@ export class GeneratedChangelog implements Changelog {
   async next(): Promise<void> {}
 }
 
+/** Semantic releases choose numeric versions, so a version naming a channel, such as next, fails. */
+function rejectChannel(version: string | undefined): void {
+  if (namesChannel(version?.trim())) throw new Error("SemanticReleaseWorkflow does not support prerelease channels; use ReleaseWorkflow.");
+}
+
 function numericNotesOnly(config: SemanticReleaseConfig): void {
   if (typeof config?.changelog?.generate === "function") {
     throw new Error("SemanticReleaseWorkflow does not support changelogs that generate notes, such as GitHubReleaseNotes; use ReleaseWorkflow.");
@@ -77,6 +84,9 @@ function defaultBranchOnly(config: SemanticReleaseConfig): void {
   if (config && typeof config === "object" && config.prereleaseDistTag !== undefined) {
     throw new Error("SemanticReleaseWorkflow does not support prereleases; use ReleaseWorkflow.");
   }
+  if (config && typeof config === "object" && config.channels !== undefined) {
+    throw new Error("SemanticReleaseWorkflow does not support prerelease channels; use ReleaseWorkflow.");
+  }
 }
 
 export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, InitializedRelease> {
@@ -85,6 +95,7 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
   async run(options: AnalyzedReleaseOptions, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<InitializedRelease> {
     defaultBranchOnly(this.config);
     numericNotesOnly(this.config);
+    rejectChannel(options.version);
     const { analysis } = options;
     if (!analysis.releasable) throw new Error("Nothing to release: no release-eligible commits.");
     const { cwd = process.cwd(), run = command, env = process.env } = options;
@@ -155,6 +166,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
 
   /** Check release prerequisites without changes; the release tag is unknown until analysis, so tag rules are skipped. */
   async preflight(options: PreflightOptions = {}): Promise<PreflightReport> {
+    rejectChannel(options.version);
     return preflight(this.config, options, { semantic: true });
   }
 }

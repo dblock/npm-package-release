@@ -33,6 +33,8 @@ export default [
           "Non-Goals",
           "0.x",
           "1.x",
+          "Pre-Release",
+          "CI",
         ],
       }],
       "markdown-preferences/no-heading-trailing-punctuation": "error",

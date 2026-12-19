@@ -11,6 +11,7 @@ import { preflight as checkPrerequisites } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { currentExecutionProvider } from "./execution.js";
 import { attestationKinds, verifyAttestations } from "./attestation.js";
+import { channelOptions } from "./channel.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { ReleaseConfig, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
@@ -47,7 +48,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...prereleaseOptions(config), ...downloadOptions(config), ...generatedOptions(config),
+      ...branchOptions(config), ...prereleaseOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

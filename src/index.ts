@@ -29,6 +29,8 @@ export { ArtifactDownload, Download, GitHubDownloader, ReleaseAssetDownload, Url
 export type {
   DownloadedFile, Downloader, DownloaderContext, DownloadRecordFile, DownloadWriter, GitHubDownloaderOptions,
 } from "./download.js";
+export { CHANNEL_DESTINATIONS, Channel } from "./channel.js";
+export type { ChannelDestination } from "./channel.js";
 export { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds } from "./attestation.js";
 export type { AttestationKind, AttestationSubject, ReleaseAttestation } from "./attestation.js";
 export { ZipArchive } from "./zip.js";

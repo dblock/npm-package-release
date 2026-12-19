@@ -6,6 +6,7 @@ import process from "node:process";
 import { gt, valid } from "semver";
 import { command, isPrerelease, releaseVersion } from "./command.js";
 import { meaningfulNotes } from "./changelog.js";
+import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
@@ -161,6 +162,7 @@ function validateConfig(config: ReleaseConfig): void {
   developmentOptions(config);
   branchOptions(config);
   prereleaseOptions(config);
+  channelOptions(config);
   generatedOptions(config);
 }
 
@@ -380,16 +382,20 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     return date;
   }
 
-  private async repository(cwd: string, execute: Command, provider: ExecutionProvider, env: Environment): Promise<ReleaseRepository> {
+  private async repository(cwd: string, execute: Command, provider: ExecutionProvider, env: Environment,
+    channel: string | undefined): Promise<ReleaseRepository> {
     if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
       throw new Error("Run releases from the repository root.");
     }
     const repository = this.config.repository ||
       new Git(execute, {
-        branch: this.config.branch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote,
+        branch: this.config.branch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
       });
+    if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
+      throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
+    }
     await repository.initialize(env.NPR_SOURCE_COMMIT);
-    provider.validateReleaseBranch(repository.branch);
+    provider.validateReleaseBranch(repository.branch, { channel });
     return repository;
   }
 
@@ -417,15 +423,21 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const date = this.date(timezone, env);
     const verification = verificationOptions(config.verifier?.options);
     let execute = scopedCommand(cwd, run, timezone, "release", env);
-    const repository = await this.repository(cwd, execute, provider, env);
+    // A version that names a declared channel, such as next, releases a build of that channel.
+    const selection = selectedChannel(config, options.version);
+    const channel = selection?.name;
+    const publish = !selection || selection.channel.destinations.includes("npm");
+    const hosted = !selection || selection.channel.destinations.includes("github");
+    const repository = await this.repository(cwd, execute, provider, env, channel);
     const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
     const versions = config.versions || new NumericPatchVersions();
-    const selected = versions.select(manifest.version, options.version);
+    const selected = versions.select(manifest.version, channel === undefined ? options.version : undefined);
     if (Object.hasOwn(selected, "nextVersion")) {
       throw new Error("VersionPolicy selects only the release version; choose the next version with development.");
     }
-    const { version } = selected;
-    const { development } = developmentOptions(config);
+    // A channel release numbers builds of the next stable version, such as 1.2.0-next.14, and prepares no next version.
+    const version = channel === undefined ? selected.version : await repository.channelVersion!(channelBase(selected.version), channel);
+    const development = channel === undefined ? developmentOptions(config).development : null;
     const nextVersion = development?.next(version);
     if (nextVersion !== undefined && (typeof nextVersion !== "string" || !valid(nextVersion) || !gt(nextVersion, version))) {
       throw new Error("The next development version must be a version after the release.");
@@ -435,17 +447,20 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     env = captured.env;
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
-    const changelog = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
-    const notes = await generatedNotes(changelog, saved,
+    const configured: Changelog | null = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
+    // A channel release never changes the changelog: its notes are generated, by the changelog if it can.
+    const changelog = channel === undefined ? configured : new ChannelNotes();
+    const notes = await generatedNotes(channel !== undefined && configured?.generate ? configured : changelog, saved,
       env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute }, repository);
     // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
     // A prerelease goes to its own dist-tag from any branch, so it moves neither `latest` nor a maintenance tag.
-    const tag = isPrerelease(version) ? config.prereleaseDistTag ?? "next"
-      : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined;
+    // A channel release publishes only when configured, with the channel as its dist-tag.
+    const tag = channel ?? (isPrerelease(version) ? config.prereleaseDistTag ?? "next"
+      : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined);
     const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
-    const publisher = config.publisher === undefined ? npm : config.publisher;
-    const host = releaseHost(config, execute, manifest, maintenance);
+    const publisher = !publish ? null : config.publisher === undefined ? npm : config.publisher;
+    const host = hosted ? releaseHost(config, execute, manifest, maintenance) : null;
     const published = await publisher?.view(manifest.name, version);
     if (published && (!published.dist?.integrity || !published.dist.shasum)) {
       throw new Error("Published archive integrity is unavailable.");
@@ -454,7 +469,8 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const state = snapshot({
       name: manifest.name, version, previousVersion, ...(nextVersion === undefined ? {} : { nextVersion }),
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
-      verificationOptions: verification, ...(publisher ? {} : { registry: false as const }), phase: "started",
+      verificationOptions: verification, ...(publisher ? {} : { registry: false as const }),
+      ...(channel === undefined ? {} : { channel }), phase: "started",
     });
     await store.initialize(state);
     const services = releaseServices(config, {
@@ -706,6 +722,10 @@ export class PublishArtifact implements Step<BuiltRelease, PublishedRelease> {
     if (!publisher) return Object.freeze({ ...input, kind: "published", state });
     const packages = releaseArtifacts(state).filter(packageArchive);
     if (!packages.length) throw new Error("No npm package to publish; set publisher: null.");
+    // A channel build claims its number by pushing the tag first, so a run that loses the race publishes nothing.
+    if (state.channel !== undefined) {
+      await runtime.services.repository.pushTag!(state.version, buildCommit(releaseArtifacts(state)) ?? state.releaseCommit);
+    }
     await runtime.report(state, "publishing");
     for (const artifact of packages) await publisher.publish(join(store.directory, artifact.filename));
     const published = await runtime.report(state, "published");
@@ -718,7 +738,11 @@ export class PushRelease implements Step<PublishedRelease, PushedRelease> {
   readonly id = "push";
   async run(input: PublishedRelease): Promise<PushedRelease> {
     const { runtime, state } = input;
-    await runtime.services.repository.push(state.releaseCommit, state.version, buildCommit(releaseArtifacts(state)));
+    const { repository } = runtime.services;
+    const tagCommit = buildCommit(releaseArtifacts(state));
+    // A channel release pushes only its tag; the release commit stays off every branch.
+    if (state.channel !== undefined) await repository.pushTag!(state.version, tagCommit ?? state.releaseCommit);
+    else await repository.push(state.releaseCommit, state.version, tagCommit);
     return Object.freeze({ ...input, kind: "pushed", state: await runtime.report(state, "pushed") });
   }
 }
@@ -760,10 +784,15 @@ export class MoveFloatingTags implements Step<HostedRelease, HostedRelease> {
   }
 }
 
-export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, NextRelease> {
+/** Prepares and pushes the next development version; a channel release has none and passes through unchanged. */
+export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, NextRelease | HostedRelease | PushedRelease> {
   readonly id = "next";
-  async run(input: HostedRelease | PushedRelease, execution?: ExecutionContext): Promise<NextRelease> {
+  async run(input: HostedRelease | PushedRelease, execution?: ExecutionContext): Promise<NextRelease | HostedRelease | PushedRelease> {
     const { runtime, state, release } = input;
+    if (state.channel !== undefined) {
+      runtime.log(`[npr] no next development version for channel release v${state.version}`);
+      return input;
+    }
     const { project, repository, changelog, validator, store } = runtime.services;
     const { nextVersion } = state;
     if (nextVersion === undefined) throw new Error("No next development version; configure development.");

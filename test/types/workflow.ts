@@ -1,10 +1,10 @@
 import {
   Workflow, InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact,
   PublishArtifact, release, ReleaseWorkflow,
-  LocalExecutionProvider, prepare,
+  LocalExecutionProvider, prepare, preflight,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
-  ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, GitHubDownloader, ReleaseAssetDownload, UrlDownload,
+  Channel, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, GitHubDownloader, ReleaseAssetDownload, UrlDownload,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
@@ -92,6 +92,17 @@ new ReleaseWorkflow({ development: true });
 new ReleaseWorkflow({ branches: ["master", "1-stable"], distTag: "latest-1" });
 // @ts-expect-error Release branches are a list of exact names.
 new ReleaseWorkflow({ branches: "1-stable" });
+new ReleaseWorkflow({ channels: { next: new Channel(), beta: new Channel({ destinations: ["github", "npm"] }) } });
+// @ts-expect-error Channel destinations are github and npm.
+new Channel({ destinations: ["pypi"] });
+// @ts-expect-error Channels are Channel instances, not switches.
+new ReleaseWorkflow({ channels: { next: true } });
+void release(new ReleaseWorkflow(), { version: "next" });
+void preflight(new ReleaseWorkflow(), { version: "next" });
+export async function channelContracts(repository: ReleaseRepository, state: ReleaseState) {
+  state.channel satisfies string | undefined;
+  return repository.channelVersion?.("1.2.0", "next");
+}
 new ReleaseWorkflow();
 new ReleaseWorkflow({ changelog: new KeepAChangelog("docs/CHANGES.md"), validator: new HookValidator() });
 new ReleaseWorkflow({ changelog: new IntrideaChangelog() });

@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import process from "node:process";
 import { minimatch } from "minimatch";
 import { attestationKinds } from "./attestation.js";
+import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { currentExecutionProvider } from "./execution.js";
 import { Git, floatingTagNames } from "./git.js";
@@ -57,36 +58,52 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
     throw new Error("Run releases from the repository root.");
   }
-  const repository = config.repository ||
-    new Git(execute, { branch: config.branch || provider.defaultBranch, branches: config.branches, remote: config.remote });
+  const selection = semantic ? undefined : selectedChannel(config, options.version);
+  const channel = selection?.name;
+  const repository = config.repository || new Git(execute, {
+    branch: config.branch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
+  });
+  if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
+    throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
+  }
   await repository.initialize();
-  provider.validateReleaseBranch(repository.branch);
+  provider.validateReleaseBranch(repository.branch, { channel });
   const { branch, remote } = repository;
-  report(`Verified checkout: clean on release branch ${branch}`);
+  report(channel === undefined ? `Verified checkout: clean on release branch ${branch}`
+    : `Verified checkout: clean for a ${channel} channel release from ${branch}`);
   // An unknown attestation kind, such as a typo in the attestations input, fails before anything is built.
   const attestations = attestationKinds(env.NPR_ATTESTATIONS);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
   const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
-  const version = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, options.version).version;
+  const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
+  const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
   const tag = version === undefined ? undefined : `v${version}`;
-  const publisher = config.publisher === undefined ? "npm" : config.publisher instanceof NpmPackage ? "npm" : config.publisher;
-  if (publisher === null) report("Skipped npm Trusted Publishing: the release has no registry");
+  const publisher = selection && !selection.channel.destinations.includes("npm") ? "channel"
+    : config.publisher === undefined ? "npm" : config.publisher instanceof NpmPackage ? "npm" : config.publisher;
+  if (publisher === "channel") report(`Skipped npm Trusted Publishing: channel ${channel} doesn't send builds to npm`);
+  else if (publisher === null) report("Skipped npm Trusted Publishing: the release has no registry");
   else if (publisher !== "npm") report("Skipped npm Trusted Publishing: a custom publisher owns its authentication");
   else if (provider.name !== "github") report("Skipped npm Trusted Publishing: not running on GitHub Actions");
   else report(await trustedPublishing(manifest.name, env, options.fetch ?? fetch, log));
-  try {
-    await execute("git", ["push", "--dry-run", "--porcelain", remote, `HEAD:refs/heads/${branch}`]);
-  } catch (error) {
-    throw new Error(`Git cannot push to ${branch}; grant contents: write. ${(error as Error).message}`, { cause: error });
+  // A channel release pushes only its tag; a rerun reuses the tag already pushed for its source.
+  const target = channel === undefined ? branch : `tag ${tag}`;
+  if (channel !== undefined && (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${tag}`])).trim()) {
+    report(`Skipped push access: reusing the pushed tag ${tag} built from this source`);
+  } else {
+    try {
+      await execute("git", ["push", "--dry-run", "--porcelain", remote, channel === undefined ? `HEAD:refs/heads/${branch}` : `HEAD:refs/tags/${tag}`]);
+    } catch (error) {
+      throw new Error(`Git cannot push to ${target}; grant contents: write. ${(error as Error).message}`, { cause: error });
+    }
+    report(`Verified push access to ${target} with git push --dry-run`);
   }
-  report(`Verified push access to ${branch} with git push --dry-run`);
   const github = env.GITHUB_REPOSITORY;
   if (provider.name !== "github" || !github) report("Skipped GitHub repository rules: not running on GitHub Actions");
   else {
     // Prereleases never move floating tags.
     const floating = version !== undefined && !isPrerelease(version) && config.floatingTags?.length
       ? floatingTagNames(version, config.floatingTags) : [];
-    for (const line of await repositoryRules(execute, github, branch, tag, floating)) report(line);
+    for (const line of await repositoryRules(execute, github, channel === undefined ? branch : undefined, tag, floating)) report(line);
   }
   if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
   await provider.summary(`\n## npm Release Preflight\n\n${checks.map((line) => `- ${line}.`).join("\n")}\n`);
@@ -153,22 +170,25 @@ function blocked(ruleset: Ruleset | null, id: unknown, ref: string, types: reado
 }
 
 /** Reads the rulesets for the branch and tags; rules the token can bypass do not block. Returns report lines. */
-async function repositoryRules(run: Command, github: string, branch: string, tag: string | undefined,
+/** Checks the rules that would reject the release push; a channel release pushes no `branch`, only its tag. */
+async function repositoryRules(run: Command, github: string, branch: string | undefined, tag: string | undefined,
   floating: readonly string[]): Promise<string[]> {
   const repository = `repos/${github}`;
-  const name = branch.split("/").map(encodeURIComponent).join("/");
+  const name = branch?.split("/").map(encodeURIComponent).join("/");
   const ruleset = async (id: unknown) => await api(run, `${repository}/rulesets/${String(id)}?includes_parents=true`) as Ruleset | null;
   const bypass = (value: Ruleset | null) => BYPASS.includes(String(value?.current_user_can_bypass));
   const failures: string[] = [];
-  const rules = await api(run, `${repository}/rules/branches/${name}?per_page=100`);
-  if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
-  const byRuleset = new Map<unknown, string[]>();
-  for (const { type, ruleset_id: id } of rules as Rule[]) {
-    if (typeof type === "string" && BRANCH_BLOCKERS.includes(type)) byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
-  }
-  for (const [id, types] of byRuleset) {
-    const value = await ruleset(id);
-    if (!bypass(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
+  if (name !== undefined) {
+    const rules = await api(run, `${repository}/rules/branches/${name}?per_page=100`);
+    if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
+    const byRuleset = new Map<unknown, string[]>();
+    for (const { type, ruleset_id: id } of rules as Rule[]) {
+      if (typeof type === "string" && BRANCH_BLOCKERS.includes(type)) byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
+    }
+    for (const [id, types] of byRuleset) {
+      const value = await ruleset(id);
+      if (!bypass(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
+    }
   }
   const tags = [...(tag ? [[tag, TAG_BLOCKERS] as const] : []), ...floating.map((name) => [name, FLOATING_TAG_BLOCKERS] as const)];
   if (tags.length) {
@@ -185,7 +205,9 @@ async function repositoryRules(run: Command, github: string, branch: string, tag
     }
   }
   if (failures.length) throw new Error(`GitHub rules would reject the release push: ${failures.join("; ")}.`);
-  const lines = [`Verified GitHub rules allow pushing ${[`branch ${branch}`, ...tags.map(([name]) => `tag ${name}`)].join(" and ")}`];
+  const lines = [`Verified GitHub rules allow pushing ${[...(branch === undefined ? [] : [`branch ${branch}`]),
+    ...tags.map(([name]) => `tag ${name}`)].join(" and ")}`];
+  if (name === undefined) return lines;
   const details = await api(run, `${repository}/branches/${name}`) as { protected?: unknown } | null;
   if (details?.protected === true) {
     lines.push(`Warning: ${branch} has branch protection, whose push restrictions need admin access to read; confirm the release token may push to it`);

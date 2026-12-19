@@ -10,17 +10,19 @@ import { selfReleaseFixture } from "./self-release.js";
 import { parse } from "yaml";
 
 // Each entry is a YAML interface, optionally followed by `@BRANCH` to release from that listed maintenance branch,
-// or by `+github-release-notes` to release with GitHub's generated notes instead of a changelog file.
+// or by `+github-release-notes` to release with GitHub's generated notes instead of a changelog file, or by `+channel`
+// to make a `next` channel release of a detached commit after a workflow run.
 export async function checkActions(t, archive, files = [
-  ".github/workflows/release.yml", "action.yml", "action.yml@0-1-stable", "action.yml+github-release-notes",
+  ".github/workflows/release.yml", "action.yml", "action.yml@0-1-stable", "action.yml+github-release-notes", "action.yml+channel",
 ]) {
   for (const entry of files) {
     const [interfaceName, mode] = entry.split("+");
     const [file, branch = "master"] = interfaceName.split("@");
     const githubNotes = mode === "github-release-notes";
+    const channel = mode === "channel";
     const selfRelease = file === ".github/workflows/self-release.yml";
     const semantic = file === ".github/workflows/release.yml";
-    const releasedVersion = semantic ? "1.0.0" : "0.2.0";
+    const releasedVersion = semantic ? "1.0.0" : channel ? "0.1.0-next.1" : "0.2.0";
     const source = await readFile(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
     const definition = parse(source);
     let releaseDefinition = definition;
@@ -32,8 +34,17 @@ export async function checkActions(t, archive, files = [
     }
     const steps = file === "action.yml" ? definition.runs.steps : releaseDefinition.jobs.release.steps;
     if (file !== "action.yml") {
-      assert.equal(releaseDefinition.jobs.release.if, "${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}");
-      assert.equal(steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref, "${{ github.ref }}");
+      // Releases need a manual dispatch from a branch. A channel release may also follow a push to the default branch, or a
+      // successful CI run for one in this repository, never another branch or a fork.
+      assert.equal(releaseDefinition.jobs.release.if, "${{ (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch') || " +
+        "(inputs.version != '' && ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || " +
+        "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && " +
+        "github.event.workflow_run.head_branch == github.event.repository.default_branch && " +
+        "github.event.workflow_run.head_repository.full_name == github.repository))) }}");
+      assert.equal(steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref,
+        "${{ github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}");
+      assert.equal(releaseDefinition.concurrency.group,
+        "npm-package-release-${{ github.repository }}${{ github.event_name != 'workflow_dispatch' && inputs.version != '' && format('-{0}', inputs.version) || '' }}");
     }
     const executable = "npm exec --offline -- npr";
     const preparation = steps.findIndex((step) => step.run?.startsWith(`${executable} prepare `));
@@ -81,6 +92,8 @@ export async function checkActions(t, archive, files = [
           'import { SemanticReleaseWorkflow } from "npm-package-release"; export default new SemanticReleaseWorkflow();\n' :
           githubNotes ?
             'import { ReleaseWorkflow, GitHubReleaseNotes } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new GitHubReleaseNotes() });\n' :
+            channel ?
+              'import { Channel, ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog(), channels: { next: new Channel() } });\n' :
             'import { ReleaseWorkflow, IntrideaChangelog } from "npm-package-release"; export default new ReleaseWorkflow({ changelog: new IntrideaChangelog()' +
               (branch === "master" ? "" : `, branches: ["master", "${branch}"]`) + " });\n");
       // GitHub's notes replace the changelog file, and start after the previous stable release tag.
@@ -154,7 +167,7 @@ if (args[0] === "attestation") {
   writeFileSync(hosted, JSON.stringify({
     tag_name: args[2], name: args[args.indexOf("--title") + 1],
     body: readFileSync(args[args.indexOf("--notes-file") + 1], "utf8"),
-    draft: false, prerelease: false, latest: args.find((arg) => arg.startsWith("--latest")) ?? null,
+    draft: false, prerelease: args.includes("--prerelease"), latest: args.find((arg) => arg.startsWith("--latest")) ?? null,
     assets: [{ name: basename(args[3]), id: 42 }],
   }));
   writeFileSync(hosted + ".tgz", readFileSync(args[3]));
@@ -166,9 +179,9 @@ if (args[0] === "attestation") {
       PATH: bin + delimiter + process.env.PATH,
       ...(selfRelease ? { npm_config_cache: join(fixture.directory, "npm-cache") } : {}),
       npm_config_script_shell: shell,
-      NPR_CONFIG: "npr.config.js", NPR_VERSION: semantic ? "" : releasedVersion, NPR_TIMEZONE: "America/New_York",
+      NPR_CONFIG: "npr.config.js", NPR_VERSION: semantic ? "" : channel ? "next" : "0.2.0", NPR_TIMEZONE: "America/New_York",
       NPR_ARTIFACTS: artifacts, RUNNER_TEMP: fixture.directory, NPR_DEFAULT_BRANCH: "master",
-      GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: `refs/heads/${branch}`,
+      GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: channel ? "workflow_run" : "workflow_dispatch", GITHUB_REF: `refs/heads/${branch}`,
       GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"), GH_TOKEN: "isolated-test-only", GITHUB_REPOSITORY: "npr-test/example",
     };
     if (selfRelease) {
@@ -194,6 +207,9 @@ if (args[0] === "attestation") {
       await fixture.git("switch", "-c", branch);
       await fixture.git("push", "-u", "origin", branch);
     }
+    // The reusable workflow checks out the commit a workflow run tested for a channel release, detached.
+    const changelog = await readFile(join(fixture.cwd, "CHANGELOG.md"), "utf8").catch(() => null);
+    if (channel) await fixture.git("switch", "--quiet", "--detach");
     await command("bash", ["-euo", "pipefail", "-c", steps[preparation].run], { cwd: fixture.cwd, env });
     await assert.rejects(readFile(publication), { code: "ENOENT" });
     const durable = join(fixture.directory, "uploaded-artifacts");
@@ -245,6 +261,18 @@ if (args[0] === "attestation") {
     // The simulation has no GitHub API to download the upload from; test/preservation.test.js covers that.
     assert.ok(output.includes("[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set"));
     assert.equal(JSON.parse(await readFile(hosted, "utf8")).tag_name, `v${releasedVersion}`);
+    if (channel) {
+      // Publication reused the build preparation tagged: GitHub-only, a prerelease, and nothing pushed to a branch.
+      await assert.rejects(readFile(publication), { code: "ENOENT" });
+      assert.equal(JSON.parse(await readFile(hosted, "utf8")).prerelease, true);
+      assert.equal(JSON.parse(await readFile(hosted, "utf8")).latest, "--latest=false");
+      assert.equal(await remoteHead("master"), master);
+      assert.equal((await fixture.git("rev-parse", `v${releasedVersion}^`)).trim(), master);
+      assert.equal(JSON.parse(await readFile(join(fixture.cwd, "package.json"), "utf8")).version, releasedVersion);
+      assert.equal(await readFile(join(fixture.cwd, "CHANGELOG.md"), "utf8"), changelog);
+      assert.equal(JSON.parse(await readFile(join(artifacts, "release.json"), "utf8")).channel, "next");
+      continue;
+    }
     // Only a maintenance branch keeps the latest dist-tag and GitHub Release where they are.
     assert.equal(JSON.parse(await readFile(publication, "utf8")).tag, branch === "master" ? "--tag=latest" : `--tag=release-${branch}`);
     assert.equal(JSON.parse(await readFile(hosted, "utf8")).latest, branch === "master" ? null : "--latest=false");

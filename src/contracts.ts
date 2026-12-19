@@ -5,6 +5,7 @@ import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
 import type { Download, Downloader } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
+import type { Channel } from "./channel.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -53,6 +54,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly initialCommit: string;
   readonly verificationOptions: VerificationOptions;
   readonly registry?: false;
+  /** The pre-release channel of a channel release, which is tagged but never committed to a branch. */
+  readonly channel?: string;
   readonly phase: string;
   readonly activeStep?: string;
   readonly preparedTree?: string;
@@ -100,6 +103,11 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly distTag?: string;
   /** The npm dist-tag for a prerelease version such as `1.2.0-rc.1`, on any branch; `next` when omitted, never `latest`. */
   readonly prereleaseDistTag?: string;
+  /**
+   * Pre-release channels by name, such as `{ next: new Channel() }`. The version `next` then releases a build such as
+   * `1.2.0-next.14` before `1.2.0`, tagged but never committed to a branch.
+   */
+  readonly channels?: Readonly<Record<string, Channel>>;
   readonly remote?: string;
   readonly timezone?: string;
   readonly versionReferences?: Readonly<Record<string, readonly RegExp[]>>;
@@ -127,6 +135,7 @@ export interface ReleaseOptions {
   readonly provider?: ExecutionProvider;
   readonly observer?: WorkflowObserver;
   readonly cwd?: string;
+  /** A release version such as `1.2.0` or `1.2.0-rc.1`, or the name of a declared channel such as `next`. */
   readonly version?: string;
   readonly artifacts?: string;
   readonly run?: Command;
@@ -158,6 +167,13 @@ export interface ReleaseRepository {
   releaseNotes?(version: string): Promise<string | null | undefined>;
   bundle(path: string, version: string): Promise<void>;
   push(commit: string, version?: string, tagCommit?: string): Promise<void>;
+  /**
+   * The version of a channel release of the initial commit: an existing `BASE-CHANNEL.N` tag built from it, so reruns
+   * reuse it, or one more than the highest such build number. Required for pre-release channels.
+   */
+  channelVersion?(base: string, channel: string): Promise<string>;
+  /** Pushes only the release tag of a channel release, failing when the tag appeared on the remote meanwhile. */
+  pushTag?(version: string, commit: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;
   floatingTags?(version: string, commit: string, kinds: readonly FloatingTag[]): Promise<readonly string[]>;
   verifyFloatingTags?(version: string, tags: readonly string[]): Promise<void>;

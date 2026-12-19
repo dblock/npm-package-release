@@ -8,9 +8,9 @@ import { version } from "./index.js";
 import { attestationKinds } from "./attestation.js";
 
 export const help = `Usage: npr [--help | --version]
-       npr release [--config npr.config.js] [--version X.Y.Z] [--artifacts PATH]
-       npr prepare [--config npr.config.js] [--version X.Y.Z] [--artifacts PATH]
-       npr preflight [--config npr.config.js] [--version X.Y.Z]
+       npr release [--config npr.config.js] [--version X.Y.Z|CHANNEL] [--artifacts PATH]
+       npr prepare [--config npr.config.js] [--version X.Y.Z|CHANNEL] [--artifacts PATH]
+       npr preflight [--config npr.config.js] [--version X.Y.Z|CHANNEL]
        npr verify [--artifacts PATH] [--attestations build-provenance [--repo OWNER/REPO]]
        npr reserve [--name NAME] [--license SPDX] [--dry-run]
        npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
@@ -20,6 +20,7 @@ Release publishes to npm, unless configured without a registry, and pushes Git c
 Verify never publishes. With --attestations build-provenance, it also checks each released file with gh attestation verify.
 Preflight checks the checkout, npm Trusted Publishing, push access, and repository rules without changing anything.
 Prepare validates and preserves artifacts without publishing. Release reconciles the current checkout.
+A --version naming a declared channel, such as next, makes a build such as X.Y.Z-next.N that is tagged but not committed.
 Reserve publishes an empty, deprecated 0.0.0 placeholder for an unpublished npm name.
 Trust configures GitHub Actions Trusted Publishing for an existing npm package.
 Bootstrap reserves a new name, then configures Trusted Publishing.

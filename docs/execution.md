@@ -29,7 +29,7 @@ By default, `GitHubExecutionProvider` is selected when the scoped `env` has `GIT
 - A per-run `provider` option, which overrides the configured one.
 - Standalone `verify({ provider })`, which also uses it for summaries.
 
-`ExecutionProvider` defines `name`, optional `defaultBranch`/`timezone`, `context(attributes)`, `validateReleaseBranch(branch)`, and `summary(message)`. Implement it directly or extend `LocalExecutionProvider`, which has no summaries. The GitHub provider adds run metadata, manual-dispatch and branch validation, and job summaries; its optional second constructor argument takes already observed step snapshots.
+`ExecutionProvider` defines `name`, optional `defaultBranch`/`timezone`, `context(attributes)`, `validateReleaseBranch(branch, { channel })`, where `channel` names the channel of a build, such as `next`,, and `summary(message)`. Implement it directly or extend `LocalExecutionProvider`, which has no summaries. The GitHub provider adds run metadata, manual-dispatch and branch validation (a [channel build](usage.md#pre-release-channels) may also run on a push or `workflow_run`), and job summaries; its optional second constructor argument takes already observed step snapshots.
 
 A custom provider takes over execution policy, such as requiring manual dispatch on the release branch, but not repository protections, permissions, or npm authentication.
 

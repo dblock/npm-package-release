@@ -162,6 +162,7 @@ npm exec --offline -- npr release
 npm exec --offline -- npr release --version 1.2.3 --config npr.config.js
 npm exec --offline -- npr prepare --artifacts /path/to/artifacts
 npm exec --offline -- npr preflight --version 1.2.3
+npm exec --offline -- npr release --version next
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attestations build-provenance --repo owner/example
 ```
@@ -169,7 +170,7 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attes
 | Command | What It Does |
 | --- | --- |
 | `reserve`, `trust`, `bootstrap` | Set up a [new package](#new-project-setup). They change npm and prompt for authentication; `--dry-run` prints the placeholder and npm commands without contacting the registry. Also exported from `npm-package-release`. |
-| `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. Get authorization and configure authentication first. |
+| `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. A `--version` that names a declared channel, such as `next`, releases a [channel build](#pre-release-channels) instead. Get authorization and configure authentication first. |
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
@@ -229,6 +230,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `branch` or `branches`, not both. |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
+| `channels` | None | [Pre-release channels](#pre-release-channels) by name, such as `{ next: new Channel() }`. A `version` that names one releases a build of it. |
 | `remote` | `origin` | Git remote for concurrency checks and atomic pushes. |
 | `repository` | `Git` | A `ReleaseRepository`. |
 | `host` | `GitHubReleaseHost` | A `ReleaseHost`, or `null` for no hosted release. Owner/repository come from the HTTPS `repository` URL. `new GitHubReleaseHost(run, "owner/repository", { latest: false })` keeps the current latest release. |
@@ -643,6 +645,98 @@ For the final release, dispatch with `version: 1.2.0`, or set `package.json` to 
 
 `SemanticReleaseWorkflow` rejects prerelease versions and `prereleaseDistTag`.
 
+## Pre-Release Channels
+
+A pre-release channel, such as `next`, releases a build after each passing CI run on the default branch, through the same release workflow. Each build is a new prerelease of the next stable version. With `0.2.0` in `package.json`, the builds are `0.2.0-next.1`, `0.2.0-next.2`, and so on, tagged `v0.2.0-next.1`.
+
+Declare each channel in `channels`, then select it with its name as the version: the `version` input or `--version next`.
+
+```js
+import { Channel, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  channels: {
+    next: new Channel(),
+    beta: new Channel({ destinations: ["github", "npm"] }),
+  },
+});
+```
+
+| `Channel` Option | Default | Description |
+| --- | --- | --- |
+| `destinations` | `["github"]` | Where builds go. `github` creates a GitHub Release with the configured host. `npm` publishes with the configured publisher and the channel name as the dist-tag. |
+
+- Channel names are lowercase letters, digits, and hyphens, starting with a letter. `latest`, the bump keywords `major`, `minor`, `patch`, `premajor`, `preminor`, `prepatch`, and `prerelease`, `release-*` maintenance tags, and names npm reads as a version range are rejected.
+- A version that starts with a letter, other than a `v` and a digit, must name a declared channel. Any other name fails and lists the declared channels. An empty version or one such as `1.2.0` releases as before.
+- The build number is one more than the highest `vBASE-CHANNEL.N` tag on the remote or in the checkout, starting at 1. Other channels, manual prereleases such as `v0.2.0-rc.1`, and stable tags don't count. A channel named like a manual prerelease identifier, such as `rc`, shares its tags, so pick a name you don't use for manual prereleases. `BASE` is the `MAJOR.MINOR.PATCH` of the checked-in version, so `0.2.0-rc.2` builds `0.2.0-next.N`.
+- Nothing is committed back. The release commit holds the version in `package.json`, the lockfile, and `versionReferences`, plus `prepare` hook edits, which still run with the channel version. It is created on a detached HEAD, tagged, and only the tag is pushed. Branches don't move, locally or on the remote, and the checkout is left detached at the build.
+- The changelog is neither released nor reopened, and no next development version is prepared. [Floating tags](#floating-tags) and `releaseReferences` don't move.
+- The notes list the commits since the last stable `vX.Y.Z` tag. With [`GitHubReleaseNotes`](changelogs.md#github-release-notes), GitHub generates them from the last stable tag instead. The annotated tag keeps them for reruns.
+- With `github`, the GitHub Release is marked as a prerelease and not latest. It gets the same [release assets](#release-assets), [downloads](#download-files-built-elsewhere), and [attestations](#build-provenance-attestations) as a release. `ArtifactDownload` reads artifacts of the release run itself, not of the CI run that triggered it.
+- Builds go only to GitHub by default. Add `npm` to `destinations` to also publish them to npm with the channel name as the dist-tag, so `npm install example@next` installs the newest build. They never publish with `latest`, and maintenance dist-tags don't move. A custom `publisher` is used as given. Manual [prereleases](#prerelease-versions) also publish with `next` by default, so a channel named `next` moves that tag back to the newest build; set `prereleaseDistTag` to another tag, such as `rc`, to keep them apart.
+- Channel builds come from the default branch. The checkout may be the branch or a detached commit that the remote default branch contains, such as the one CI tested. Other branches, including listed [patch branches](#patch-branches), are rejected.
+- A rerun for the same source reuses its build: preparation and publication in one job, a rerun attempt, or a new run for the same commit finds the tag built from it. Matching hosted assets are reused, and differing ones fail.
+- The tag is pushed before npm publication, so it claims the build number. If another run pushes the same tag first, the release fails before publishing or creating the GitHub Release. Run it again for the next build number.
+- A destination needs its target: `github` fails with `host: null`, and `npm` with `publisher: null`. A channel without `github`, such as `destinations: ["npm"]`, creates no GitHub Release.
+- `SemanticReleaseWorkflow` rejects `channels` and channel versions.
+
+### Release After CI
+
+Call the reusable workflow from the same workflow file that makes releases, so npm [Trusted Publishing](#5-configure-trusted-publishing) accepts both. This caller releases on a manual dispatch and makes a `next` build after each successful `Test` run for a push to `main`:
+
+```yaml
+name: Release
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+# Builds and releases queue separately, so a channel build never cancels a pending release.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_run' && 'next' || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.6.0
+    with:
+      version: ${{ github.event_name == 'workflow_run' && 'next' || inputs.version }}
+```
+
+Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
+
+- With a nonempty `version`, the reusable workflow also runs for a push, or for a `workflow_run` that succeeded for a push. It runs only for the default branch of the repository itself, and skips failed runs and runs for pull requests, other branches, or forks. It checks out the commit the `workflow_run` tested, or the pushed commit. Only a channel version releases for these events; others still need a manual dispatch.
+- Builds after CI serialize. The reusable workflow queues builds that don't come from a manual dispatch in their own concurrency group, `npm-package-release-OWNER/REPO-CHANNEL`, and the caller's group above does the same. GitHub keeps only the newest pending run of a group, so a burst of pushes builds the newest commit. A manually dispatched channel build shares the release group, so it can race a build after CI. The tag push catches that: the later run fails before publishing, and running it again picks the next number.
+- Each run builds the commit it was given. Rerunning an old CI run, or one from before a stable release, makes a new build of that older commit, such as `0.2.0-next.5` after `0.2.0` shipped. With `npm` in `destinations`, its dist-tag then points at that build until the next one.
+- The job runs in the `release` environment, whose branch restriction allows the default branch. Required reviewers on it would have to approve every build.
+- `contents: write` creates the tags. Add `attestations: write` with `attestations: build-provenance`.
+
+### Using Pre-Release Builds
+
+With `npm` in `destinations`, install the newest build by its channel. The dist-tag always points at the newest build:
+
+```sh
+npm install example@next
+```
+
+Without it, builds are only on GitHub. `/releases/latest` skips prereleases, so find the newest build of the channel with `gh`, then install its tarball:
+
+```sh
+tag=$(gh release list --repo owner/example --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-next\\.[0-9]+$")))][0].tagName')
+gh release download "$tag" --repo owner/example --pattern '*.tgz'
+npm install ./example-*.tgz
+```
+
+npm never lets a version be reused, so publishing every commit adds a version to the registry each time.
+
 ## JavaScript API
 
 ```js
@@ -664,7 +758,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `node-version` | `26` |
 | `npm-version` | `12` |
 | `config` | `npr.config.js` |
-| `version` | Checked-in version |
+| `version` | Checked-in version; a declared channel name, such as `next`, releases a [channel build](#pre-release-channels) |
 | `timezone` | `UTC` |
 | `build` | `false`; `true` runs `npm run build` before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does |
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
@@ -675,7 +769,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
-Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
+Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. With a nonempty `version`, it also runs [after CI](#release-after-ci), and releases only a [channel build](#pre-release-channels) there. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 
@@ -686,7 +780,7 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Checkout:** the checkout is clean and on the release branch, and the run was dispatched from it. Both interfaces check after setup: the reusable workflow's `npm ci` and optional build, or the caller's steps before the composite action. So a missing `.gitignore` entry, such as for `node_modules/` or a build directory, fails here. The error lists the changed paths and the `.gitignore` lines that would ignore untracked ones.
 - **Trusted Publishing:** with the default npm publisher on GitHub Actions, it exchanges the job's OIDC token at npm as `npm publish` does. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow, and environment. It prints the token's repository, workflow, and environment, which also appear in the error when npm rejects them. The short-lived npm credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this check.
 - **Attestations:** the `attestations` kinds are valid; an unknown kind, such as a typo, fails before anything is built.
-- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing.
+- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing. A [channel build](#pre-release-channels) checks pushing its tag instead, and skips the branch rules below.
 - **Repository rules:** on GitHub Actions it reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the release branch and the `vVERSION` tag. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check. So do tag rules that restrict creation or require signatures. With [`floatingTags`](#floating-tags), tag rules that restrict creation, updates, or force pushes of `vX` or `vX.Y`, or that require signatures, fail too. Rules the token can bypass are fine. Preflight reads them with `gh` and `GH_TOKEN`, which both Actions interfaces pass.
 
 The check cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection needs admin access to read, so it only produces a warning. [Semantic releases](semantic.md) choose the version during preparation, so their preflight skips the release tag rules. Run `npr preflight` locally to check the checkout and your own push access.
@@ -760,7 +854,7 @@ Anyone can also check a downloaded file with `gh attestation verify example-1.0.
 
 ### Composite Action
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations: build-provenance`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations: build-provenance`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository`, and use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
 
 ## Recovery
 

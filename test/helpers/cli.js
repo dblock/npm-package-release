@@ -6,6 +6,7 @@ export function checkCli(run) {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^Usage: npr /u);
     assert.match(result.stdout, /npr release \[--config npr\.config\.js\]/u);
+    assert.match(result.stdout, /npr prepare \[--config npr\.config\.js\] \[--version X\.Y\.Z\|CHANNEL\]/u);
     assert.match(result.stdout, /Verify never publishes\./u);
     assert.match(result.stdout, /npr verify \[--artifacts PATH\] \[--attestations build-provenance \[--repo OWNER\/REPO\]\]/u);
     assert.match(result.stdout, /npr reserve .*\n\s+npr trust .*\n\s+npr bootstrap /u);

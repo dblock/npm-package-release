@@ -80,7 +80,8 @@ export interface ExecutionProvider {
   readonly defaultBranch?: string;
   readonly timezone?: string;
   context(attributes: ExecutionAttributes): ExecutionContext;
-  validateReleaseBranch(branch: string): void;
+  /** Checks the run may release from the branch; a build of a `channel`, such as `next`, may also run on a push or a `workflow_run`. */
+  validateReleaseBranch(branch: string, options?: { readonly channel?: string }): void;
   summary(message: string): Promise<void>;
   capture?(inputs: Environment): Promise<Environment>;
 }
@@ -155,9 +156,15 @@ export class GitHubExecutionProvider extends LocalExecutionProvider {
     };
   }
 
-  override validateReleaseBranch(branch: string): void {
+  override validateReleaseBranch(branch: string, { channel }: { readonly channel?: string } = {}): void {
     super.validateReleaseBranch(branch);
-    if (this.value("GITHUB_EVENT_NAME") !== "workflow_dispatch" || this.value("GITHUB_REF") !== `refs/heads/${branch}`) {
+    const event = this.value("GITHUB_EVENT_NAME");
+    const ref = this.value("GITHUB_REF") === `refs/heads/${branch}`;
+    if (channel !== undefined) {
+      if (!ref || !["workflow_dispatch", "push", "workflow_run"].includes(event ?? "")) {
+        throw new Error("Actions channel releases require a manual dispatch, push, or workflow_run on the release branch.");
+      }
+    } else if (event !== "workflow_dispatch" || !ref) {
       throw new Error("Actions publication requires manual dispatch from the release branch.");
     }
   }

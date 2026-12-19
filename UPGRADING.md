@@ -49,6 +49,10 @@ The reusable `release.yml` now checks out the dispatched branch instead of alway
 
 If you use the composite action, check out `${{ github.ref }}` as in the [example](examples/action-release.yml) to release from a patch branch. The Actions error for a mismatched dispatch now reads `Actions publication requires manual dispatch from the release branch.`
 
+### Custom Steps After `PrepareNextVersion`
+
+`PrepareNextVersion` passes a [channel build](docs/usage.md#pre-release-channels) through unchanged, so its output is now `NextRelease | HostedRelease | PushedRelease`. A custom step chained after it that accepts only `NextRelease` no longer type-checks. Accept the union, as `VerifyRelease` does, or check `kind` first.
+
 ## 0.5.0 to 0.6.0
 
 ### Development Policy
