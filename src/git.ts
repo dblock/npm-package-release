@@ -67,9 +67,25 @@ export class Git implements ReleaseRepository {
   }
 
   async clean() {
-    if ((await this.run("status", "--porcelain=v1", "--untracked-files=all")).trim()) {
-      throw new Error("Expected a clean checkout, including the index and untracked files.");
+    // Git folds untracked directories, such as node_modules/ written by setup, into one entry each.
+    const fields = (await this.run("status", "--porcelain=v1", "-z", "--untracked-files=normal")).split("\0");
+    const entries: [string, string, string?][] = [];
+    while (fields.length) {
+      const field = fields.shift()!;
+      if (!field) continue;
+      const status = field.slice(0, 2);
+      entries.push([status, field.slice(3), /[RC]/u.test(status) ? fields.shift() : undefined]);
     }
+    if (!entries.length) return;
+    const details = entries.slice(0, 20).map(([status, path, source]) =>
+      `  ${status} ${JSON.stringify(path)}${source === undefined ? "" : ` (from ${JSON.stringify(source)})`}`);
+    if (entries.length > 20) details.push(`  ... ${entries.length - 20} more paths`);
+    // Escape glob characters and trailing spaces; a name with control characters gets no line.
+    const ignores = entries.filter(([status, path]) => status === "??" && !/[\x00-\x1f\x7f]/u.test(path))
+      .map(([, path]) => `  /${path.replace(/[*?[\\]/gu, "\\$&").replace(/ +$/u, (spaces) => spaces.replaceAll(" ", "\\ "))}`);
+    throw new Error(`Expected a clean checkout, including the index and untracked files (${entries.length} paths):\n` +
+      details.join("\n") + (ignores.length ? "\nIf setup, a build, or a hook wrote the untracked files, add these lines to .gitignore:\n" +
+        ignores.join("\n") : ""));
   }
 
   async current(expected: string, version?: string) {
