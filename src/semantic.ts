@@ -1,5 +1,10 @@
 import { compare, inc, valid } from "semver";
-import { command, numericVersion } from "./command.js";
+import { command, isPrerelease, numericVersion } from "./command.js";
+
+/** Whether a value is a valid prerelease version, which semantic releases reject with their own error. */
+export function prereleaseVersion(value: unknown): boolean {
+  try { return isPrerelease(value as string); } catch { return false; }
+}
 import type { Command } from "./contracts.js";
 
 export type ReleaseType = "patch" | "minor" | "major";
@@ -37,6 +42,7 @@ const types: readonly ReleaseType[] = ["patch", "minor", "major"];
 const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 
 function version(value: string): string {
+  if (prereleaseVersion(value)) throw new Error("Semantic releases do not support prerelease versions; use ReleaseWorkflow.");
   numericVersion(value);
   if (!valid(value)) throw new Error("Invalid semantic version.");
   return value;

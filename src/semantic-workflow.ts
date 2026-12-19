@@ -10,7 +10,7 @@ import { lifecycleOptions } from "./lifecycle.js";
 import { preflight } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { snapshot } from "./services.js";
-import { GitHistory, SemanticRelease, SemanticDecision, semanticPlan } from "./semantic.js";
+import { GitHistory, SemanticRelease, SemanticDecision, prereleaseVersion, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
   ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
@@ -74,6 +74,9 @@ function defaultBranchOnly(config: SemanticReleaseConfig): void {
   if (config && typeof config === "object" && (config.branches !== undefined || config.distTag !== undefined)) {
     throw new Error("SemanticReleaseWorkflow does not support branches: it releases only from the default branch.");
   }
+  if (config && typeof config === "object" && config.prereleaseDistTag !== undefined) {
+    throw new Error("SemanticReleaseWorkflow does not support prereleases; use ReleaseWorkflow.");
+  }
 }
 
 export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, InitializedRelease> {
@@ -92,6 +95,9 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
       ...this.config, ...developmentOptions(this.config, null), changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
     };
     const input = await new InitializeRelease(config).run({ ...options, version: analysis.version! }, execution, provider);
+    if (prereleaseVersion(input.state.previousVersion)) {
+      throw new Error("Semantic releases do not support prerelease versions; set a numeric package version, or use ReleaseWorkflow.");
+    }
     analysis.check(input.state.initialCommit, input.state.version);
     const state = snapshot({
       ...input.state, semantic: semanticPlan({ decision: analysis }),

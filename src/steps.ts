@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { gt, valid } from "semver";
-import { command, numericVersion } from "./command.js";
+import { command, isPrerelease, releaseVersion } from "./command.js";
 import { meaningfulNotes } from "./changelog.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
@@ -160,7 +160,15 @@ function validateConfig(config: ReleaseConfig): void {
   floatingTagOptions(config);
   developmentOptions(config);
   branchOptions(config);
+  prereleaseOptions(config);
   generatedOptions(config);
+}
+
+/** The validated `prereleaseDistTag`: a plain dist-tag other than `latest`. */
+export function prereleaseOptions(config: ReleaseConfig): Pick<ReleaseConfig, "prereleaseDistTag"> {
+  if (!config || typeof config !== "object" || config.prereleaseDistTag === undefined) return {};
+  if (distTag(config.prereleaseDistTag) === "latest") throw new Error("prereleaseDistTag must not be latest.");
+  return { prereleaseDistTag: config.prereleaseDistTag };
 }
 
 export function developmentOptions(config: ReleaseConfig,
@@ -220,7 +228,10 @@ function updateVersionReferences(runtime: ReleaseRuntime, phase: string, version
   const { versionReferences: references, releaseReferences } = runtime.config;
   return updateReferences([
     { references, version, option: "versionReferences" },
-    { references: releaseReferences, version: runtime.identity.version, option: "releaseReferences" },
+    // Release references, such as install snippets, keep pointing at the last stable release during prereleases.
+    ...(isPrerelease(runtime.identity.version) ? [] : [
+      { references: releaseReferences, version: runtime.identity.version, option: "releaseReferences" },
+    ]),
   ], runtime.cwd, runtime.hook(phase, execution).run);
 }
 
@@ -386,7 +397,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     source: string, manifestVersion: string, date: string) {
     const epoch = env.SOURCE_DATE_EPOCH || (await execute("git", ["show", "-s", "--format=%ct", source])).trim();
     if (!/^\d+$/u.test(epoch)) throw new Error("Invalid source timestamp.");
-    const previousVersion = numericVersion(env.NPR_MANIFEST_VERSION || manifestVersion);
+    const previousVersion = releaseVersion(env.NPR_MANIFEST_VERSION || manifestVersion);
     const inputs = {
       NPR_SOURCE_COMMIT: source, NPR_MANIFEST_VERSION: previousVersion,
       NPR_RELEASE_DATE: date, SOURCE_DATE_EPOCH: epoch,
@@ -429,7 +440,10 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute }, repository);
     // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
-    const npm = new NpmPackage(cwd, execute, maintenance ? { tag: config.distTag ?? branchDistTag(repository.branch) } : {});
+    // A prerelease goes to its own dist-tag from any branch, so it moves neither `latest` nor a maintenance tag.
+    const tag = isPrerelease(version) ? config.prereleaseDistTag ?? "next"
+      : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined;
+    const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
     const publisher = config.publisher === undefined ? npm : config.publisher;
     const host = releaseHost(config, execute, manifest, maintenance);
     const published = await publisher?.view(manifest.name, version);
@@ -732,6 +746,10 @@ export class MoveFloatingTags implements Step<HostedRelease, HostedRelease> {
     const { runtime, state } = input;
     const kinds = runtime.config.floatingTags;
     if (!kinds?.length) return input;
+    if (isPrerelease(state.version)) {
+      runtime.log(`[npr] floating tags not moved for prerelease v${state.version}`);
+      return input;
+    }
     const { repository } = runtime.services;
     if (!repository.floatingTags) throw new Error("Floating tags require a repository that implements floatingTags.");
     const floatingTags = await repository.floatingTags(state.version, buildCommit(releaseArtifacts(state)) ?? state.releaseCommit, kinds);
@@ -797,7 +815,7 @@ export async function verifyRetained(
 ): Promise<ReleaseState> {
   let state = await services.store.read();
   try {
-    numericVersion(state.version);
+    releaseVersion(state.version);
     if (typeof state.name !== "string" || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(state.name)) {
       throw new Error("Invalid retained package name.");
     }

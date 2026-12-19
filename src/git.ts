@@ -2,17 +2,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compare } from "semver";
-import { numericVersion } from "./command.js";
+import { numericVersion, releaseVersion } from "./command.js";
 import type { Command, FloatingTag, ReleaseRepository } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
 export function buildCommitMessage(version: string): string {
-  return `Build release ${numericVersion(version)}`;
+  return `Build release ${releaseVersion(version)}`;
 }
 
 /** The subject of an annotated release tag that carries generated notes after an empty line. */
 export function releaseTagSubject(version: string): string {
-  return `Release ${numericVersion(version)}.`;
+  return `Release ${releaseVersion(version)}.`;
 }
 
 /** Floating tag names for a numeric release version, in option order: `major` is `vX`, `minor` is `vX.Y`. */
@@ -128,7 +128,7 @@ export class Git implements ReleaseRepository {
   }
 
   async commitRelease(version: string, tree: string) {
-    numericVersion(version);
+    releaseVersion(version);
     await this.unchanged(tree);
     const existing = await this.existingRelease(version);
     const head = (await this.run("rev-parse", "HEAD")).trim();
@@ -143,7 +143,7 @@ export class Git implements ReleaseRepository {
   }
 
   async commitNext(version: string, tree: string) {
-    numericVersion(version);
+    releaseVersion(version);
     await this.unchanged(tree);
     const message = `Prepare next development iteration, ${version}`;
     const head = (await this.run("rev-parse", "HEAD")).trim();

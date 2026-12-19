@@ -5,7 +5,7 @@ inputs:
     description: Trusted ESM configuration module in the caller repository.
     default: npr.config.js
   version:
-    description: Optional numeric release version overriding package.json.
+    description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1.
     default: ''
   timezone:
     description: Named timezone for release dates and Git timestamps.

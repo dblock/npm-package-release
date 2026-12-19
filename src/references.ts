@@ -122,6 +122,11 @@ export async function updateReferences(
         for (const match of matches.reverse()) {
           const span = match.indices?.groups?.version;
           if (!span) throw new Error(`Version reference pattern ${pattern} did not capture a version in ${path}.`);
+          // Replacing only `1.2.0` of `1.2.0-rc.1` would leave the prerelease suffix behind.
+          if (/^[-+][0-9A-Za-z]/u.test(updated.slice(span[1]))) {
+            throw new Error(`Version reference pattern ${pattern} captures only part of a version in ${path}; ` +
+              "capture any prerelease suffix too, such as (?<version>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?).");
+          }
           updated = updated.slice(0, span[0]) + version + updated.slice(span[1]);
         }
       }

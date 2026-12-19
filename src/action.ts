@@ -4,7 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { Buffer } from "node:buffer";
 import { parse } from "yaml";
-import { command, numericVersion } from "./command.js";
+import { command, releaseVersion } from "./command.js";
 import { buildCommitMessage } from "./git.js";
 import { manifestLockfile, readManifest, setManifestVersion } from "./package.js";
 import {
@@ -111,7 +111,7 @@ export class GitHubAction implements PackageProject {
   }
 
   filename(identity: ReleaseIdentity): string {
-    numericVersion(identity.version);
+    releaseVersion(identity.version);
     const name = this.name ?? identity.name.replace(/^@/u, "").replace("/", "-");
     return `${name}-v${identity.version}.zip`;
   }

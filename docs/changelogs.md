@@ -55,7 +55,7 @@ export default new ReleaseWorkflow({
 });
 ```
 
-[GitHub's generator](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) follows the repository's release-note configuration. The request names the new `vX.Y.Z` tag, the captured source commit, and the highest stable `vX.Y.Z` tag reachable from it as the previous release. Without one, GitHub picks its own baseline. Versions are selected as usual, and next-development preparation is unchanged.
+[GitHub's generator](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) follows the repository's release-note configuration. The request names the new `vX.Y.Z` tag, the captured source commit, and the highest stable `vX.Y.Z` tag reachable from it as the previous release. Without one, GitHub picks its own baseline. Versions are selected as usual, and next-development preparation is unchanged. Prerelease tags are never the baseline, so the notes of `1.2.0-rc.2` repeat those of `1.2.0-rc.1`.
 
 - Notes are generated once, before any edits, with `gh` and `GH_TOKEN`. This needs a GitHub repository, from the HTTPS `repository` URL or `new GitHubReleaseNotes({ repository: "owner/repository" })`, and full history with tags. Generating creates no tag or release.
 - A `gh` error or empty notes stop preparation. Notes with only GitHub's `**Full Changelog**` link count as empty.

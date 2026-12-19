@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
 import { validRange } from "semver";
-import { command, numericVersion } from "./command.js";
+import { command, isPrerelease, releaseVersion } from "./command.js";
 import type {
   Artifact, Command, CommandOptions, Lockfile, PackageManifest, PackageProject, PackagePublisher,
   ProjectContext, RegistryMetadata, ReleaseIdentity,
@@ -139,7 +139,10 @@ export class NpmPackage implements PackageProject, PackagePublisher {
 
   async publish(archive: string) {
     const identity: ReleaseIdentity = JSON.parse(await this.run("tar", ["-xOf", archive, "package/package.json"]));
-    numericVersion(identity.version);
+    releaseVersion(identity.version);
+    if (isPrerelease(identity.version) && this.tag === "latest") {
+      throw new Error(`Refusing to publish prerelease ${identity.version} with the latest dist-tag; configure another tag.`);
+    }
     if (typeof identity.name !== "string" || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(identity.name)) {
       throw new Error("Invalid packed package name.");
     }
@@ -178,14 +181,14 @@ export const npmName = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u;
 
 export async function readManifest(cwd: string): Promise<PackageManifest> {
   const metadata: PackageManifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
-  numericVersion(metadata.version);
+  releaseVersion(metadata.version);
   if (typeof metadata.name !== "string" || !npmName.test(metadata.name)) throw new Error("Expected an npm package name.");
   return metadata;
 }
 
 export async function setManifestVersion(cwd: string, version: string,
   project: Pick<PackageProject, "read" | "lockfile">): Promise<void> {
-  numericVersion(version);
+  releaseVersion(version);
   const manifest = await project.read();
   const lock = await project.lockfile(manifest);
   if (manifest.version === version) return;
