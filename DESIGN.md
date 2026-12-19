@@ -30,7 +30,7 @@ From ruby-gem-release this adopts the context/provider separation and independen
 
 ## Release Sequence
 
-The reusable Actions workflow and composite action run the same CLI and configuration as local callers. The reusable workflow owns the release environment, manual-dispatch guard, checkout of the dispatched branch, permissions, runner, dependency setup, concurrency, Git identity, and artifact uploads; composite callers supply these. It never references a moving composite-action version. The CLI, not the YAML, decides which branches may release, so both interfaces and local callers share one rule.
+The reusable Actions workflow and composite action run the same CLI and configuration as local callers. The reusable workflow owns the release environment, manual-dispatch guard, checkout of the dispatched branch, permissions, runner, dependency setup, concurrency, Git identity, and artifact uploads; composite callers supply these. It never references a moving composite-action version. The CLI, not the YAML, decides which branches may release, so both interfaces and local callers share one rule. Like rust-crate-release, callers may pin `runs-on`, run the job in a `container`, and install missing system tools with `system-setup-command`. System setup runs first, from JSON argv. It gets no action inputs, no `GH_TOKEN`, and no `ACTIONS_*` runner credentials. The defaults leave existing callers unchanged.
 
 This repository's `self-release.yml` calls the local `release.yml` with `build: true`, so it runs the checkout's own CLI rather than a published version of itself. Consumers default to `build: false` and use their installed tool. No enablement variable is required.
 

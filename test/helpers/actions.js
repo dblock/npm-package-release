@@ -32,7 +32,7 @@ export async function checkActions(t, archive, files = [
     const steps = file === "action.yml" ? definition.runs.steps : releaseDefinition.jobs.release.steps;
     if (file !== "action.yml") {
       assert.equal(releaseDefinition.jobs.release.if, "${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}");
-      assert.equal(steps[0].with.ref, "${{ github.ref }}");
+      assert.equal(steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref, "${{ github.ref }}");
     }
     const executable = "npm exec --offline -- npr";
     const preparation = steps.findIndex((step) => step.run?.startsWith(`${executable} prepare `));

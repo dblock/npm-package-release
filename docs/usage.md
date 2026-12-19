@@ -630,14 +630,34 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `version` | Checked-in version |
 | `timezone` | `UTC` |
 | `build` | `false`; `true` runs `npm run build` before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does |
+| `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
+| `container` | None |
+| `system-setup-command` | None |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
 Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
-
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
+
+### Run on a Pinned Runner or Container
+
+By default the release job runs on `ubuntu-latest`. To release on the same environment as your CI, pin the runner label with `runs-on` and run the job in a container image with `container`. npm Trusted Publishing needs a GitHub-hosted runner, such as `ubuntu-24.04` or a larger runner. Pin the image by digest. An empty `container` runs the job on the runner itself.
+
+A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or later for full history, and setting up Node.js needs `tar` and `gzip`. Install them with `system-setup-command`, JSON argv that runs first in the job, as the container's user, before checkout. It can't call a file from your repository, which isn't checked out yet. It gets no action inputs, no `GH_TOKEN`, and no `ACTIONS_*` runner credentials for the cache, artifacts, or OIDC. Shell syntax needs an explicit shell in argv. For example, on Azure Linux:
+
+```yaml
+    with:
+      runs-on: ubuntu-24.04
+      container: mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+      system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "git", "gzip", "tar"]'
+```
+
+The image must use glibc, because GitHub runs JavaScript actions such as checkout, Node.js setup, and the artifact upload with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. Steps run as the image's user, usually root, so project commands and hooks run as that user too.
+
+### Composite Action
+
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.6.0` with inputs `config`, `version`, and `timezone`. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency.
 
 ## Recovery
 
