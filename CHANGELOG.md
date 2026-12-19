@@ -18,6 +18,7 @@
 - [#95](https://github.com/dblock/npm-package-release/pull/95): Keep only the newest GitHub Releases of a pre-release channel with `new Channel({ keep: 10 })`. Older builds are deleted with their tags after each build; npm versions are never removed - [@dblock](https://github.com/dblock).
 - [#97](https://github.com/dblock/npm-package-release/pull/97): Replace the reusable workflow's `build: true` input with `build-command`, such as `npm run build`; see [UPGRADING](UPGRADING.md#build-command) - [@dblock](https://github.com/dblock).
 - [#98](https://github.com/dblock/npm-package-release/pull/98): Attach a test downloader, such as `TestGitHubDownloader`, with `withDownloader(config, downloader)` from `npm-package-release/testing`; releases always download from GitHub - [@dblock](https://github.com/dblock).
+- [#99](https://github.com/dblock/npm-package-release/pull/99): Clear inherited `NPR_` variables, such as `NPR_ARTIFACT_ID`, in the release test fixtures, so a self-release can run its tests in the publish step - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.6.0 (2026/12/04)

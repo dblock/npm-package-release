@@ -103,10 +103,13 @@ export async function releaseFixture(t, settings = {}) {
     return await command(program, args, options);
   };
   const env = {
-    ...process.env, GITHUB_ACTIONS: "false",
+    ...process.env,
+    // A release of this repository runs these tests with its own NPR_* variables, such as NPR_ARTIFACT_ID.
+    // Commands merge process.env, so a fixture clears them with undefined rather than leaving them out.
+    ...Object.fromEntries(Object.keys(process.env).filter((name) => name.startsWith("NPR_")).map((name) => [name, undefined])),
+    GITHUB_ACTIONS: "false",
     GITHUB_STEP_SUMMARY: join(directory, "summary.md"),
     GITHUB_ENV: join(directory, "environment"), RUNNER_TEMP: directory,
-    NPR_SOURCE_COMMIT: undefined, NPR_MANIFEST_VERSION: undefined, NPR_RELEASE_DATE: undefined, NPR_STATE_FILE: undefined,
   };
   const publisher = new NpmPackage(cwd, (program, args, options) => run(program, args, { cwd, env, ...options }));
   const config = {
