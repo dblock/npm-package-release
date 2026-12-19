@@ -10,13 +10,13 @@ export const help = `Usage: npr [--help | --version]
        npr release [--config npr.config.js] [--version X.Y.Z] [--artifacts PATH]
        npr prepare [--config npr.config.js] [--version X.Y.Z] [--artifacts PATH]
        npr preflight [--config npr.config.js] [--version X.Y.Z]
-       npr verify [--artifacts PATH]
+       npr verify [--artifacts PATH] [--attestations [--repo OWNER/REPO]]
        npr reserve [--name NAME] [--license SPDX] [--dry-run]
        npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
        npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
 
 Release publishes to npm, unless configured without a registry, and pushes Git commits/tags.
-Verify never publishes.
+Verify never publishes. With --attestations, it also checks each released file with gh attestation verify.
 Preflight checks the checkout, npm Trusted Publishing, push access, and repository rules without changing anything.
 Prepare validates and preserves artifacts without publishing. Release reconciles the current checkout.
 Reserve publishes an empty, deprecated 0.0.0 placeholder for an unpublished npm name.
@@ -70,11 +70,17 @@ export async function main(args = process.argv.slice(2)) {
       ...(action !== "preflight" ? { artifacts: { type: "string" } } : {}),
       ...(action !== "verify" ? { config: { type: "string", default: "npr.config.js" } } : {}),
       ...(["release", "prepare", "preflight"].includes(action) ? { version: { type: "string" } } : {}),
+      ...(action === "verify" ? { attestations: { type: "boolean" }, repo: { type: "string" } } : {}),
     },
     allowPositionals: true,
   });
   if (positionals.length) throw new Error("Unexpected positional arguments.");
-  if (action === "verify") return await verify({ artifacts: values.artifacts as string | undefined });
+  if (action === "verify") {
+    const repo = (values.repo as string | undefined)?.trim() || undefined;
+    if (repo !== undefined && !values.attestations) throw new Error("--repo applies to --attestations.");
+    const attestations = values.attestations ? repo ?? true : false;
+    return await verify({ artifacts: values.artifacts as string | undefined, attestations });
+  }
   const { default: config } = await import(pathToFileURL(resolve(values.config as string)).href);
   if (action === "preflight") return void await preflight(config, { version: values.version as string | undefined });
   const options = { version: values.version as string | undefined, artifacts: values.artifacts as string | undefined };

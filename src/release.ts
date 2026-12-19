@@ -10,6 +10,7 @@ import { lifecycleOptions } from "./lifecycle.js";
 import { preflight as checkPrerequisites } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { currentExecutionProvider } from "./execution.js";
+import { verifyAttestations } from "./attestation.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { ReleaseConfig, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
@@ -18,7 +19,7 @@ import {
 } from "./services.js";
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
-  VerifyPreservedRelease, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseObserver,
+  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseObserver,
   artifactDirectory, branchOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
@@ -32,7 +33,7 @@ export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedReleas
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
   config: Pick<ReleaseConfig, "development" | "floatingTags">): Workflow<ReleaseOptions, ReleaseState> {
-  const created = workflow.then(new VerifyPreservedRelease()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
+  const created = workflow.then(new VerifyPreservedRelease()).then(new RecordAttestation()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
   const hosted = config.floatingTags !== undefined ? created.then(new MoveFloatingTags()) : created;
   return config.development ? hosted.then(new PrepareNextVersion()).then(new VerifyRelease()) : hosted.then(new VerifyRelease());
 }
@@ -102,10 +103,16 @@ export async function release<Output>(workflow: Step<ReleaseOptions, Output>, op
 
 export async function verify({
   cwd = process.cwd(), artifacts, run = command, log = console.log, env = process.env, services = {}, provider = currentExecutionProvider(env),
+  attestations = false,
 }: VerifyOptions = {}): Promise<ReleaseState> {
   const execute = scopedCommand(cwd, run, "UTC", "verify", env);
   const store = services.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, artifacts));
   const state = await store.read();
+  if (attestations !== false) {
+    await verifyAttestations({
+      directory: store.directory, state, repository: typeof attestations === "string" ? attestations : undefined, run: execute, log,
+    });
+  }
   const npm = new NpmPackage(cwd, execute);
   const publisher = state.registry === false ? null : services.publisher || npm;
   const projects = services.projects ?? (services.project ? [services.project] : releaseArtifacts(state).map((artifact) =>

@@ -10,6 +10,9 @@ inputs:
   timezone:
     description: Named timezone for release dates and Git timestamps.
     default: UTC
+  attest:
+    description: Attest the release files with actions/attest before publication; needs attestations write and id-token write.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -40,6 +43,12 @@ runs:
         include-hidden-files: true
         if-no-files-found: error
         retention-days: 30
+    - name: Attest Release Files
+      id: attest
+      if: ${{ inputs.attest == 'true' }}
+      uses: actions/attest@v4.2.2
+      with:
+        subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
     - name: Publish Release
       shell: bash
       env:
@@ -49,6 +58,9 @@ runs:
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         NPR_TIMEZONE: ${{ inputs.timezone }}
         NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
+        NPR_ATTEST: ${{ inputs.attest }}
+        NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
+        NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         GH_TOKEN: ${{ github.token }}
       run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
     - name: Preserve Release Artifacts
