@@ -323,7 +323,8 @@ async function savedInvocation(path: string | undefined): Promise<Readonly<Recor
  * preparation, or generated once and saved there before any edits. Saved state never regenerates missing notes.
  */
 async function generatedNotes(changelog: Changelog | null, saved: Readonly<Record<string, unknown>> | null,
-  state: string | undefined, source: Parameters<NonNullable<Changelog["generate"]>>[0]): Promise<string | undefined> {
+  state: string | undefined, source: Parameters<NonNullable<Changelog["generate"]>>[0],
+  repository: ReleaseRepository): Promise<string | undefined> {
   if (!changelog?.generate) {
     if (saved && Object.hasOwn(saved, "notes")) throw new Error("Saved release notes require a changelog that generates notes.");
     return undefined;
@@ -332,7 +333,10 @@ async function generatedNotes(changelog: Changelog | null, saved: Readonly<Recor
     if (typeof saved.notes !== "string") throw new Error("Saved invocation state is missing generated release notes.");
     return saved.notes;
   }
-  const notes = await changelog.generate(Object.freeze({ ...source }));
+  // A release tag pushed by an earlier invocation carries the notes it generated.
+  const tagged = await repository.releaseNotes?.(source.version);
+  if (tagged === null) throw new Error(`Release tag v${source.version} has no generated release notes; inspect it before retrying.`);
+  const notes = tagged ?? await changelog.generate(Object.freeze({ ...source }));
   if (typeof notes !== "string" || !meaningfulNotes(notes)) throw new Error("Generated release notes must not be empty.");
   if (state) await writeFile(state, JSON.stringify({ notes }), { mode: 0o600 });
   return notes;
@@ -421,7 +425,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     execute = scopedCommand(cwd, run, timezone, "release", env);
     const changelog = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
     const notes = await generatedNotes(changelog, saved,
-      env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute });
+      env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute }, repository);
     // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
     const npm = new NpmPackage(cwd, execute, maintenance ? { tag: config.distTag ?? branchDistTag(repository.branch) } : {});
@@ -619,7 +623,7 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     if (collision) throw new Error(`Release asset ${collision.name} collides with a project archive.`);
     await repository.clean();
     await repository.current(state.initialCommit, state.version);
-    await repository.tag(state.version, buildCommit(artifacts));
+    await repository.tag(state.version, buildCommit(artifacts), runtime.generatedNotes);
     await repository.bundle(join(store.directory, "release.bundle"), state.version);
     await writeFile(join(store.directory, "release-notes.md"), notes + "\n");
     return Object.freeze({ kind: "built", runtime, release, state: await runtime.report(updated, "built") });

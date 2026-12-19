@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  prepare, release, GitHubReleaseNotes, InitializeRelease, InitializeSemanticRelease, IntrideaChangelog, ReleaseWorkflow, SemanticReleaseWorkflow,
+  prepare, release, Git, GitHubReleaseNotes, InitializeRelease, InitializeSemanticRelease, IntrideaChangelog, ReleaseWorkflow, SemanticReleaseWorkflow,
 } from "../dist/index.js";
 import { command } from "../dist/command.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
@@ -162,6 +162,9 @@ test("GitHub release notes are generated once and reused by publication and retr
   assert.equal((await fixture.git("diff", "--name-only", source, "HEAD")).trim().split("\n").sort().join(" "),
     "package-lock.json package.json");
   assert.equal(api.requests.length, 1);
+  // The annotated release tag carries the notes verbatim after its subject, on the remote too.
+  assert.ok((await fixture.git("cat-file", "tag", "v0.2.0")).endsWith(`\n\nRelease 0.2.0.\n\n${notes}\n`));
+  assert.match(await fixture.git("ls-remote", "origin", "refs/tags/v0.2.0^{}"), /refs\/tags\/v0\.2\.0\^\{\}/u);
 
   // Saved state without notes is never regenerated, and saved notes need a changelog that generates them.
   await writeFile(fixture.env.NPR_STATE_FILE, "{}");
@@ -205,4 +208,61 @@ test("GitHub release notes failures stop preparation before edits", async (t) =>
   const empty = { ...custom, generate: async () => "<!-- nothing -->" };
   await assert.rejects(prepare(new ReleaseWorkflow({ ...fixture.config, changelog: empty }), fixture),
     /Generated release notes must not be empty/u);
+});
+
+test("a new invocation reuses the notes in the pushed release tag instead of generating them again", async (t) => {
+  const api = notesApi();
+  const fixture = await releaseFixture(t, { intercept: api.intercept });
+  await fixture.git("tag", "v0.1.0");
+  await fixture.git("push", "origin", "v0.1.0");
+  const workflow = new ReleaseWorkflow({ ...fixture.config, changelog: new GitHubReleaseNotes() });
+  // Each local invocation generates notes once; the first stops after pushing the tag.
+  api.hostFailure = true;
+  await assert.rejects(release(workflow, { ...fixture, version: "0.2.0" }), /Simulated hosting outage/u);
+  assert.equal(api.requests.length, 1);
+  api.body = "- Different notes in a later invocation.";
+  // A new dispatch checks out the branch without the pushed tag, and fetches that very tag object.
+  const pushed = (await fixture.git("ls-remote", "origin", "refs/tags/v0.2.0")).split(/\s/u)[0];
+  await fixture.git("tag", "-d", "v0.2.0");
+  const result = await release(workflow, { ...fixture, version: "0.2.0" });
+  assert.equal((await fixture.git("rev-parse", "refs/tags/v0.2.0")).trim(), pushed);
+  assert.equal(result.verification, "verified");
+  assert.equal(api.requests.length, 1);
+  assert.equal(api.hosted, notes + "\n");
+  assert.equal(fixture.published.length, 1);
+});
+
+test("release tags must carry the notes of a generating changelog, and only then", async (t) => {
+  const fixture = await releaseFixture(t);
+  const git = new Git((program, args) => command(program, args, { cwd: fixture.cwd }));
+  assert.equal(await git.releaseNotes("0.2.0"), undefined);
+  await git.tag("0.2.0", undefined, "- Generated notes.\n\n- With a blank line.");
+  assert.equal(await git.releaseNotes("0.2.0"), "- Generated notes.\n\n- With a blank line.");
+  assert.equal((await fixture.git("cat-file", "-t", "v0.2.0")).trim(), "tag");
+  // Retagging with the same notes is a no-op; other notes, or none, are refused.
+  await git.tag("0.2.0", undefined, "- Generated notes.\n\n- With a blank line.");
+  await assert.rejects(git.tag("0.2.0", undefined, "- Other notes."), /Release tag v0\.2\.0 has other release notes/u);
+  await assert.rejects(git.tag("0.2.0"), /Release tag v0\.2\.0 carries generated release notes, but the changelog does not generate notes\./u);
+  // A pushed tag is read from the remote in a checkout without it, and a different local copy is refused.
+  await fixture.git("push", "origin", "v0.2.0");
+  await fixture.git("tag", "-d", "v0.2.0");
+  assert.equal(await git.releaseNotes("0.2.0"), "- Generated notes.\n\n- With a blank line.");
+  await fixture.git("-c", "user.name=Someone Else", "tag", "-a", "--cleanup=verbatim", "-m", "Release 0.2.0.\n\n- Generated notes.\n\n- With a blank line.\n", "v0.2.0");
+  await assert.rejects(git.tag("0.2.0", undefined, "- Generated notes.\n\n- With a blank line."),
+    /Release tag v0\.2\.0 differs from the remote tag; inspect it before retrying\./u);
+  await fixture.git("tag", "v0.3.0");
+  assert.equal(await git.releaseNotes("0.3.0"), null);
+  await assert.rejects(git.tag("0.3.0", undefined, "- Notes."), /Release tag v0\.3\.0 has no generated release notes/u);
+  await git.tag("0.3.0");
+  await fixture.git("tag", "-a", "-m", "Hand-written tag", "v0.4.0");
+  assert.equal(await git.releaseNotes("0.4.0"), null);
+  await git.tag("0.4.0");
+
+  // A generating changelog refuses an existing tag without notes before it edits anything.
+  const api = notesApi();
+  const other = await releaseFixture(t, { intercept: api.intercept });
+  await other.git("tag", "v0.2.0");
+  await assert.rejects(prepare(new ReleaseWorkflow({ ...other.config, changelog: new GitHubReleaseNotes() }), { ...other, version: "0.2.0" }),
+    /Release tag v0\.2\.0 has no generated release notes; inspect it before retrying\./u);
+  assert.equal(api.requests.length, 0);
 });
