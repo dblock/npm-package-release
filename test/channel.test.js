@@ -387,3 +387,77 @@ test("channel builds come from the default branch, not a listed patch branch", a
   assert.equal(result.version, "0.1.0-next.1");
   assert.equal(result.branch, "master");
 });
+
+test("a channel with keep deletes its oldest GitHub prereleases with their tags, never the new build or manual ones", async (t) => {
+  assert.equal(new Channel({ keep: 2 }).keep, 2);
+  assert.equal(new Channel().keep, undefined);
+  for (const keep of [0, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => new Channel({ keep }), /^Error: Channel keep must be a positive integer\.$/u);
+  }
+  assert.throws(() => new Channel({ destinations: ["npm"], keep: 2 }),
+    /^Error: Channel keep applies to GitHub Releases; add github to destinations or omit keep\.$/u);
+  const hosted = new Set();
+  const deleted = [];
+  const fixture = await channelFixture(t, {
+    intercept: async (program, args) => {
+      if (program === "gh" && args[0] === "api" && args[1] === "--paginate") {
+        assert.deepEqual(args.slice(2), ["repos/npr-test/example/releases?per_page=100", "--jq", ".[] | select(.prerelease and (.draft | not)) | .tag_name"]);
+        // gh prints one tag per line across pages; the jq filter already dropped drafts and stable releases.
+        return [...hosted].join("\n") + "\n";
+      }
+      if (program === "gh" && args[0] === "release" && args[1] === "delete") {
+        assert.deepEqual(args.slice(3), ["--repo", "npr-test/example", "--cleanup-tag", "--yes"]);
+        deleted.push(args[2]);
+        hosted.delete(args[2]);
+        return "";
+      }
+      if (program === "gh" && args[0] === "release" && args[1] === "create") hosted.add(args[2]);
+    },
+  });
+  // Builds are tagged on detached commits; v0.1.0-next.5 is a manual prerelease on the branch, which pruning keeps.
+  const builds = ["v0.1.0-next.2", "v0.1.0-next.3", "v0.1.0-next.10", "v0.1.0-next.11", "v0.0.9-next.30", "v0.1.0-next-lts.1", "v0.1.0-beta.1"];
+  for (const tag of builds) {
+    const detached = (await fixture.git("commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", `Prepare release ${tag.slice(1)}`)).trim();
+    await fixture.git("tag", tag, detached);
+  }
+  await fixture.git("tag", "v0.1.0-next.5", "HEAD~1");
+  await fixture.git("push", "--quiet", "origin", ...builds, "v0.1.0-next.5");
+  for (const tag of [...builds, "v0.1.0-next.5"]) hosted.add(tag);
+  const git = new Git((program, args) => command(program, args, { cwd: fixture.cwd }), { channel: "next" });
+  await git.initialize();
+  assert.deepEqual((await git.channelBuilds("next")).sort(),
+    ["0.0.9-next.30", "0.1.0-next.10", "0.1.0-next.11", "0.1.0-next.2", "0.1.0-next.3"]);
+  const channels = { next: new Channel({ keep: 2 }), beta: new Channel() };
+  const workflow = new ReleaseWorkflow({ ...fixture.config, channels });
+  assert.ok(workflow.workflow.steps.includes("prune"));
+  assert.equal(new ReleaseWorkflow({ ...fixture.config, channels: { next: new Channel() } }).workflow.steps.includes("prune"), false);
+  const result = await release(workflow, fixture);
+  // The new build sorts below next.11 and next.10, which are kept, and is never deleted itself.
+  assert.equal(result.version, "0.1.0-next.12");
+  assert.deepEqual(deleted, ["v0.1.0-next.10", "v0.1.0-next.3", "v0.1.0-next.2", "v0.0.9-next.30"]);
+  assert.ok(hosted.has("v0.1.0-next.5") && hosted.has("v0.1.0-next-lts.1") && hosted.has("v0.1.0-beta.1"));
+  // A rerun of the same build deletes nothing more, and neither does a build of another channel.
+  deleted.length = 0;
+  assert.equal((await release(workflow, fixture)).version, "0.1.0-next.12");
+  await fixture.git("switch", "--quiet", "master");
+  await release(workflow, { ...fixture, version: "beta" });
+  assert.deepEqual(deleted, []);
+});
+
+test("channel keep needs a host that can prune and a repository that finds builds", async (t) => {
+  const fixture = await channelFixture(t);
+  const keep = { next: new Channel({ keep: 1 }) };
+  assert.throws(() => new ReleaseWorkflow({ ...fixture.config, host: { create: async () => {} }, channels: keep }),
+    /^Error: Channel next sets keep, which needs a release host that implements prune\.$/u);
+  assert.throws(() => new ReleaseWorkflow({ ...fixture.config, repository: { initialize: async () => {} }, channels: keep }),
+    /^Error: Channel next sets keep, which needs a repository that implements channelBuilds\.$/u);
+  const { GitHubReleaseHost } = await import("../dist/index.js");
+  const github = new GitHubReleaseHost(async () => { throw new Error("unexpected"); }, "npr-test/example");
+  await assert.rejects(github.prune({ builds: [], keep: 0, current: "0.1.0-next.1" }), /keep must be a positive integer/u);
+  // A failed delete fails the run after the build is released; a rerun prunes again.
+  const failing = new GitHubReleaseHost(async (program, args) => {
+    if (args[0] === "api") return "v0.1.0-next.2\nv0.1.0-next.1\n";
+    throw new Error("Simulated delete failure");
+  }, "npr-test/example");
+  await assert.rejects(failing.prune({ builds: ["0.1.0-next.1", "0.1.0-next.2"], keep: 1, current: "0.1.0-next.2" }), /Simulated delete failure/u);
+});

@@ -172,6 +172,11 @@ export interface ReleaseRepository {
    * reuse it, or one more than the highest such build number. Required for pre-release channels.
    */
   channelVersion?(base: string, channel: string): Promise<string>;
+  /**
+   * The versions of the channel's builds on the remote: `BASE-CHANNEL.N` tags whose commit the remote branch doesn't
+   * contain, so manual prereleases on the branch never count. Required for a channel with `keep`.
+   */
+  channelBuilds?(channel: string): Promise<readonly string[]>;
   /** Pushes only the release tag of a channel release, failing when the tag appeared on the remote meanwhile. */
   pushTag?(version: string, commit: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;
@@ -225,6 +230,11 @@ export interface DevelopmentPolicy {
 }
 export interface ReleaseHost {
   create(release: ReleaseIdentity, artifact: { readonly archive: string; readonly notes: string }): Promise<void>;
+  /**
+   * Deletes the hosted releases of channel `builds` beyond the newest `keep`, never the `current` version, and returns
+   * their tags. Needed only for a channel with `keep`.
+   */
+  prune?(options: { readonly builds: readonly string[]; readonly keep: number; readonly current: string }): Promise<readonly string[]>;
 }
 export interface ReleaseValidator {
   validate(context: HookContext): Promise<void>;

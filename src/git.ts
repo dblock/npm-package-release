@@ -191,6 +191,14 @@ export class Git implements ReleaseRepository {
     return `${stable}-${channel}.${(builds[0]?.[1] ?? 0) + 1}`;
   }
 
+  async channelBuilds(channel: string): Promise<string[]> {
+    channelName(channel);
+    const pattern = new RegExp(`^v(\\d+\\.\\d+\\.\\d+-${channel}\\.(?:0|[1-9]\\d*))$`, "u");
+    // A build is tagged on a detached commit, so a tag on the branch is a manual prerelease, such as v1.2.0-beta.1.
+    const branch = new Set((await this.run("rev-list", await this.remoteHead())).split(/\r?\n/u).map((line) => line.trim()));
+    return [...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && !branch.has(commit)).map(([tag]) => tag.slice(1));
+  }
+
   async commitNext(version: string, tree: string) {
     releaseVersion(version);
     await this.unchanged(tree);

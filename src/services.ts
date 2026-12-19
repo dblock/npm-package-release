@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { compare, inc, valid } from "semver";
+import { compare, inc, rcompare, valid } from "semver";
 import { isPrerelease, releaseVersion } from "./command.js";
 import { releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
 import type { ChangelogTemplate } from "./changelog.js";
@@ -221,6 +221,25 @@ export class GitHubReleaseHost implements ReleaseHost {
       throw error;
     }
     if (await inspect() !== true) throw new Error("Hosted release output could not be verified.");
+  }
+
+  /**
+   * Deletes the GitHub prereleases of channel `builds` beyond the newest `keep`, with their tags, never the `current`
+   * version. Builds are ordered by version, so `1.3.0-next.1` is newer than `1.2.0-next.9`. Drafts, releases that aren't
+   * prereleases, and tags that aren't builds are left alone. Returns the deleted tags, newest first.
+   */
+  async prune({ builds, keep, current }: { readonly builds: readonly string[]; readonly keep: number; readonly current: string }): Promise<string[]> {
+    if (!Number.isSafeInteger(keep) || keep < 1) throw new Error("Channel keep must be a positive integer.");
+    const confirmed = new Set(builds.filter((version) => valid(version) !== null));
+    const output = await this.run("gh", ["api", "--paginate", `repos/${this.repository}/releases?per_page=100`,
+      "--jq", ".[] | select(.prerelease and (.draft | not)) | .tag_name"]);
+    const hosted = [...new Set(output.split(/\r?\n/u).map((line) => line.trim().slice(1))
+      .filter((version) => confirmed.has(version)))].sort(rcompare);
+    const stale = hosted.slice(keep).filter((version) => version !== current);
+    for (const version of stale) {
+      await this.run("gh", ["release", "delete", `v${version}`, "--repo", this.repository, "--cleanup-tag", "--yes"]);
+    }
+    return stale.map((version) => `v${version}`);
   }
 
   private async assetDigest(asset: HostedMetadata["assets"][number]): Promise<string> {

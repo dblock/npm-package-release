@@ -657,7 +657,7 @@ import { Channel, ReleaseWorkflow } from "npm-package-release";
 export default new ReleaseWorkflow({
   channels: {
     next: new Channel(),
-    beta: new Channel({ destinations: ["github", "npm"] }),
+    beta: new Channel({ destinations: ["github", "npm"], keep: 10 }),
   },
 });
 ```
@@ -665,6 +665,7 @@ export default new ReleaseWorkflow({
 | `Channel` Option | Default | Description |
 | --- | --- | --- |
 | `destinations` | `["github"]` | Where builds go. `github` creates a GitHub Release with the configured host. `npm` publishes with the configured publisher and the channel name as the dist-tag. |
+| `keep` | All | How many GitHub Releases of the channel to keep. After each build, older ones are deleted with their tags. Needs `github` in `destinations`. |
 
 - Channel names are lowercase letters, digits, and hyphens, starting with a letter. `latest`, the bump keywords `major`, `minor`, `patch`, `premajor`, `preminor`, `prepatch`, and `prerelease`, `release-*` maintenance tags, and names npm reads as a version range are rejected.
 - A version that starts with a letter, other than a `v` and a digit, must name a declared channel. Any other name fails and lists the declared channels. An empty version or one such as `1.2.0` releases as before.
@@ -677,6 +678,9 @@ export default new ReleaseWorkflow({
 - Channel builds come from the default branch. The checkout may be the branch or a detached commit that the remote default branch contains, such as the one CI tested. Other branches, including listed [patch branches](#patch-branches), are rejected.
 - A rerun for the same source reuses its build: preparation and publication in one job, a rerun attempt, or a new run for the same commit finds the tag built from it. Matching hosted assets are reused, and differing ones fail.
 - The tag is pushed before npm publication, so it claims the build number. If another run pushes the same tag first, the release fails before publishing or creating the GitHub Release. Run it again for the next build number.
+- With `keep`, each build then deletes the GitHub prereleases of its channel beyond the newest `keep`, ordered by version, together with their tags. Only tags on detached commits count as builds. The build just released is never deleted. Other channels, manual prereleases whose tags are on the branch (even ones named like the channel), stable releases, and drafts stay. Retention needs the `contents: write` that creating releases already needs.
+- A deleted build loses its tag and release commit, so it can't be checked out or reconciled against its tag. Its npm version, if any, stays installable: npm never lets a version be reused, so nothing is unpublished.
+- If a deletion fails, the run fails after the build is released. Running it again reuses the build and prunes again.
 - A destination needs its target: `github` fails with `host: null`, and `npm` with `publisher: null`. A channel without `github`, such as `destinations: ["npm"]`, creates no GitHub Release.
 - `SemanticReleaseWorkflow` rejects `channels` and channel versions.
 

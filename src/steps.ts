@@ -784,6 +784,23 @@ export class MoveFloatingTags implements Step<HostedRelease, HostedRelease> {
   }
 }
 
+/** Deletes the GitHub Releases of the channel beyond its `keep`, after this build is hosted; other releases pass through. */
+export class PruneChannelBuilds implements Step<HostedRelease, HostedRelease> {
+  readonly id = "prune";
+  async run(input: HostedRelease): Promise<HostedRelease> {
+    const { runtime, state } = input;
+    const keep = state.channel === undefined ? undefined : runtime.config.channels?.[state.channel]?.keep;
+    if (keep === undefined) return input;
+    const { host, repository } = runtime.services;
+    if (typeof host?.prune !== "function") throw new Error("Channel keep requires a release host that implements prune.");
+    if (typeof repository.channelBuilds !== "function") throw new Error("Channel keep requires a repository that implements channelBuilds.");
+    const builds = await repository.channelBuilds(state.channel!);
+    const deleted = await host.prune({ builds, keep, current: state.version });
+    runtime.log(`[npr] kept the newest ${keep} ${state.channel} builds; deleted ${deleted.length ? deleted.join(", ") : "none"}`);
+    return input;
+  }
+}
+
 /** Prepares and pushes the next development version; a channel release has none and passes through unchanged. */
 export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, NextRelease | HostedRelease | PushedRelease> {
   readonly id = "next";

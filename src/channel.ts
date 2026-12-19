@@ -19,13 +19,23 @@ const RESERVED = ["latest", "major", "minor", "patch", "premajor", "preminor", "
 export class Channel {
   /** Where builds go; `["github"]` when omitted. Adding `npm` publishes with the channel name as the dist-tag. */
   readonly destinations: readonly ChannelDestination[];
+  /** How many GitHub Releases of the channel to keep, newest first; all of them when omitted. */
+  readonly keep?: number;
 
-  constructor({ destinations = ["github"] }: { readonly destinations?: readonly ChannelDestination[] } = {}) {
+  constructor({ destinations = ["github"], keep }: {
+    readonly destinations?: readonly ChannelDestination[];
+    readonly keep?: number;
+  } = {}) {
     if (!Array.isArray(destinations) || !destinations.length || new Set(destinations).size !== destinations.length ||
       destinations.some((destination) => !CHANNEL_DESTINATIONS.includes(destination))) {
       throw new Error(`Channel destinations must be a nonempty list of distinct ${CHANNEL_DESTINATIONS.join(" and ")} entries.`);
     }
+    if (keep !== undefined && (!Number.isSafeInteger(keep) || keep < 1)) throw new Error("Channel keep must be a positive integer.");
+    if (keep !== undefined && !destinations.includes("github")) {
+      throw new Error("Channel keep applies to GitHub Releases; add github to destinations or omit keep.");
+    }
     this.destinations = Object.freeze([...destinations]);
+    if (keep !== undefined) this.keep = keep;
     Object.freeze(this);
   }
 }
@@ -58,6 +68,12 @@ export function channelOptions(config: ReleaseConfig): Pick<ReleaseConfig, "chan
     if (!(channel instanceof Channel)) throw new Error(`Channel ${name} must be a Channel instance.`);
     if (channel.destinations.includes("github") && config.host === null) {
       throw new Error(`Channel ${name} sends builds to github, which needs a release host; omit host: null.`);
+    }
+    if (channel.keep !== undefined && config.host && typeof config.host.prune !== "function") {
+      throw new Error(`Channel ${name} sets keep, which needs a release host that implements prune.`);
+    }
+    if (channel.keep !== undefined && config.repository && typeof config.repository.channelBuilds !== "function") {
+      throw new Error(`Channel ${name} sets keep, which needs a repository that implements channelBuilds.`);
     }
     if (channel.destinations.includes("npm") && config.publisher === null) {
       throw new Error(`Channel ${name} sends builds to npm, which needs a publisher; omit publisher: null.`);

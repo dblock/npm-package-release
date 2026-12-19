@@ -95,6 +95,9 @@ new ReleaseWorkflow({ branches: "1-stable" });
 new ReleaseWorkflow({ channels: { next: new Channel(), beta: new Channel({ destinations: ["github", "npm"] }) } });
 // @ts-expect-error Channel destinations are github and npm.
 new Channel({ destinations: ["pypi"] });
+new Channel({ keep: 10 });
+// @ts-expect-error keep is a count of builds.
+new Channel({ keep: "10" });
 // @ts-expect-error Channels are Channel instances, not switches.
 new ReleaseWorkflow({ channels: { next: true } });
 void release(new ReleaseWorkflow(), { version: "next" });

@@ -43,7 +43,7 @@ export {
 } from "./services.js";
 export {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, VerifyPreservedRelease,
-  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
+  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {
   ReleaseContext, InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,

@@ -20,7 +20,7 @@ import {
 } from "./services.js";
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
-  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseObserver,
+  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseObserver,
   artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
@@ -33,9 +33,10 @@ export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedReleas
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
-  config: Pick<ReleaseConfig, "development" | "floatingTags">): Workflow<ReleaseOptions, ReleaseState> {
+  config: Pick<ReleaseConfig, "development" | "floatingTags" | "channels">): Workflow<ReleaseOptions, ReleaseState> {
   const created = workflow.then(new VerifyPreservedRelease()).then(new RecordAttestation()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
-  const hosted = config.floatingTags !== undefined ? created.then(new MoveFloatingTags()) : created;
+  const moved = config.floatingTags !== undefined ? created.then(new MoveFloatingTags()) : created;
+  const hosted = Object.values(config.channels ?? {}).some((channel) => channel.keep !== undefined) ? moved.then(new PruneChannelBuilds()) : moved;
   return config.development ? hosted.then(new PrepareNextVersion()).then(new VerifyRelease()) : hosted.then(new VerifyRelease());
 }
 

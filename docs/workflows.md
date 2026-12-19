@@ -26,7 +26,7 @@ Pass service instances to `ReleaseWorkflow(options)` or `InitializeRelease(optio
 | `changelog` | `Changelog` | `KeepAChangelog`; `IntrideaChangelog`, [`GitHubReleaseNotes`](changelogs.md#github-release-notes), a custom class, or `null` to skip built-in notes. A changelog with `generate` produces notes once before edits; see [Changelog Templates](changelogs.md#github-release-notes). |
 | `versions` | `VersionPolicy` | `NumericPatchVersions`, selecting the requested or current version. |
 | `development` | `DevelopmentPolicy` | `PatchDevelopment`, choosing the next patch; `null` for no next-development commit (the `SemanticReleaseWorkflow` default). |
-| `host` | `ReleaseHost` | `GitHubReleaseHost`, not marked latest on a [patch branch](usage.md#patch-branches), or `null` to skip hosting. |
+| `host` | `ReleaseHost` | `GitHubReleaseHost`, not marked latest on a [patch branch](usage.md#patch-branches), or `null` to skip hosting. A channel with `keep` needs a host with `prune`, and a `repository` with the optional `channelBuilds`. |
 | `validator` | `ReleaseValidator` | `HookValidator`, running validation hooks or npm tests and lint. |
 | `store` | `ReleaseStore` | `DirectoryReleaseStore`, writing diagnostic `release.json` to the recovery directory. |
 | `verifier` | `RegistryVerifier` | `RegistryVisibility`, bounded lookups against the selected publisher; `null` when `publisher` is `null`. |
@@ -118,7 +118,7 @@ In TypeScript, declare `class CheckArchiveSize implements Step<BuiltRelease, Bui
 
 ### Ordering and Safety
 
-Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. The standard workflows add `DownloadFiles` after `CommitRelease` only when `download` is configured, `BuildAssets` before `BuildArtifact` only when `assets` is configured, `MoveFloatingTags` after `CreateHostedRelease` only when `floatingTags` is configured, and `PrepareNextVersion` only when `development` is not `null`. `PrepareNextVersion` passes a [channel build](usage.md#pre-release-channels) through unchanged.
+Custom workflows may add, replace, omit, or reorder compatible steps. For example, `VerifyRelease` accepts pushed, hosted, or next-development records, so hosting and next-development can be omitted. The standard workflows add `DownloadFiles` after `CommitRelease` only when `download` is configured, `BuildAssets` before `BuildArtifact` only when `assets` is configured, `MoveFloatingTags` after `CreateHostedRelease` only when `floatingTags` is configured, `PruneChannelBuilds` after them only when a [channel](usage.md#pre-release-channels) sets `keep`, and `PrepareNextVersion` only when `development` is not `null`. `PrepareNextVersion` passes a [channel build](usage.md#pre-release-channels) through unchanged.
 
 Types describe data dependencies only; a custom workflow owns any safety guarantee it bypasses. See [DESIGN.md](../DESIGN.md#composition-boundaries).
 
