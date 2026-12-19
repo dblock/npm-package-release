@@ -281,12 +281,12 @@ export function validateDestinations(config: ReleaseConfig): void {
   }
 }
 
-function bindProjects(config: ReleaseConfig, context: ProjectContext, npm: PackageProject): readonly PackageProject[] {
+export function bindProjects(config: ReleaseConfig, context: ProjectContext, npm: PackageProject): readonly PackageProject[] {
   const projects = configuredProjects(config);
   return projects.length ? projects.map((project) => project.bind ? project.bind(Object.freeze(context)) : project) : [npm];
 }
 
-async function sharedManifest(projects: readonly PackageProject[]): Promise<PackageManifest> {
+export async function sharedManifest(projects: readonly PackageProject[]): Promise<PackageManifest> {
   const [manifest, ...others] = await Promise.all(projects.map((project) => project.read()));
   if (others.some(({ name, version }) => name !== manifest.name || version !== manifest.version)) {
     throw new Error("Projects must share the package name and version.");

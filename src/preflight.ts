@@ -1,0 +1,188 @@
+import console from "node:console";
+import { realpath } from "node:fs/promises";
+import process from "node:process";
+import { minimatch } from "minimatch";
+import { command } from "./command.js";
+import { currentExecutionProvider } from "./execution.js";
+import { Git, floatingTagNames } from "./git.js";
+import { NpmPackage } from "./package.js";
+import { NumericPatchVersions } from "./services.js";
+import { bindProjects, scopedCommand, sharedManifest } from "./steps.js";
+import type { Command, Environment, ReleaseConfig, ReleaseOptions } from "./contracts.js";
+
+/** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
+export interface PreflightOptions extends Pick<ReleaseOptions, "provider" | "cwd" | "version" | "run" | "log" | "env"> {
+  readonly fetch?: typeof fetch;
+}
+
+/** What preflight checked: the release branch, the release tag when the version is known, and one line per check. */
+export interface PreflightReport {
+  readonly branch: string;
+  readonly tag?: string;
+  readonly checks: readonly string[];
+}
+
+const REGISTRY = "https://registry.npmjs.org";
+const TIMEOUT = 30_000;
+// Rule types that reject a direct push of a release or development commit to the branch.
+const BRANCH_BLOCKERS = ["pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue"];
+// Rule types that reject creating an unsigned release tag, or creating or moving a floating tag.
+const TAG_BLOCKERS = ["creation", "required_signatures"];
+const FLOATING_TAG_BLOCKERS = ["creation", "update", "non_fast_forward", "required_signatures"];
+const BYPASS = ["always", "exempt"];
+
+interface Rule { readonly type?: unknown; readonly ruleset_id?: unknown }
+interface Ruleset {
+  readonly id?: unknown;
+  readonly name?: unknown;
+  readonly enforcement?: unknown;
+  readonly current_user_can_bypass?: unknown;
+  readonly conditions?: { readonly ref_name?: { readonly include?: unknown; readonly exclude?: unknown } };
+  readonly rules?: readonly Rule[];
+}
+
+/**
+ * Checks release prerequisites without editing, committing, tagging, pushing, building, or publishing: the checkout, npm
+ * Trusted Publishing through the same OIDC exchange as publication, push access with `git push --dry-run`, and GitHub
+ * repository rules that would reject the release push.
+ */
+export async function preflight(config: ReleaseConfig, options: PreflightOptions = {}, { semantic = false } = {}): Promise<PreflightReport> {
+  const { cwd = process.cwd(), run = command, log = console.log } = options;
+  const env: Environment = Object.freeze({ ...(options.env || process.env) });
+  const provider = options.provider || config.provider || currentExecutionProvider(env);
+  const execute = scopedCommand(cwd, run, "UTC", "preflight", env);
+  const checks: string[] = [];
+  const report = (line: string) => { checks.push(line); log(`[npr] ${line}`); };
+  if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
+    throw new Error("Run releases from the repository root.");
+  }
+  const repository = config.repository ||
+    new Git(execute, { branch: config.branch || provider.defaultBranch, branches: config.branches, remote: config.remote });
+  await repository.initialize();
+  provider.validateReleaseBranch(repository.branch);
+  const { branch, remote } = repository;
+  report(`Verified checkout: clean on release branch ${branch}`);
+  const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
+  const version = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, options.version).version;
+  const tag = version === undefined ? undefined : `v${version}`;
+  const publisher = config.publisher === undefined ? "npm" : config.publisher instanceof NpmPackage ? "npm" : config.publisher;
+  if (publisher === null) report("Skipped npm Trusted Publishing: the release has no registry");
+  else if (publisher !== "npm") report("Skipped npm Trusted Publishing: a custom publisher owns its authentication");
+  else if (provider.name !== "github") report("Skipped npm Trusted Publishing: not running on GitHub Actions");
+  else report(await trustedPublishing(manifest.name, env, options.fetch ?? fetch, log));
+  try {
+    await execute("git", ["push", "--dry-run", "--porcelain", remote, `HEAD:refs/heads/${branch}`]);
+  } catch (error) {
+    throw new Error(`Git cannot push to ${branch}; grant contents: write. ${(error as Error).message}`, { cause: error });
+  }
+  report(`Verified push access to ${branch} with git push --dry-run`);
+  const github = env.GITHUB_REPOSITORY;
+  if (provider.name !== "github" || !github) report("Skipped GitHub repository rules: not running on GitHub Actions");
+  else {
+    const floating = version !== undefined && config.floatingTags?.length ? floatingTagNames(version, config.floatingTags) : [];
+    for (const line of await repositoryRules(execute, github, branch, tag, floating)) report(line);
+  }
+  if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
+  await provider.summary(`\n## npm Release Preflight\n\n${checks.map((line) => `- ${line}.`).join("\n")}\n`);
+  return Object.freeze({ branch, ...(tag ? { tag } : {}), checks: Object.freeze(checks) });
+}
+
+async function response(result: Response): Promise<Record<string, unknown>> {
+  const text = await result.text();
+  try { return JSON.parse(text); } catch { return { message: text.trim().slice(0, 200) }; }
+}
+
+function claims(token: string): string {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return ["repository", "workflow_ref", "environment", "ref"]
+      .filter((name) => typeof payload[name] === "string").map((name) => `${name} ${payload[name]}`).join("; ");
+  } catch { return ""; }
+}
+
+/** Exchanges the job's OIDC token at npm exactly as `npm publish` does; the short-lived credential is masked and never used. */
+async function trustedPublishing(name: string, env: Environment, request: typeof fetch, log: (message: string) => void): Promise<string> {
+  const url = env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!url || !bearer) throw new Error("npm Trusted Publishing needs an OIDC token; grant id-token: write.");
+  const identity = new URL(url);
+  identity.searchParams.append("audience", `npm:${new URL(REGISTRY).hostname}`);
+  const issued = await request(identity, { headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT) });
+  const { value } = await response(issued);
+  if (!issued.ok || typeof value !== "string" || !value) throw new Error(`GitHub did not issue an OIDC token: HTTP ${issued.status}.`);
+  const claimed = claims(value);
+  const exchanged = await request(`${REGISTRY}/-/npm/v1/oidc/token/exchange/package/${name.replace("/", "%2f")}`, {
+    method: "POST", headers: { Authorization: `Bearer ${value}`, Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT),
+  });
+  const body = await response(exchanged);
+  if (!exchanged.ok || typeof body.token !== "string") {
+    const reason = typeof body.message === "string" && body.message ? `: ${body.message}` : "";
+    throw new Error(`npm Trusted Publishing rejected this workflow for ${name} with HTTP ${exchanged.status}${reason}. ` +
+      `Check that the trusted publisher names this repository, the calling workflow file, and the release environment${claimed ? ` (${claimed})` : ""}.`);
+  }
+  if (env.GITHUB_ACTIONS === "true") log(`::add-mask::${body.token}`);
+  return `Verified npm Trusted Publishing for ${name}${claimed ? `: ${claimed}` : ""}`;
+}
+
+async function api(run: Command, path: string): Promise<unknown> {
+  const output = await run("gh", ["api", "-H", "X-GitHub-Api-Version: 2022-11-28", path]);
+  try { return JSON.parse(output); } catch { throw new Error(`Invalid GitHub API response for ${path}.`); }
+}
+
+function patterns(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((pattern): pattern is string => typeof pattern === "string") : [];
+}
+
+function matches(ruleset: Ruleset, ref: string): boolean {
+  const names = ruleset.conditions?.ref_name ?? {};
+  // GitHub matches ref names like fnmatch: no braces, extended globs, negation, or comments.
+  const match = (pattern: string) => pattern === "~ALL" ||
+    minimatch(ref, pattern, { dot: true, nobrace: true, noext: true, nonegate: true, nocomment: true });
+  return patterns(names.include).some(match) && !patterns(names.exclude).some(match);
+}
+
+function blocked(ruleset: Ruleset | null, id: unknown, ref: string, types: readonly string[]): string {
+  const name = typeof ruleset?.name === "string" ? `ruleset ${JSON.stringify(ruleset.name)}` : `ruleset ${String(id)}`;
+  return `${ref}: ${name} requires ${types.join(", ")}`;
+}
+
+/** Reads the rulesets for the branch and tags; rules the token can bypass do not block. Returns report lines. */
+async function repositoryRules(run: Command, github: string, branch: string, tag: string | undefined,
+  floating: readonly string[]): Promise<string[]> {
+  const repository = `repos/${github}`;
+  const name = branch.split("/").map(encodeURIComponent).join("/");
+  const ruleset = async (id: unknown) => await api(run, `${repository}/rulesets/${String(id)}?includes_parents=true`) as Ruleset | null;
+  const bypass = (value: Ruleset | null) => BYPASS.includes(String(value?.current_user_can_bypass));
+  const failures: string[] = [];
+  const rules = await api(run, `${repository}/rules/branches/${name}?per_page=100`);
+  if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
+  const byRuleset = new Map<unknown, string[]>();
+  for (const { type, ruleset_id: id } of rules as Rule[]) {
+    if (typeof type === "string" && BRANCH_BLOCKERS.includes(type)) byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
+  }
+  for (const [id, types] of byRuleset) {
+    const value = await ruleset(id);
+    if (!bypass(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
+  }
+  const tags = [...(tag ? [[tag, TAG_BLOCKERS] as const] : []), ...floating.map((name) => [name, FLOATING_TAG_BLOCKERS] as const)];
+  if (tags.length) {
+    const summaries = await api(run, `${repository}/rulesets?includes_parents=true&targets=tag&per_page=100`);
+    if (!Array.isArray(summaries)) throw new Error("Invalid GitHub tag rulesets.");
+    for (const { id } of summaries as Ruleset[]) {
+      const value = await ruleset(id);
+      if (!value || value.enforcement !== "active" || bypass(value)) continue;
+      const types = (value.rules ?? []).map((rule) => rule.type).filter((type): type is string => typeof type === "string");
+      for (const [name, blockers] of tags) {
+        const matched = blockers.filter((type) => types.includes(type));
+        if (matched.length && matches(value, `refs/tags/${name}`)) failures.push(blocked(value, id, `tag ${name}`, matched));
+      }
+    }
+  }
+  if (failures.length) throw new Error(`GitHub rules would reject the release push: ${failures.join("; ")}.`);
+  const lines = [`Verified GitHub rules allow pushing ${[`branch ${branch}`, ...tags.map(([name]) => `tag ${name}`)].join(" and ")}`];
+  const details = await api(run, `${repository}/branches/${name}`) as { protected?: unknown } | null;
+  if (details?.protected === true) {
+    lines.push(`Warning: ${branch} has branch protection, whose push restrictions need admin access to read; confirm the release token may push to it`);
+  }
+  return lines;
+}

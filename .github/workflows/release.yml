@@ -38,6 +38,10 @@ on:
         description: Named timezone for release dates and Git timestamps.
         type: string
         default: UTC
+      dry-run:
+        description: Only check release prerequisites; edit, push, and publish nothing.
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -112,9 +116,13 @@ jobs:
         run: |
           git config --local user.name 'github-actions[bot]'
           git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Check Release Prerequisites
+        run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
       - name: Prepare Release
+        if: ${{ !inputs.dry-run }}
         run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Prepared Release Artifacts
+        if: ${{ !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-release-prepared-${{ github.run_id }}-${{ github.run_attempt }}
@@ -123,9 +131,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish Release
+        if: ${{ !inputs.dry-run }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-release-${{ github.run_id }}-${{ github.run_attempt }}

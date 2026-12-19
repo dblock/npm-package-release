@@ -34,6 +34,10 @@ The reusable Actions workflow and composite action run the same CLI and configur
 
 This repository's `self-release.yml` calls the local `release.yml` with `build: true`, so it runs the checkout's own CLI rather than a published version of itself. Consumers default to `build: false` and use their installed tool. No enablement variable is required.
 
+### Preflight
+
+Like ruby-gem-release, both interfaces run `npr preflight` before preparation, and the reusable workflow's `dry-run` runs only that. Preflight never edits, commits, tags, pushes, packs, or publishes. It reuses the release's checkout and branch checks, exchanges the job's OIDC token at npm as `npm publish` does, runs `git push --dry-run`, and reads the GitHub rulesets that would reject the branch, release tag, or floating tag pushes. The exchanged npm credential is masked and never used. Classic branch protection is unreadable without admin access, so it only warns. Tests inject the HTTP client and `gh`, and never reach npm or GitHub.
+
 ### Registry Bootstrap
 
 npm configures Trusted Publishing only for an existing package, so a maintainer reserves a new name with an empty `0.0.0` placeholder, configures Trusted Publishing, and lets the workflow publish the first real release; no real release is published by hand.

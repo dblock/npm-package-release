@@ -13,6 +13,14 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check Release Prerequisites
+      shell: bash
+      env:
+        NPR_CONFIG: ${{ inputs.config }}
+        NPR_VERSION: ${{ inputs.version }}
+        NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ github.token }}
+      run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
     - name: Prepare Release
       shell: bash
       env:

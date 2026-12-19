@@ -7,6 +7,8 @@ import { ZipArchive } from "./zip.js";
 import { GitHubAction } from "./action.js";
 import { Workflow } from "./workflow.js";
 import { lifecycleOptions } from "./lifecycle.js";
+import { preflight as checkPrerequisites } from "./preflight.js";
+import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
@@ -60,6 +62,11 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
   async prepare(options: ReleaseOptions = {}): Promise<BuiltRelease> {
     return this.preparation.run(lifecycleOptions(this.config, options, false));
   }
+
+  /** Check release prerequisites without editing, committing, tagging, pushing, building, or publishing. */
+  async preflight(options: PreflightOptions = {}): Promise<PreflightReport> {
+    return checkPrerequisites(this.config, options);
+  }
 }
 
 function workflowInstance(workflow: unknown): boolean {
@@ -75,6 +82,15 @@ export async function prepare<Prepared>(
     throw new Error("Export a workflow instance implementing prepare and run.");
   }
   return workflow.prepare(options);
+}
+
+export async function preflight(
+  workflow: { preflight(options: PreflightOptions): Promise<PreflightReport> }, options: PreflightOptions = {},
+): Promise<PreflightReport> {
+  if (!workflowInstance(workflow) || typeof workflow.preflight !== "function") {
+    throw new Error("Export a workflow instance implementing preflight.");
+  }
+  return workflow.preflight(options);
 }
 
 export async function release<Output>(workflow: Step<ReleaseOptions, Output>, options: ReleaseOptions = {}): Promise<Output> {

@@ -10,6 +10,10 @@ on:
         description: Named timezone for release dates and Git timestamps.
         type: string
         default: UTC
+      dry-run:
+        description: Only check release prerequisites; edit, push, and publish nothing.
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -23,3 +27,4 @@ jobs:
       build: true
       version: ${{ inputs.version }}
       timezone: ${{ inputs.timezone }}
+      dry-run: ${{ inputs.dry-run }}
