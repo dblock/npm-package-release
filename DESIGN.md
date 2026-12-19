@@ -50,13 +50,14 @@ Each setup or registry mutation needs explicit approval. See [New Project Setup]
 1. **Initialize.** Validate inputs and the checkout (root, default branch, clean tree, remote tip, version, tags, registry availability, configuration), then assemble services.
 2. **Prepare.** Synchronize the manifest and optional lockfile. `versionReferences` follow the package version in both commits, and `releaseReferences` pin the released version, like ruby-gem-release's `Version::References`. Every selected file and pattern is matched before anything is written, and only captures change. Preparation runs inside trusted staging: only its changes are staged, and any later unstaged, untracked, or index change fails validation.
 3. **Commit.** Commit release metadata, or reuse an existing tagged commit only when its tree matches.
-4. **Build.** Pack once, check the embedded manifest and SHA-512/SHA-1 checksums, and install the archive in an isolated strict-engine consumer without lifecycle scripts. Builds may not modify tracked or non-ignored source, and rebuilds must be byte-identical.
-5. **Tag.** Create a lightweight tag and a Git recovery bundle, then repeat conflict checks.
-6. **Publish.** Publish the exact verified tarball with lifecycle scripts disabled.
-7. **Push.** Atomically push the release commit and tag and read back the remote refs.
-8. **Host.** Create the GitHub Release with notes and the archive.
-9. **Next development.** Edit, synchronize, validate, commit, push, and verify the next version. These commands get an empty `PACKAGE_ARCHIVE`, so consumer validation builds the development version instead of reusing the release archive.
-10. **Verify.** Check registry metadata; see [Verification and Recovery](#verification-and-recovery).
+4. **Assets.** With `assets`, run the package command on the release commit, copy the selected files unchanged with an inventory into the artifacts directory, and run the artifact check command against the copies.
+5. **Build.** Pack once, check the embedded manifest and SHA-512/SHA-1 checksums, and install the archive in an isolated strict-engine consumer without lifecycle scripts. Builds may not modify tracked or non-ignored source, and rebuilds must be byte-identical.
+6. **Tag.** Create a lightweight tag and a Git recovery bundle, then repeat conflict checks.
+7. **Publish.** Publish the exact verified tarball with lifecycle scripts disabled.
+8. **Push.** Atomically push the release commit and tag and read back the remote refs.
+9. **Host.** Create the GitHub Release with notes, the archives, and any release assets.
+10. **Next development.** Edit, synchronize, validate, commit, push, and verify the next version. These commands get an empty `PACKAGE_ARCHIVE`, so consumer validation builds the development version instead of reusing the release archive.
+11. **Verify.** Check registry metadata; see [Verification and Recovery](#verification-and-recovery).
 
 `ReleaseWorkflow.prepare` stops after the archive without publishing; `run` repeats preparation and continues. Actions requires a successful artifact upload between the two. Reruns reuse matching changelog sections and release commits without changing dates, and `SOURCE_DATE_EPOCH` defaults to the captured source timestamp. There is no restoration API or checkpoint schema.
 
@@ -101,6 +102,7 @@ Every operation reconciles actual outputs instead of trusting saved progress: ma
 - **Registry visibility.** Acceptance and visibility are separate. Verification checks the retained artifact against the explicit released name and version, never the advanced manifest or HEAD. Only npm E404 responses are retried, with bounded waits; a timeout records an unverified outcome without failing the release or republishing, and other errors fail.
 - **Without a registry.** With `publisher: null`, the host is required and is the only destination. `release.json` records `registry: false`, and Git tags and hosted asset checksums are the reconciliation boundary.
 - **Floating tags.** Release tags are immutable. Opt-in `floatingTags` are the one exception: after hosting, `vX` and/or `vX.Y` move to the release commit, never backwards past a later release, in an atomic push with per-ref `--force-with-lease`, separate from the non-forced release push.
+- **Release assets.** Package commands need not be reproducible, such as when they sign files, so assets are not rebuilt and compared like archives. Copies retained for the same release commit are checked against their inventory and reused, and the artifact check runs again. Copies are bound to their release commit, and those of another version in a reused artifacts directory are discarded. Hosted assets are reconciled by SHA-256 like archives.
 - **Diagnostics.** `release.json` records phases, steps, identity, refs, checksums, and errors with atomic replacement. It is diagnostic state, never a completion protocol: phase flags never skip work.
 - **Retention.** Actions uploads prepared artifacts before publication, and an upload failure prevents publication. Local callers arrange their own durable storage. Downloaded artifacts support inspection, not automatic restoration.
 - **`npr verify`** rechecks the retained artifact, remote release tag, and registry metadata without republishing or changing Git history.

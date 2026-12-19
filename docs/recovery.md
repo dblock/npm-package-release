@@ -26,12 +26,13 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | --- | --- | --- |
 | Release commit | The prepared tree equals the existing tagged tree (with its changelog heading and notes). | Commit; a conflicting tree fails. |
 | Archive build | Rebuilt bytes equal the existing archive. | Keep the new archive; different existing bytes fail. |
+| Release assets | Retained copies and inventory match the release commit and checksums. | Package and retain them; copies of the same version from another commit, or changed copies, fail. |
 | npm publication | Registry SHA-512 and SHA-1 both match. | Upload once on a structured E404; other lookup errors or mismatches fail. Skipped without a registry. |
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
 | Git push | The remote branch contains the intended commit. | Push missing refs atomically and fast-forward only; divergent work fails. |
-| GitHub Release | Title, notes, tag, status, and asset SHA-256 match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
+| GitHub Release | Title, notes, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 
 A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. A registry visibility timeout is recorded as unverified and never permits republishing.

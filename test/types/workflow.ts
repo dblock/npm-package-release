@@ -4,11 +4,12 @@ import {
   LocalExecutionProvider, prepare,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
+  ReleaseAssets, BuildAssets,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
-  ExecutionContext, ExecutionProvider, ReleaseNotesSource,
+  ExecutionContext, ExecutionProvider, ReleaseNotesSource, ReleaseState, ReleaseAssetFile, CommittedRelease,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
   LifecycleHook, LifecycleContext,
 } from "../../src/index.js";
@@ -232,6 +233,14 @@ new ReleaseWorkflow({
   publisher: null,
 });
 new ZipArchive().bind({ cwd: ".", run: async () => "", env: {} }) satisfies PackageProject;
+new ReleaseWorkflow({ assets: new ReleaseAssets({ files: ["dist/*.tar.gz"], packageCommand: ["npm", "run", "package"], artifactCheckCommand: ["node", "check.js", "{artifact-directory}"] }) });
+new ReleaseAssets({ files: ["dist/*"], packageCommand: ["npm", "run", "package"], artifactCheckCommand: ["node", "check.js"] }).files satisfies readonly string[];
+// @ts-expect-error Assets are a ReleaseAssets instance, not a plain object.
+new ReleaseWorkflow({ assets: { files: ["dist/*"], packageCommand: ["npm", "run", "package"], artifactCheckCommand: ["node", "check.js"] } });
+// @ts-expect-error Commands run an argument array without a shell.
+new ReleaseAssets({ files: ["dist/*"], packageCommand: ["npm", "run", "package"], artifactCheckCommand: "node check.js" });
+new BuildAssets() satisfies Step<CommittedRelease, CommittedRelease>;
+export function assetState(state: ReleaseState): readonly ReleaseAssetFile[] | undefined { return state.assets; }
 // @ts-expect-error Builds run an argument array without a shell.
 new ZipArchive({ build: "npm run build" });
 new ReleaseWorkflow({ project: new GitHubAction({ build: ["npm", "run", "build"], output: ["dist"], name: "example-action" }), publisher: null });

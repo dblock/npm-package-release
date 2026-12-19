@@ -2,6 +2,7 @@ import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { WorkflowObserver } from "./workflow.js";
 import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
+import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -58,6 +59,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly artifacts?: readonly Artifact[];
   /** The single archive retained by releases before projects, read as `artifacts: [artifact]`. */
   readonly artifact?: Artifact;
+  /** Release assets retained in `assets/` of the artifacts directory, ending with their inventory. */
+  readonly assets?: readonly ReleaseAssetFile[];
   readonly nextCommit?: string;
   readonly floatingTags?: readonly string[];
   readonly verification?: Verification | "failed";
@@ -96,6 +99,8 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly versionReferences?: Readonly<Record<string, readonly RegExp[]>>;
   readonly releaseReferences?: Readonly<Record<string, readonly RegExp[]>>;
   readonly floatingTags?: readonly FloatingTag[];
+  /** Project-built files attached to the GitHub Release next to the project archives. */
+  readonly assets?: ReleaseAssets;
   readonly prepare?: (context: HookContext) => Promise<void>;
   readonly next?: (context: HookContext) => Promise<void>;
 }

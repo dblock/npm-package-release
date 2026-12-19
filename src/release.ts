@@ -15,14 +15,16 @@ import {
   DirectoryReleaseStore, HookValidator, NumericPatchVersions, RegistryVisibility, releaseArtifacts,
 } from "./services.js";
 import {
-  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact, PublishArtifact,
+  InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildAssets, BuildArtifact, PublishArtifact,
   PushRelease, CreateHostedRelease, MoveFloatingTags, PrepareNextVersion, VerifyRelease, ReleaseObserver,
   artifactDirectory, branchOptions, developmentOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
-export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedRelease>): Workflow<ReleaseOptions, BuiltRelease> {
-  return workflow.then(new ValidateRelease()).then(new CommitRelease()).then(new BuildArtifact());
+export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedRelease>,
+  config: Pick<ReleaseConfig, "assets"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
+  const committed = workflow.then(new ValidateRelease()).then(new CommitRelease());
+  return (config.assets !== undefined ? committed.then(new BuildAssets()) : committed).then(new BuildArtifact());
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
@@ -46,7 +48,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)
       .then(new InitializeRelease(config))
-      .then(new PrepareRelease()));
+      .then(new PrepareRelease()), config);
     this.workflow = finishRelease(this.preparation, config);
   }
 

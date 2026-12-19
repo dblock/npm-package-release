@@ -69,9 +69,9 @@ Child commands drop inherited credentials, Actions state, npm settings, Git over
 
 `project.publisher` (`TestPublisher`) and `project.host` (`TestReleaseHost`) copy the exact archive into a local directory instead of calling npm or GitHub, with real SHA-512/SHA-1 checksums. Identical repeats are accepted; conflicts fail without overwriting.
 
-- Inspect retained bytes with `publisher.archive(name, version)` or `host.archive(name, version)`.
+- Inspect retained bytes with `publisher.archive(name, version)` or `host.archive(name, version)`. The host keeps other files, such as zips and [release assets](usage.md#release-assets), at `host.asset(name, version, filename)`.
 - The host checks archive identity and the notes file only, not other GitHub Release metadata.
-- Both read the manifest inside an npm tarball. For `ZipArchive` or `GitHubAction` releases, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action tests.
+- Both read the manifest inside the npm tarball. The host stores every other file, such as a zip, unchanged and without identity checks. To check GitHub Release behavior, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action tests.
 
 To test a failure, pass a failing instance to the same builder:
 
