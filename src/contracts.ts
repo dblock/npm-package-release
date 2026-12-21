@@ -6,6 +6,7 @@ import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
 import type { Download } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
 import type { Channel } from "./channel.js";
+import type { ContainerImage, ContainerPublisher } from "./container.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -66,6 +67,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly artifact?: Artifact;
   /** Release assets retained in `assets/` of the artifacts directory, ending with their inventory. */
   readonly assets?: readonly ReleaseAssetFile[];
+  /** The container repositories and index digests this release publishes, recorded before publication. */
+  readonly containers?: readonly PublishedContainer[];
   readonly nextCommit?: string;
   readonly floatingTags?: readonly string[];
   /** The build provenance attestation of the released files, created before publication when the workflow attests. */
@@ -115,6 +118,8 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   readonly floatingTags?: readonly FloatingTag[];
   /** Project-built files attached to the GitHub Release next to the project archives. */
   readonly assets?: ReleaseAssets;
+  /** Container repositories that receive the images among the release assets; needs `assets` and a release host. */
+  readonly containers?: readonly ContainerImage[];
   /** Files downloaded after the release commit, before the package command and the project archives. */
   readonly download?: readonly Download[];
   /**
@@ -226,6 +231,12 @@ export interface DevelopmentPolicy {
   /** The development version that follows a release, committed after the release. */
   next(version: string): string;
 }
+/** What one container repository holds after publication. */
+export interface PublishedContainer {
+  readonly registry: string;
+  readonly repository: string;
+  readonly digest: string;
+}
 export interface ReleaseHost {
   create(release: ReleaseIdentity, artifact: { readonly archive: string; readonly notes: string }): Promise<void>;
   /**
@@ -250,6 +261,8 @@ export interface RegistryVerifier {
     options: VerificationOptions, log: Log): Promise<Verification>;
 }
 export interface ReleaseServices {
+  /** Publishes `containers`; defaults to `OciContainerPublisher`. */
+  readonly containerPublisher?: ContainerPublisher;
   readonly repository: ReleaseRepository;
   readonly project: PackageProject;
   /** Projects released together, in build order; the first sets the version. Defaults to `[project]`. */

@@ -5,6 +5,7 @@ import { minimatch } from "minimatch";
 import { attestationKinds } from "./attestation.js";
 import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
+import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
 import { Git, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
@@ -96,6 +97,14 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
       throw new Error(`Git cannot push to ${target}; grant contents: write. ${(error as Error).message}`, { cause: error });
     }
     report(`Verified push access to ${target} with git push --dry-run`);
+  }
+  const containers = containerOptions(config).containers;
+  if (containers) {
+    if (channel !== undefined) report(`Skipped containers: channel ${channel} publishes no image`);
+    else {
+      const registries = config.containerPublisher ?? new OciContainerPublisher({ fetch: options.fetch });
+      for (const line of await registries.access(containers, version, env)) report(line);
+    }
   }
   const github = env.GITHUB_REPOSITORY;
   if (provider.name !== "github" || !github) report("Skipped GitHub repository rules: not running on GitHub Actions");

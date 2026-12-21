@@ -21,7 +21,7 @@ export function simulatedGitHub(run, hosted = { release: null, assets: new Map()
       hosted.creates = (hosted.creates || 0) + 1;
       hosted.release = {
         tag_name: args[2], name: args[args.indexOf("--title") + 1],
-        body: await readFile(args[args.indexOf("--notes-file") + 1], "utf8"), draft: false, prerelease: false, assets: [asset],
+        body: await readFile(args[args.indexOf("--notes-file") + 1], "utf8"), draft: false, prerelease: args.includes("--prerelease"), assets: [asset],
       };
       hosted.releases.set(args[2], hosted.release);
     } else hosted.releases.get(args[2]).assets.push(asset);

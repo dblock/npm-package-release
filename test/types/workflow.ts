@@ -4,7 +4,7 @@ import {
   LocalExecutionProvider, prepare, preflight,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
-  Channel, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
+  Channel, ContainerImage, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
@@ -303,6 +303,9 @@ export async function actionContracts(action: GitHubAction, artifact: BuiltRelea
 }
 new ReleaseWorkflow({ floatingTags: ["major", "minor"] });
 new SemanticReleaseWorkflow({ floatingTags: ["major"] });
+new ReleaseWorkflow({ containers: [new ContainerImage({ registry: "ghcr.io", repository: "example/tool", images: ["*.tar.gz"] })] });
+// @ts-expect-error A container image names its archives.
+new ContainerImage({ registry: "ghcr.io", repository: "example/tool" });
 // @ts-expect-error Floating tags are major or minor version tags only.
 new ReleaseWorkflow({ floatingTags: ["patch"] });
 // @ts-expect-error Floating tags are a list.

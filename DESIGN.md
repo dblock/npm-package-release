@@ -2,7 +2,7 @@
 
 ## Purpose and Scope
 
-`npm-package-release` ports [ruby-gem-release](https://github.com/dblock/ruby-gem-release) to npm with class-based, strongly typed workflow composition. The default workflow releases one public root npm package with a numeric or SemVer prerelease version, Intridea or Keep a Changelog notes, npm publication, Git, and an optional GitHub Release. `publisher: null` removes the registry when the GitHub Release is the only destination. Workspaces and alternate registries and hosts are deferred.
+`npm-package-release` ports [ruby-gem-release](https://github.com/dblock/ruby-gem-release) to npm with class-based, strongly typed workflow composition. The default workflow releases one public root npm package with a numeric or SemVer prerelease version, Intridea or Keep a Changelog notes, npm publication, Git, and an optional GitHub Release. `publisher: null` removes the registry when the GitHub Release is the only destination. Workspaces and alternate package registries and hosts are deferred; [container registries](#container-images) receive only the images among the release assets.
 
 TypeScript in `src/` compiles to ESM JavaScript, declarations, and source maps in ignored `dist/`. The `npr` executable lives in `bin/`, tests in `test/` (contracts in `test/types/`, installed-package tests in `test/integration/`), and maintenance tools in `scripts/`. `npr.config.js` is the trusted configuration module. The implementation uses public Node.js, npm, Git, and GitHub APIs, SemVer for incrementing, and mdast for source-preserving changelog edits.
 
@@ -36,7 +36,7 @@ This repository's `self-release.yml` calls the local `release.yml` with `build-c
 
 ### Preflight
 
-Like ruby-gem-release, both interfaces run `npr preflight` before preparation, and the reusable workflow's `dry-run` runs only that. Preflight never edits, commits, tags, pushes, packs, or publishes. It reuses the release's checkout and branch checks, exchanges the job's OIDC token at npm as `npm publish` does, runs `git push --dry-run`, and reads the GitHub rulesets that would reject the branch, release tag, or floating tag pushes. The exchanged npm credential is masked and never used. Classic branch protection is unreadable without admin access, so it only warns. Tests inject the HTTP client and `gh`, and never reach npm or GitHub.
+Like ruby-gem-release, both interfaces run `npr preflight` before preparation, and the reusable workflow's `dry-run` runs only that. Preflight never edits, commits, tags, pushes, packs, or publishes. It reuses the release's checkout and branch checks, exchanges the job's OIDC token at npm as `npm publish` does, runs `git push --dry-run`, reads the tags of each configured container repository, and reads the GitHub rulesets that would reject the branch, release tag, or floating tag pushes. The exchanged npm credential is masked and never used. Classic branch protection is unreadable without admin access, so it only warns. Tests inject the HTTP client and `gh`, and never reach npm or GitHub.
 
 ### Registry Bootstrap
 
@@ -57,17 +57,26 @@ Each setup or registry mutation needs explicit approval. See [New Project Setup]
 4. **Download.** With `download`, check that every target directory is ignored, inside the repository, and empty, then download run artifacts, release assets, and pinned HTTPS files into them.
 5. **Assets.** With `assets`, run the package command on the release commit, copy the selected files unchanged with an inventory into the artifacts directory, and run the artifact check command against the copies.
 6. **Build.** Pack once, check that every packed file matches its Git blob at the release commit unless it matches `generated` or lies in a download directory, check the embedded manifest and SHA-512/SHA-1 checksums, and install the archive in an isolated strict-engine consumer without lifecycle scripts. Builds may not modify tracked or non-ignored source, and rebuilds must be byte-identical.
-7. **Tag.** Create a lightweight tag, or an annotated one carrying generated notes, and a Git recovery bundle, then repeat conflict checks.
+7. **Tag.** With `containers`, first read the image archives and each registry; see [Container Images](#container-images). Create a lightweight tag, or an annotated one carrying generated notes, and a Git recovery bundle, then repeat conflict checks.
 8. **Attest.** On Actions with `attestations: build-provenance`, `actions/attest` signs the files listed in `attestation-subjects.txt` after the prepublication upload. Publication keeps that list, and `RecordAttestation` checks that the rebuilt files still have those digests and records the attestation.
 9. **Publish.** Publish the exact verified tarball with lifecycle scripts disabled.
 10. **Push.** Atomically push the release commit and tag and read back the remote refs.
-11. **Host.** Create the GitHub Release with notes, the archives, and any release assets.
+11. **Host.** Create the GitHub Release with notes, the archives, and any release assets. Then, with `containers`, push the images to each registry.
 12. **Next development.** Edit, synchronize, validate, commit, push, and verify the next version. These commands get an empty `PACKAGE_ARCHIVE`, so consumer validation builds the development version instead of reusing the release archive.
 13. **Verify.** Check registry metadata; see [Verification and Recovery](#verification-and-recovery).
 
 `ReleaseWorkflow.prepare` stops after the archive without publishing; `run` repeats preparation and continues. Actions requires a successful artifact upload between the two. Reruns reuse matching changelog sections and release commits without changing dates, and `SOURCE_DATE_EPOCH` defaults to the captured source timestamp. There is no restoration API or checkpoint schema.
 
 `ReleaseRepository.commitRelease` and `commitNext` select release and next-development reconciliation explicitly; plain `commit` has no release meaning. `Git` checks exact trees, rejects conflicting refs and release rewinds, and reuses a remote next-development commit only with a direct parent and matching message. See [Upgrading](UPGRADING.md).
+
+## Container Images
+
+`containers` publishes images that the project's build saved as release assets, following rust-crate-release. npr speaks the OCI distribution API itself with `fetch`, so the release job needs no container runtime and only `contents: write` and `packages: write`. This is the only registry besides npm that npr writes to, and it takes only images: it does not build, pull, sign, or delete them. `ContainerPublisher` is the replaceable service.
+
+- The input is the retained, verified release assets. The index is deterministic: platforms are sorted, and layers that npr compresses have a zero modification time.
+- The check runs before the release tag exists, so an unreadable image, a missing login, or a taken version fails while nothing is public. It records each target and index digest in `release.json`, so verification fails for a registry that never received the image. Publication follows the GitHub Release, which holds the archives a retry needs.
+- A version tag is never replaced, and `latest` and `X.Y` never move back. Tags are planned again after the uploads, because another release can finish meanwhile, and are read back after they are written. Registries offer no compare and swap, so two releases that write tags at the same moment can still race; the Actions concurrency group prevents that within one repository.
+- Credentials go only to the registry origin and its HTTPS token realm. Upload locations and tag pages must stay on the registry origin. The `github-token` login is accepted only for `ghcr.io`, checked when the configuration loads; GitHub Enterprise Server releases are not supported, so its registry gets no exception. Redirects are not followed, requests are not retried, and errors carry no request details. `release.json` is not trusted with credentials: without configuration, `npr verify` sends the GitHub token only to `ghcr.io`.
 
 ## Changelog Boundaries
 

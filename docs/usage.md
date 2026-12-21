@@ -247,6 +247,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
+| `containers` | None | A list of `ContainerImage` instances that publish the images among the release assets; see [Container Images](#container-images). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `generated` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
@@ -468,6 +469,70 @@ export default new ReleaseWorkflow({
 5. The GitHub Release gets every file and the inventory, after the project archives. A hosted asset with the same name and SHA-256 is reused; a different one fails without being replaced.
 
 Assets need a release host. The prepared Actions artifact includes them, and `npr verify` checks the copies against `release.json` and the inventory. `npr release` after `npr prepare`, or a retry from the same artifacts directory, reuses assets retained for the same release commit without running the package command again; the check runs again. Assets retained for another version are rebuilt, and assets of the same version from another commit fail until you remove `assets/`. A retry with a new artifacts directory runs the package command again; if its output differs, for example because it signs files, assets that were already attached fail as conflicts. To recover, retry with the `assets/` directory from the preserved artifacts.
+
+## Container Images
+
+Publish the images that your build saved as release assets to one or more container registries:
+
+```js
+import { ContainerImage, ReleaseAssets, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  assets: new ReleaseAssets({
+    packageCommand: ["sh", "scripts/save-images.sh"],
+    artifactCheckCommand: ["node", "scripts/check-images.js", "{artifact-directory}"],
+    files: ["release/*.tar"],
+  }),
+  containers: [
+    new ContainerImage({ registry: "ghcr.io", repository: "owner/widget", images: ["widget-*.tar"] }),
+  ],
+});
+```
+
+Here `scripts/save-images.sh` builds one image per platform and writes each with `docker save`, such as `release/widget-amd64.tar`. npr itself needs no container runtime. It reads the retained release assets, never a rebuild, and pushes them over the [OCI distribution API](https://github.com/opencontainers/distribution-spec).
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `registry` | Required | The registry host, such as `ghcr.io`, with an optional port. Requests use HTTPS. |
+| `repository` | Required | The repository path in lowercase, such as `owner/widget`. |
+| `images` | Required | Globs over release asset names, without directories. Each matching asset is one image. |
+| `auth` | `github-token` | `github-token` logs in with `GITHUB_ACTOR` and `GH_TOKEN` or `GITHUB_TOKEN`, and only to `ghcr.io`. `variables`, required for every other registry, reads the two environment variables named below. |
+| `usernameVariable`, `tokenVariable` | None | Variable names for `auth: "variables"`, such as `CONTAINER_USERNAME` and `CONTAINER_TOKEN`. |
+
+Containers are published only when `containers` lists them. They need `assets` and a release host, and a registry and repository may be listed only once. A release that publishes needs both login values: preflight and the check before the tag fail when either is missing, naming the variables. `npr verify` reads anonymously without them. The `github-token` login is sent to `ghcr.io` only (and the HTTPS token realm it names): any other `registry`, including one with a port or a GitHub Enterprise Server's, with `auth` omitted or `github-token` fails when the configuration loads.
+
+- **Archives.** An asset is a `docker save` or OCI layout tar archive, optionally gzip compressed, that holds exactly one image, of at most 2 GiB. Layers stored with gzip are pushed as they are, uncompressed layers are compressed, and zstd is refused. Symbolic links in an archive are not followed.
+- **Platforms.** All images of one entry form one multi-architecture index with one entry per platform. Two images for the same platform fail.
+- **Tags.** A stable release is tagged `X.Y.Z`, `X.Y`, and `latest`. `X.Y` and `latest` never move to an older version. A published `X.Y.Z` is never replaced: a different digest under it fails, and the same digest is reused.
+- **Prereleases and channel builds.** They take no tags and publish no image. Their assets must still be readable images.
+- **Order.** Before the release tag exists, npr builds the index and fails on a conflicting version tag. After the GitHub Release is created, it publishes each registry in turn, then reads every tag back. A failed registry does not stop the others, and the error names each one that failed. A retry with the same release assets uploads only what a registry lacks. `npr verify` fails for a registry that does not hold the image the release meant to publish.
+
+`npr preflight`, and so a [dry run](#dry-run), only reads each repository's tags. It builds no assets, so it cannot compare digests. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
+
+The digest of a layer that npr compresses depends on the zlib in Node.js, so retry a failed release with the same Node.js version. A new build of an image usually has another digest, which a registry that already holds the version refuses. So a retry that builds the images again, such as a new Actions attempt, completes only if the build is reproducible. Otherwise, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
+
+### Publish Containers From Actions
+
+Grant `packages: write` in the caller. Nothing else is needed for `ghcr.io` with the default `auth`, because both Actions interfaces pass the workflow's token:
+
+```yaml
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+  packages: write
+```
+
+The package must accept that token: a new package is created by the first push, and an existing one must [grant the repository write access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
+
+With `auth: "variables"` and the [composite action](#composite-action), set the variables in the job's `env`, which the action's steps inherit. A reusable workflow does not inherit the caller's `env`, so pass `release.yml` the `container-username` and `container-token` secrets. It sets them as `CONTAINER_USERNAME` and `CONTAINER_TOKEN` for its release steps only:
+
+```yaml
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.8.0
+    secrets:
+      container-username: ${{ secrets.REGISTRY_USERNAME }}
+      container-token: ${{ secrets.REGISTRY_TOKEN }}
+```
 
 ## Download Files Built Elsewhere
 
@@ -782,6 +847,7 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 
 - **Checkout:** the checkout is clean and on the release branch, and the run was dispatched from it. Both interfaces check after setup: the reusable workflow's `npm ci` and optional build, or the caller's steps before the composite action. So a missing `.gitignore` entry, such as for `node_modules/` or a build directory, fails here. The error lists the changed paths and the `.gitignore` lines that would ignore untracked ones.
 - **Trusted Publishing:** with the default npm publisher on GitHub Actions, it exchanges the job's OIDC token at npm as `npm publish` does. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow, and environment. It prints the token's repository, workflow, and environment, which also appear in the error when npm rejects them. The short-lived npm credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this check.
+- **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. Read access does not prove that the login can push.
 - **Attestations:** the `attestations` kinds are valid; an unknown kind, such as a typo, fails before anything is built.
 - **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing. A [channel build](#pre-release-channels) checks pushing its tag instead, and skips the branch rules below.
 - **Repository rules:** on GitHub Actions it reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the release branch and the `vVERSION` tag. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check. So do tag rules that restrict creation or require signatures. With [`floatingTags`](#floating-tags), tag rules that restrict creation, updates, or force pushes of `vX` or `vX.Y`, or that require signatures, fail too. Rules the token can bypass are fine. Preflight reads them with `gh` and `GH_TOKEN`, which both Actions interfaces pass.

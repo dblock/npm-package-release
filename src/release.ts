@@ -12,6 +12,7 @@ import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { currentExecutionProvider } from "./execution.js";
 import { attestationKinds, verifyAttestations } from "./attestation.js";
 import { channelOptions } from "./channel.js";
+import { containerOptions } from "./container.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { ReleaseConfig, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
@@ -20,22 +21,24 @@ import {
 } from "./services.js";
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
-  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseObserver,
+  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseObserver,
   artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
 export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedRelease>,
-  config: Pick<ReleaseConfig, "assets" | "download"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
+  config: Pick<ReleaseConfig, "assets" | "download" | "containers"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
   const committed = workflow.then(new ValidateRelease()).then(new CommitRelease());
   const downloaded = config.download?.length ? committed.then(new DownloadFiles()) : committed;
-  return (config.assets !== undefined ? downloaded.then(new BuildAssets()) : downloaded).then(new BuildArtifact());
+  const built = config.assets !== undefined ? downloaded.then(new BuildAssets()) : downloaded;
+  return (config.containers !== undefined ? built.then(new CheckContainers()) : built).then(new BuildArtifact());
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
-  config: Pick<ReleaseConfig, "development" | "floatingTags" | "channels">): Workflow<ReleaseOptions, ReleaseState> {
+  config: Pick<ReleaseConfig, "development" | "floatingTags" | "channels" | "containers">): Workflow<ReleaseOptions, ReleaseState> {
   const created = workflow.then(new VerifyPreservedRelease()).then(new RecordAttestation()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
-  const moved = config.floatingTags !== undefined ? created.then(new MoveFloatingTags()) : created;
+  const published = config.containers !== undefined ? created.then(new PublishContainers()) : created;
+  const moved = config.floatingTags !== undefined ? published.then(new MoveFloatingTags()) : published;
   const hosted = Object.values(config.channels ?? {}).some((channel) => channel.keep !== undefined) ? moved.then(new PruneChannelBuilds()) : moved;
   return config.development ? hosted.then(new PrepareNextVersion()).then(new VerifyRelease()) : hosted.then(new VerifyRelease());
 }
@@ -49,7 +52,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...prereleaseOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config),
+      ...branchOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)
@@ -126,5 +129,6 @@ export async function verify({
     verifier: publisher ? services.verifier || new RegistryVisibility(publisher) : null,
     changelog: services.changelog || null, host: services.host || null,
     validator: services.validator || new HookValidator(), versions: services.versions || new NumericPatchVersions(),
-  });
+    ...(services.containerPublisher ? { containerPublisher: services.containerPublisher } : {}),
+  }, { env });
 }

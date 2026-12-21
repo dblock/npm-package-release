@@ -21,3 +21,6 @@ wordmark
 worktrees
 UTF
 testlanes
+OCI
+npr
+zstd

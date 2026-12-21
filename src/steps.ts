@@ -12,6 +12,8 @@ import { Git } from "./git.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
+import { OciContainerPublisher, containerOptions } from "./container.js";
+import type { ContainerPublisher, ContainerRelease } from "./container.js";
 import { verifyPreservation } from "./preservation.js";
 import { ATTESTATION_SUBJECTS, fileCount, releaseAttestation, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
@@ -285,6 +287,10 @@ export function validateDestinations(config: ReleaseConfig): void {
       throw new Error("ReleaseAssets needs a packageCommand unless download lists files to attach.");
     }
   }
+  if (containerOptions(config).containers) {
+    if (config.host === null) throw new Error("Containers are published after the GitHub Release; omit host: null.");
+    if (config.assets === undefined) throw new Error("Containers are built from release assets; configure assets.");
+  }
   if (config.publisher === null) {
     if (config.host === null) {
       throw new Error("A release without a registry (publisher: null) requires a release host, such as GitHubReleaseHost.");
@@ -357,6 +363,7 @@ function releaseServices(config: ReleaseConfig,
     projects: Object.freeze([...core.projects]),
     validator: config.validator || new HookValidator(),
     verifier: core.publisher ? config.verifier || new RegistryVisibility(core.publisher) : null,
+    ...(config.containers ? { containerPublisher: config.containerPublisher ?? new OciContainerPublisher() } : {}),
   });
 }
 
@@ -752,6 +759,46 @@ export class CreateHostedRelease implements Step<PushedRelease, HostedRelease> {
   }
 }
 
+/** The configured containers and the retained image archives of this release, after checking the assets again. */
+async function containerRelease({ runtime, state }: { readonly runtime: ReleaseRuntime; readonly state: ReleaseState }): Promise<ContainerRelease & { readonly publisher: ContainerPublisher }> {
+  const { store, containerPublisher } = runtime.services;
+  await retainedAssets(store.directory, state);
+  return {
+    publisher: containerPublisher ?? new OciContainerPublisher(),
+    containers: runtime.config.containers ?? [], version: state.version, channel: state.channel,
+    // The last asset is the inventory, which is not an image.
+    assets: (state.assets ?? []).slice(0, -1), directory: join(store.directory, ASSET_DIRECTORY),
+    env: runtime.env, log: runtime.log,
+  };
+}
+
+/** Reads the image archives and the registries, without writing, before the release tag exists. */
+export class CheckContainers implements Step<CommittedRelease, CommittedRelease> {
+  readonly id = "containers-check";
+  async run(input: CommittedRelease): Promise<CommittedRelease> {
+    const { publisher, ...release } = await containerRelease(input);
+    const containers = await publisher.check(release);
+    if (!containers.length) return input;
+    // Recorded before publication, so verification fails for a registry that never received the image.
+    const updated = snapshot({ ...input.state, containers });
+    await input.runtime.services.store.save(updated);
+    return Object.freeze({ ...input, state: updated });
+  }
+}
+
+/** Pushes the release image to each registry after the GitHub Release holds its archives. */
+export class PublishContainers implements Step<HostedRelease, HostedRelease> {
+  readonly id = "containers";
+  async run(input: HostedRelease): Promise<HostedRelease> {
+    const { publisher, ...release } = await containerRelease(input);
+    const containers = await publisher.publish(release);
+    if (!containers.length) return input;
+    const updated = snapshot({ ...input.state, containers });
+    await input.runtime.services.store.save(updated);
+    return Object.freeze({ ...input, state: updated });
+  }
+}
+
 export class MoveFloatingTags implements Step<HostedRelease, HostedRelease> {
   readonly id = "floating-tags";
   async run(input: HostedRelease): Promise<HostedRelease> {
@@ -840,12 +887,13 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
 export class VerifyRelease implements Step<NextRelease | HostedRelease | PushedRelease, ReleaseState> {
   readonly id = "verify";
   async run({ runtime }: NextRelease | HostedRelease | PushedRelease): Promise<ReleaseState> {
-    return verifyRetained(runtime.log, runtime.provider, runtime.services);
+    return verifyRetained(runtime.log, runtime.provider, runtime.services, { containers: runtime.config.containers, env: runtime.env });
   }
 }
 
 export async function verifyRetained(
   log: Log, provider: ExecutionProvider, services: ReleaseServices,
+  registries: { readonly containers?: ReleaseConfig["containers"]; readonly env?: Environment } = {},
 ): Promise<ReleaseState> {
   let state = await services.store.read();
   try {
@@ -877,6 +925,13 @@ export async function verifyRetained(
       if (await services.verifier!.verify({ ...state, artifact }, state.verificationOptions, log) !== "verified") {
         verification = "unverified";
       }
+    }
+    if (state.containers?.length) {
+      const publisher = services.containerPublisher ?? new OciContainerPublisher();
+      const images = await publisher.verify(state.containers, {
+        containers: registries.containers, version: state.version, env: registries.env ?? {}, log,
+      });
+      if (images !== "verified") verification = "unverified";
     }
     state = snapshot({ ...state, verification, activeStep: undefined });
     await services.store.save(state);

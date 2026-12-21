@@ -34,6 +34,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
 | Git push | The remote branch contains the intended commit. | Push missing refs atomically and fast-forward only; divergent work fails. |
 | GitHub Release | Title, notes, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
+| Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 
 A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. A registry visibility timeout is recorded as unverified and never permits republishing.

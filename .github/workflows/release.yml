@@ -46,8 +46,14 @@ on:
         description: Attestation kinds to create before publication, space- or comma-separated; build-provenance needs attestations write.
         type: string
         default: ''
+    secrets:
+      container-username:
+        description: Optional registry username, set as CONTAINER_USERNAME for containers with auth "variables".
+      container-token:
+        description: Optional registry token, set as CONTAINER_TOKEN for containers with auth "variables".
 
-# The job uses the caller's permissions: actions read, contents write, id-token write, and attestations write for build-provenance.
+# The job uses the caller's permissions: actions read, contents write, id-token write, attestations write for build-provenance,
+# and packages write for containers on ghcr.io.
 # A reusable workflow that declared attestations write would fail every caller that doesn't grant it.
 
 # Channel builds after CI only push their own tags, so they queue separately and never cancel a pending release.
@@ -133,9 +139,15 @@ jobs:
           git config --local user.name 'github-actions[bot]'
           git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Check Release Prerequisites
+        env:
+          CONTAINER_USERNAME: ${{ secrets.container-username }}
+          CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
       - name: Prepare Release
         if: ${{ !inputs.dry-run }}
+        env:
+          CONTAINER_USERNAME: ${{ secrets.container-username }}
+          CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Prepared Release Artifacts
         id: preserve
@@ -159,6 +171,8 @@ jobs:
           NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
           NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
           NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+          CONTAINER_USERNAME: ${{ secrets.container-username }}
+          CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
         if: ${{ always() && !inputs.dry-run }}

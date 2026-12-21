@@ -13,6 +13,10 @@ export type {
   LifecycleHook, LifecycleContext, LifecycleStages, LifecycleStage, HookTiming, LifecycleHookFailure, LifecycleFailure,
 } from "./lifecycle.js";
 export type { Step, StepEvent, WorkflowObserver, WorkflowRunOptions } from "./workflow.js";
+export { ContainerImage, OciContainerPublisher } from "./container.js";
+export type { ContainerAuth, ContainerImageOptions, ContainerPublisher, ContainerRelease, RegistryClientFactory } from "./container.js";
+export { RegistryClient, RegistryCredentials, RegistryError } from "./container-registry.js";
+export type { ContainerRepositoryClient } from "./container-registry.js";
 export { Release } from "./release-description.js";
 export type { ReleaseDescription } from "./release-description.js";
 export { ExecutionContext, LocalExecutionProvider, GitHubExecutionProvider, currentExecutionProvider } from "./execution.js";
@@ -43,7 +47,7 @@ export {
 } from "./services.js";
 export {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, VerifyPreservedRelease,
-  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
+  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {
   ReleaseContext, InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,
