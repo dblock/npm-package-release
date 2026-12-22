@@ -18,6 +18,7 @@
 - [#116](https://github.com/dblock/npm-package-release/pull/116): **Breaking:** channel builds no longer come from the default branch when `branches` leaves it out, as the list replaces the default - [@dblock](https://github.com/dblock).
 - [#117](https://github.com/dblock/npm-package-release/pull/117): Retry GitHub Release creation while GitHub does not see the pushed tag, and let a rerun from the source commit pass the push access check once the release is pushed - [@dblock](https://github.com/dblock).
 - [#118](https://github.com/dblock/npm-package-release/pull/118): Retry the check of the prepublication upload while GitHub does not show it yet, so that a delay does not fail the release before publication - [@dblock](https://github.com/dblock).
+- [#119](https://github.com/dblock/npm-package-release/pull/119): Stop killing `npm test` and `npm run lint` after 120 seconds during a release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)

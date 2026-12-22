@@ -305,8 +305,9 @@ export class HookValidator implements ReleaseValidator {
 
   async validate(context: HookContext): Promise<void> {
     if (this.hooks.validate) return this.hooks.validate(context);
-    await context.run("npm", ["test"]);
-    await context.run("npm", ["run", "lint"]);
+    // A project's tests and lint take as long as they take. The job's own time limit still applies.
+    await context.run("npm", ["test"], { timeout: 0 });
+    await context.run("npm", ["run", "lint"], { timeout: 0 });
   }
 
   async artifact(context: ArtifactContext): Promise<void> {
