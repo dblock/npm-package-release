@@ -84,10 +84,10 @@ The `Test`, `Lint`, and `Package` workflows stay separate. Test runs through [te
 ## Pull Requests
 
 - Branch from `master` as `<login>/<topic>`, for example `git switch -c dblock/<topic> master`, and open a PR. Ordinary development never commits or pushes directly to `master`.
-- Prefer one coherent commit per PR; independently reviewable changes may use several. Squash and rebase merges are enabled; merge commits are disabled.
+- Prefer one coherent commit per PR; independently reviewable changes may use several. Merge with a rebase merge, never a squash or merge commit.
 - You may amend or squash your own PR commits: record the remote tip, reconcile remote changes, validate, then push with `git push --force-with-lease=refs/heads/<branch>:<recorded-sha> origin HEAD:<branch>`. Never rewrite another contributor's work or force-push `master`.
 - Update affected documentation. Add changelog entries for features, improvements, and fixes, but not minor typos, at the end of the Next section above the `- Your contribution here.` placeholder: `- [#123](https://github.com/dblock/npm-package-release/pull/123): Description - [@author](https://github.com/author).` Predict the PR number before opening and correct it immediately if needed.
-- Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` in AI-assisted commits, and disclose AI authorship on behalf of `@dblock` in AI-authored PRs and comments.
+- Include the co-author trailer that your tool specifies in AI-assisted commits, and disclose AI authorship on behalf of `@dblock` in AI-authored PRs and comments.
 - Use closing issue references instead of closing issues manually.
 
 Release automation may push release and next-development commits directly to `master` after separate release approval. The default-branch ruleset keeps force-push and deletion protections with no bypass actors but has no PR requirement, so any writer could fast-forward `master`; ordinary development still goes through PRs. See [RELEASING.md](RELEASING.md) for publication, and [AGENTS.md](AGENTS.md) for the version policy. Merging, publishing, tags, releases, and credentials each require explicit authorization.

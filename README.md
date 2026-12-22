@@ -6,7 +6,7 @@
 
 **Release your npm package from GitHub Actions without maintaining custom release scripts or storing an npm publish token.**
 
-Implements [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) for JavaScript packages: a GitHub Actions workflow tests and lints your package, publishes it to npm, optionally updates the changelog, creates a Git tag and GitHub Release, and prepares the next version. Workflows are composed from strongly typed classes. Similar projects: [rust-crate-release](https://github.com/dblock/rust-crate-release) and [ruby-gem-release](https://github.com/dblock/ruby-gem-release).
+Implements [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) for JavaScript packages: a GitHub Actions workflow tests and lints your package, publishes it to npm, optionally updates the changelog, creates a Git tag and GitHub Release, and prepares the next version. Workflows are composed from strongly typed classes. See also [ruby-gem-release](https://github.com/dblock/ruby-gem-release), [rust-crate-release](https://github.com/dblock/rust-crate-release), [nuget-package-release](https://github.com/dblock/nuget-package-release), [swift-package-release](https://github.com/dblock/swift-package-release), and the [shared conventions and feature map](https://github.com/dblock/releases-as-code).
 
 ## Installation
 
@@ -109,6 +109,10 @@ This publishes the checked-in version and prepares the next patch version; pass 
 
 For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-the-placeholder) after the first release if `npr reserve` could not.
 
+## Extending the Workflow
+
+Add [lifecycle hooks](docs/hooks.md) to run your own steps between release stages, or compose [custom classes and services](docs/workflows.md). [Test a custom workflow](docs/testing.md) locally before releasing with it.
+
 ## Documentation
 
 - [Detailed Usage](docs/usage.md): CLI, API, configuration, and defaults, including [Version References](docs/usage.md#version-references), [Releases Without a Registry](docs/usage.md#releases-without-a-registry) such as [Zip Archives](docs/usage.md#zip-archives), [GitHub Actions Releases](docs/usage.md#github-actions-releases) with optional [Floating Tags](docs/usage.md#floating-tags), and [Patch Branches](docs/usage.md#patch-branches).
@@ -125,7 +129,7 @@ For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-t
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [DESIGN.md](DESIGN.md), [CHANGELOG.md](CHANGELOG.md), [RELEASING.md](RELEASING.md), [UPGRADING.md](UPGRADING.md), [AGENTS.md](AGENTS.md), and the documentation above.
+See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Upgrading](UPGRADING.md), [Agent Instructions](AGENTS.md), and the [Changelog](CHANGELOG.md).
 
 ## License
 
