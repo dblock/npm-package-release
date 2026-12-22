@@ -13,6 +13,7 @@
 - [#110](https://github.com/dblock/npm-package-release/pull/110): **Breaking:** unknown settings fail by name, a version must be higher than the releases on the branch's history, floating tag conflicts fail before publication, and `SOURCE_DATE_EPOCH` is always the time of the source commit. Without a changelog the notes are `Release X.Y.Z.`, and channel builds also come from the branches in `branches` - [@dblock](https://github.com/dblock).
 - [#111](https://github.com/dblock/npm-package-release/pull/111): On Actions, `failureCommand` now also runs when the prerequisite check fails - [@dblock](https://github.com/dblock).
 - [#112](https://github.com/dblock/npm-package-release/pull/112): A release that fails before its commit restores the files it edited, and lists the new files and other changes it leaves - [@dblock](https://github.com/dblock).
+- [#113](https://github.com/dblock/npm-package-release/pull/113): Fix open Dependabot alerts in development dependencies by updating `katex`, `glob` and `minimatch` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)
