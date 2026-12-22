@@ -75,8 +75,15 @@ export async function checkActions(t, archive, files = [
     assert.equal(steps[publicationStep].if, file === "action.yml" ? undefined : "${{ !inputs.dry-run }}");
     if (file !== "action.yml") {
       assert.deepEqual(steps.filter((step) => step.if?.includes("dry-run")).map((step) => step.name),
-        ["Attest Release Files", "Publish Release", "Preserve Release Artifacts"]);
+        ["Attest Release Files", "Publish Release", "Run Failure Command", "Preserve Release Artifacts"]);
     }
+    // A failure that npr release cannot see, in preparation or before publication, runs the failure command.
+    const notify = steps.find((step) => step.name === "Run Failure Command");
+    assert.equal(notify.if.replaceAll(/\s+/gu, " "), "${{ failure() && " + (file === "action.yml" ? "" : "!inputs.dry-run && ") +
+      "(steps.prepare.outcome == 'failure' || (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}");
+    assert.equal(steps[preparation].id, "prepare");
+    assert.equal(steps[publicationStep].id, "publish");
+    assert.match(notify.run, /^npm exec --offline -- npr notify-failure /u);
     const prerequisites = steps[preparation - 1];
     assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"`);
     assert.equal(prerequisites.if, undefined);

@@ -1,7 +1,7 @@
 import {
   Workflow, InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, BuildArtifact,
   PublishArtifact, release, ReleaseWorkflow,
-  LocalExecutionProvider, prepare, preflight,
+  LocalExecutionProvider, notifyFailure, prepare, preflight,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
   Channel, ContainerImage, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
@@ -103,6 +103,9 @@ new Channel({ keep: "10" });
 new ReleaseWorkflow({ channels: { next: true } });
 void release(new ReleaseWorkflow(), { version: "next" });
 void preflight(new ReleaseWorkflow(), { version: "next" });
+void notifyFailure(new ReleaseWorkflow({ successCommand: ["notify"], failureCommand: ["notify"] }), { artifacts: "retained" });
+// @ts-expect-error Commands are program and argument lists, not shell strings.
+new ReleaseWorkflow({ successCommand: "notify" });
 export async function channelContracts(repository: ReleaseRepository, state: ReleaseState) {
   state.channel satisfies string | undefined;
   return repository.channelVersion?.("1.2.0", "next");

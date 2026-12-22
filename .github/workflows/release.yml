@@ -144,6 +144,7 @@ jobs:
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
       - name: Prepare Release
+        id: prepare
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
@@ -164,6 +165,7 @@ jobs:
         with:
           subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
       - name: Publish Release
+        id: publish
         if: ${{ !inputs.dry-run }}
         env:
           NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
@@ -172,6 +174,15 @@ jobs:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
+      - name: Run Failure Command
+        # npr release runs the command itself; this covers preparation and the steps between it and publication.
+        if: >-
+          ${{ failure() && !inputs.dry-run && (steps.prepare.outcome == 'failure' ||
+          (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}
+        env:
+          CONTAINER_USERNAME: ${{ secrets.container-username }}
+          CONTAINER_TOKEN: ${{ secrets.container-token }}
+        run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
         if: ${{ always() && !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2

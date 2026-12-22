@@ -22,6 +22,8 @@ export default new ReleaseWorkflow({
 
 `before` and `after` return a new registry; keep the returned value. Before hooks run in registration order, then the operation, then after hooks if it succeeded.
 
+To only run a program after a release succeeds or fails, configure [`successCommand` or `failureCommand`](usage.md#success-and-failure-commands) instead.
+
 Edit README content with [MarkdownSection](markdown.md) rather than regular expressions. The [complete lifecycle example](../examples/lifecycle-hooks/README.md) shares its builder with [consumer tests](testing.md). To change the sequence itself, compose custom [steps](workflows.md).
 
 ## Context and Types

@@ -26,6 +26,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
     - name: Prepare Release
+      id: prepare
       shell: bash
       env:
         NPR_CONFIG: ${{ inputs.config }}
@@ -51,6 +52,7 @@ runs:
       with:
         subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
     - name: Publish Release
+      id: publish
       shell: bash
       env:
         NPR_CONFIG: ${{ inputs.config }}
@@ -64,6 +66,19 @@ runs:
         NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         GH_TOKEN: ${{ github.token }}
       run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
+    - name: Run Failure Command
+      # npr release runs the command itself; this covers preparation and the steps between it and publication.
+      if: >-
+        ${{ failure() && (steps.prepare.outcome == 'failure' ||
+        (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}
+      shell: bash
+      env:
+        NPR_CONFIG: ${{ inputs.config }}
+        NPR_VERSION: ${{ inputs.version }}
+        NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
+        NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ github.token }}
+      run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
     - name: Preserve Release Artifacts
       if: ${{ always() }}
       uses: actions/upload-artifact@v7.0.2

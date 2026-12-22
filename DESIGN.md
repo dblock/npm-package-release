@@ -18,6 +18,8 @@ TypeScript in `src/` compiles to ESM JavaScript, declarations, and source maps i
 
 Lifecycle hooks are immutable registries of typed classes. Preparation hooks run inside trusted Git staging so their edits land in the commits; other hooks may not edit files or the index. A hook failure keeps the original exception and adds diagnostic metadata.
 
+Like the sibling libraries, `successCommand` and `failureCommand` run a program once after a whole release, as argv with `NPR_` variables. `ReleaseWorkflow.run` runs them, not a step, so preparation alone never does and a failed `successCommand` cannot mark a complete release as failed. The Actions interfaces cover failures before `npr release` with a final `npr notify-failure` step, which reads the version and error that preparation retained, instead of running publication after a failed upload.
+
 See [Composable Workflows](docs/workflows.md) and [Lifecycle Hooks](docs/hooks.md).
 
 ## Execution Boundaries
