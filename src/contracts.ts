@@ -24,6 +24,8 @@ export interface Artifact {
   readonly filename: string;
   readonly integrity: string;
   readonly shasum: string;
+  /** The package of the archive, when it differs from the release name, as in a `workspaces` release. */
+  readonly name?: string;
   /** Commit the release tag points at instead of the release commit, when the shipped artifact is a Git commit. */
   readonly commit?: string;
 }
@@ -275,6 +277,8 @@ export interface ReleaseServices {
   readonly project: PackageProject;
   /** Projects released together, in build order; the first sets the version. Defaults to `[project]`. */
   readonly projects?: readonly PackageProject[];
+  /** Names of the npm workspaces to release together, with the version of the private root package. */
+  readonly workspaces?: readonly string[];
   readonly publisher: PackagePublisher | null;
   readonly changelog: Changelog | null;
   readonly versions: VersionPolicy;

@@ -104,6 +104,7 @@ new ReleaseWorkflow({ channels: { next: true } });
 void release(new ReleaseWorkflow(), { version: "next" });
 void preflight(new ReleaseWorkflow(), { version: "next" });
 void notifyFailure(new ReleaseWorkflow({ successCommand: ["notify"], failureCommand: ["notify"] }), { artifacts: "retained" });
+new ReleaseWorkflow({ workspaces: ["@example/core"], gitUserName: "Robot", gitUserEmail: "robot@example.com" });
 // @ts-expect-error Commands are program and argument lists, not shell strings.
 new ReleaseWorkflow({ successCommand: "notify" });
 export async function channelContracts(repository: ReleaseRepository, state: ReleaseState) {

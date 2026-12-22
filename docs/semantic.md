@@ -100,4 +100,4 @@ The decision records the source commit, baseline, commit messages, release type,
 
 With the default `development: null`, the manifest stays at the released version, verification follows hosting, `nextVersion` and `nextCommit` are absent, and the final diagnostic phase is `hosted`. A `next` hook is rejected because it would never run. With a policy such as `new PatchDevelopment()`, the usual next-version edits, validation, commit, push, and reconciliation run, and the generated changelog is not changed.
 
-See [Recovery and Reconciliation](recovery.md) for artifacts and recovery limits. Workspaces, prerelease versions, and alternate registries or hosts are not supported; `prereleaseDistTag` and an explicit prerelease version fail.
+See [Recovery and Reconciliation](recovery.md) for artifacts and recovery limits. [Workspaces](usage.md#several-packages), prerelease versions, and alternate registries or hosts are not supported; `prereleaseDistTag` and an explicit prerelease version fail.

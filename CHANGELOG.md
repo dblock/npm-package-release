@@ -7,6 +7,7 @@
 - [#103](https://github.com/dblock/npm-package-release/pull/103): The reusable workflow's `dry-run` also prepares the release and uploads its artifacts, so build and packaging errors show up without releasing. It still pushes and publishes nothing - [@dblock](https://github.com/dblock).
 - [#104](https://github.com/dblock/npm-package-release/pull/104): Run a program after a release succeeds or fails with the `successCommand` and `failureCommand` options. It gets the version, tag, and error in `NPR_` variables. The new `npr notify-failure` command lets the Actions interfaces report failures before publication - [@dblock](https://github.com/dblock).
 - [#105](https://github.com/dblock/npm-package-release/pull/105): Choose who authors release commits and tags with the `git-user-name` and `git-user-email` workflow inputs, or the `gitUserName` and `gitUserEmail` options - [@dblock](https://github.com/dblock).
+- [#106](https://github.com/dblock/npm-package-release/pull/106): Release several npm workspaces with one version, tag, and GitHub Release with the `workspaces` option - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)

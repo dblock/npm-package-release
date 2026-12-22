@@ -22,6 +22,7 @@ import { Release } from "./release-description.js";
 import { lifecycleFor } from "./lifecycle.js";
 import { updateReferences, versionReferences } from "./references.js";
 import type { LifecycleInvocation, LifecycleFailure } from "./lifecycle.js";
+import { matchingPublication } from "./package.js";
 import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import {
@@ -33,6 +34,7 @@ import type {
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
+import { workspacePackages } from "./workspaces.js";
 
 export function scopedCommand(cwd: string, run: Command, timezone: string, phase: string, env: Environment): Command {
   return (program, args, options = {}) => run(program, args, {
@@ -308,6 +310,12 @@ export function bindProjects(config: ReleaseConfig, context: ProjectContext, npm
   return projects.length ? projects.map((project) => project.bind ? project.bind(Object.freeze(context)) : project) : [npm];
 }
 
+/** The packages or projects a release builds, in order. */
+export async function configuredReleaseProjects(config: ReleaseConfig, context: ProjectContext,
+  npm: PackageProject): Promise<readonly PackageProject[]> {
+  return config.workspaces ? workspacePackages(context, config.workspaces) : bindProjects(config, context, npm);
+}
+
 export async function sharedManifest(projects: readonly PackageProject[]): Promise<PackageManifest> {
   const [manifest, ...others] = await Promise.all(projects.map((project) => project.read()));
   if (others.some(({ name, version }) => name !== manifest.name || version !== manifest.version)) {
@@ -429,7 +437,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const publish = !selection || selection.channel.destinations.includes("npm");
     const hosted = !selection || selection.channel.destinations.includes("github");
     const repository = await this.repository(cwd, execute, provider, env, channel);
-    const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
+    const manifest = await sharedManifest(await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
     const versions = config.versions || new NumericPatchVersions();
     const selected = versions.select(manifest.version, channel === undefined ? options.version : undefined);
     if (Object.hasOwn(selected, "nextVersion")) {
@@ -461,9 +469,11 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
     const publisher = !publish ? null : config.publisher === undefined ? npm : config.publisher;
     const host = hosted ? releaseHost(config, execute, manifest, maintenance) : null;
-    const published = await publisher?.view(manifest.name, version);
-    if (published && (!published.dist?.integrity || !published.dist.shasum)) {
-      throw new Error("Published archive integrity is unavailable.");
+    for (const name of config.workspaces ?? [manifest.name]) {
+      const published = await publisher?.view(name, version);
+      if (published && (!published.dist?.integrity || !published.dist.shasum)) {
+        throw new Error("Published archive integrity is unavailable.");
+      }
     }
     const store = config.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, options.artifacts));
     const state = snapshot({
@@ -474,7 +484,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     });
     await store.initialize(state);
     const services = releaseServices(config, {
-      repository, projects: bindProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host, changelog,
+      repository, projects: await configuredReleaseProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host, changelog,
     });
     const runtime = new ReleaseRuntime(config, cwd, run, log, env, services, state, provider, lifecycleFor(options), notes);
     return Object.freeze({ kind: "initialized", runtime, state, release: runtime.description() });
@@ -718,6 +728,13 @@ export class PublishArtifact implements Step<BuiltRelease, PublishedRelease> {
     if (!publisher) return Object.freeze({ ...input, kind: "published", state });
     const packages = releaseArtifacts(state).filter(packageArchive);
     if (!packages.length) throw new Error("No npm package to publish; set publisher: null.");
+    // A registry that has other bytes under any of the names stops the release before the first of them is published.
+    if (packages.length > 1) {
+      for (const artifact of packages) {
+        const published = await publisher.view(artifact.name ?? state.name, state.version);
+        if (published) matchingPublication(published, artifact);
+      }
+    }
     // A channel build claims its number by pushing the tag first, so a run that loses the race publishes nothing.
     if (state.channel !== undefined) {
       await runtime.services.repository.pushTag!(state.version, buildCommit(releaseArtifacts(state)) ?? state.releaseCommit);
@@ -923,7 +940,7 @@ export async function verifyRetained(
     if (registry && !packages.length) throw new Error("Missing retained npm package.");
     let verification: Verification = "verified";
     for (const artifact of registry ? packages : []) {
-      if (await services.verifier!.verify({ ...state, artifact }, state.verificationOptions, log) !== "verified") {
+      if (await services.verifier!.verify({ ...state, name: artifact.name ?? state.name, artifact }, state.verificationOptions, log) !== "verified") {
         verification = "unverified";
       }
     }

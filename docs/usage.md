@@ -2,11 +2,11 @@
 
 ## Requirements
 
-- One public root npm package on `registry.npmjs.org`, with a numeric version or a [prerelease](#prerelease-versions), no workspaces, and an optional matching `package-lock.json`.
+- One public root npm package on `registry.npmjs.org`, or several [workspaces](#several-packages) with one version, with a numeric version or a [prerelease](#prerelease-versions), and an optional matching `package-lock.json`.
 - Node.js 22.14+, 24, or 26+, Git, and npm 11.5.1+ for Trusted Publishing. The workflow defaults to Node.js 26 and npm 12.
 - `gh` and `GH_TOKEN` for GitHub Releases, and for the repository rules check on GitHub Actions.
 
-Built-in services do not support alternate registries or workspace publication; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
+Built-in services do not support alternate registries or independent workspace versions; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
 
 The CLI is `npr`, installed with this package (not the unrelated npm package named `npr`). Always upgrade the dependency and the pinned workflow or action together.
 
@@ -292,6 +292,27 @@ Each is a program and its arguments, run in the repository root without a shell,
 | `NPR_ERROR` | Not set | The error of the release, cut to 4000 characters. `notify-failure` has only a general message for a failed upload or attestation |
 
 The commands get the environment of `npr`, including `GH_TOKEN` in Actions. The reusable workflow accepts no other secrets for them. When `successCommand` fails, the release is complete, `npr` says so and exits with 1, and a rerun reconciles the release and runs it again. When `failureCommand` fails, `npr` reports it and keeps the error of the release. Both run again on reruns, so make their effects idempotent.
+
+## Several Packages
+
+Release several npm workspaces with one version, one tag, and one GitHub Release by listing their package names:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  workspaces: ["@example/core", "@example/cli"],
+});
+```
+
+The root `package.json` must be `"private": true`, declare `workspaces`, and have the `name`, `version`, and `repository` of the release. It is never published. Every listed package must be public and have the root version and the root's `repository`, which Trusted Publishing checks in each package. A listed package that depends on another workspace, other than in `devDependencies`, needs that one listed too, and listed packages cannot depend on each other in a cycle. Dependencies on a listed package must be its version, alone or after `^` or `~`. `devDependencies` and unlisted packages may also use `*`, which a published package may not, since it would install the `latest` version instead of the released one. `npr` checks all of this before it changes anything. It finds the workspaces with `npm query`, which lists only installed ones, so run `npm ci` first.
+
+- Releasing and preparing the next version update the root and the listed packages, every dependency on a listed package, and `package-lock.json`. Other workspaces keep their version.
+- There is one root changelog.
+- Each package is packed, checked for [unexpected files](#package-contents), and installed with the listed packages it needs before anything is published. Every archive is retained, attested, and attached to the GitHub Release.
+- Packages are published in dependency order. npm publication is not atomic: a rerun reuses the packages that the registry has with the same bytes and publishes the rest. A package whose published bytes differ stops the release before anything else is published.
+- Each package needs its own [trusted publisher](#5-configure-trusted-publishing), and `preflight` checks each one. Reserve a new name with `npr bootstrap` in its directory.
+- `workspaces` cannot be combined with `project` or `projects`, and `SemanticReleaseWorkflow` does not support it.
 
 ## Package Contents
 
