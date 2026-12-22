@@ -18,7 +18,7 @@ TypeScript in `src/` compiles to ESM JavaScript, declarations and source maps in
 - The runner executes steps in order, emits observer events and stops on failure without retrying. It has no npm or Git side effects and no parallel scheduler.
 - `release()` and CLI configuration modules take workflow instances only, with no configuration-object adapters or format, hosting or validation selectors.
 
-Lifecycle hooks are immutable registries of typed classes. Preparation hooks run inside trusted Git staging so their edits land in the commits. A hook failure keeps the original exception and adds diagnostic metadata.
+Lifecycle hooks are immutable registries of typed classes. Preparation hooks run inside trusted Git staging so their edits land in the commits. `Git.stage` remembers what preparation edited, and `ReleaseObserver` restores it when the release fails before its commit. Only the files that are still as preparation left them are put back, and no new file is deleted. A hook failure keeps the original exception and adds diagnostic metadata.
 
 `ReleaseWorkflow.run` runs `successCommand` and `failureCommand`, not a step. So preparation alone never runs them, and a failed `successCommand` cannot mark a complete release as failed. The Actions interfaces cover failures before `npr release` with a final `npr notify-failure` step, which reads the version and error that preparation retained instead of running publication after a failed upload.
 

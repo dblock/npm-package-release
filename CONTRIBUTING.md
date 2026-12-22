@@ -71,7 +71,7 @@ When adding tests:
 - Keep `@ts-expect-error` assertions meaningful: they must fail when the expected type error disappears. The installed tarball compiles a consumer against published declarations without development-only ambient types.
 - Reuse the installed composed-release fixture for provider checks instead of adding full-release runs.
 - Never capture credentials or entire event payloads in execution metadata, and keep failure observers from masking the original exception.
-- Failed editing hooks leave partial files for inspection; do not add rollback or publication retries.
+- A failure before the release commit restores only the files that preparation edited, never deleting new files; do not add publication retries.
 - Recovery tests reconcile current-checkout operations without reading saved workflow state. Test matching and conflicting reruns, fresh checkouts of the intended release, ambiguous acceptance, and failed pushes.
 - Test hook order and retries, semantic tags (reachable and annotated), reverts, overrides and source binding, and provider initialization failures.
 - Isolate GitHub environments and job summaries in simulations.

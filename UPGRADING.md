@@ -34,6 +34,7 @@ The reusable workflow passes the new flags to the installed package. Update the 
 - A [floating tag](docs/usage.md#floating-tags) on a commit without a release tag of its line now fails before anything changes, not after publication.
 - With `changelog: null`, the release notes are `Release X.Y.Z.` instead of empty. `SemanticReleaseWorkflow` now accepts `changelog: null`.
 - `SOURCE_DATE_EPOCH` is always the committer time of the source commit. A value you set is ignored.
+- A release that fails before its commit restores the files it edited, instead of leaving them. See [Failures Before the Release Commit](docs/usage.md#failures-before-the-release-commit).
 
 ### Channel Builds From Patch Branches
 
