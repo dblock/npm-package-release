@@ -72,7 +72,9 @@ When adding tests:
 - Reuse the installed composed-release fixture for provider checks instead of adding full-release runs.
 - Never capture credentials or entire event payloads in execution metadata, and keep failure observers from masking the original exception.
 - Failed editing hooks leave partial files for inspection; do not add rollback or publication retries.
-- Recovery tests reconcile current-checkout operations without reading saved workflow state.
+- Recovery tests reconcile current-checkout operations without reading saved workflow state. Test matching and conflicting reruns, fresh checkouts of the intended release, ambiguous acceptance, and failed pushes.
+- Test hook order and retries, semantic tags (reachable and annotated), reverts, overrides and source binding, and provider initialization failures.
+- Isolate GitHub environments and job summaries in simulations.
 - Self-release fixtures copy the root `npr.config.js` unchanged and release a version different from the source manifest. Compare release documentation with its captured source, not a hardcoded pin, so tests still pass after next-development hooks update pins. A broken SDK archive must fail before publication or tagging.
 - On Unix, the self-release workflow fixture starts without `dist/`, follows `self-release.yml` into the local reusable workflow, and runs its real install, build, prepare, and release commands with a fresh npm cache, catching offline lookup flags leaking into nested installs. Preserve its prepublication upload boundary and identical-archive checks. Real dispatch needs separately authorized setup; see [RELEASING.md](RELEASING.md#trusted-publishing-setup).
 - The `npm-package-release/testing` entry point is public package code, not an import of private fixtures; see [Testing Custom Workflows](docs/testing.md).
@@ -90,4 +92,4 @@ The `Test`, `Lint`, and `Package` workflows stay separate. Test runs through [te
 - Include the co-author trailer that your tool specifies in AI-assisted commits, and disclose AI authorship on behalf of `@dblock` in AI-authored PRs and comments.
 - Use closing issue references instead of closing issues manually.
 
-Release automation may push release and next-development commits directly to `master` after separate release approval. The default-branch ruleset keeps force-push and deletion protections with no bypass actors but has no PR requirement, so any writer could fast-forward `master`; ordinary development still goes through PRs. See [RELEASING.md](RELEASING.md) for publication, and [AGENTS.md](AGENTS.md) for the version policy. Merging, publishing, tags, releases, and credentials each require explicit authorization.
+See [RELEASING.md](RELEASING.md) for publication, including the release automation that pushes to `master`, and [AGENTS.md](AGENTS.md#documentation-and-versions) for the version policy. Merging, publishing, tags, releases, and credentials each require explicit authorization.

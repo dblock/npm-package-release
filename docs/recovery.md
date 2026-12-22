@@ -1,10 +1,15 @@
 # Recovery and Reconciliation
 
-## Current Checkout, Not Saved Workflow State
+## Rerun the Release
 
-To recover from a failed release, rerun the affected operations from the same checkout, configuration, version, and inputs. Each operation reuses matching outputs, creates missing ones, and fails on conflicts. Nothing is restored from saved state or rewound automatically.
+After a failure, rerun from the same checkout with the same configuration, version and inputs. Reruns reuse matching outputs, create missing ones and fail on conflicts, as the [shared recovery rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#recovery-and-reruns) describe. Recovery changes published outputs, so it needs explicit authorization. Before you rerun:
 
-`release.json` in the recovery directory is diagnostic only and never lets an operation skip work. `phase` is the last persisted phase; `activeStep` is the running step, kept on failure alongside `failedStep` and `error`. For example, failed next-development validation keeps `phase: "hosted"`, records `activeStep: "next"`, and marks verification failed without republishing.
+1. Inspect the registry, remote commits and tags, the GitHub Release, and the retained archive, notes, `release.json`, `release.bundle` and any `next.bundle`. Preserve them before they expire.
+2. Confirm the intended checkout and inputs, then rerun only the affected operations.
+
+`release.json` in the artifacts directory is diagnostic only and never lets an operation skip work. `phase` is the last persisted phase, and `activeStep` is the running step, kept on failure with `failedStep` and `error`. For example, failed next-development validation keeps `phase: "hosted"`, records `activeStep: "next"` and marks verification failed without republishing.
+
+## Split a Release
 
 `npr prepare` commits, builds and tests the archive, tags locally, and retains notes and a Git bundle, without publishing or pushing. `npr release` repeats preparation, then publishes:
 
@@ -14,9 +19,11 @@ npm exec --offline -- npr prepare --config npr.config.js --version 1.2.3 --artif
 npm exec --offline -- npr release --config npr.config.js --version 1.2.3 --artifacts /path/to/artifacts
 ```
 
-Builds must be reproducible: a rebuild with different bytes fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless you supply it.
+Builds must be reproducible: a rebuild with different bytes fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless you supply it. Local callers must preserve the artifacts directory themselves.
 
-In GitHub Actions, publication requires a successful `npm-release-prepared-RUN-ATTEMPT` upload of the prepared files (hidden files included). Both interfaces pass its `artifact-id` to `npr release` as `NPR_ARTIFACT_ID`. Before publishing, `npr release` downloads that upload through the GitHub REST API, with the same client and `actions: read` permission as [artifact downloads](usage.md#download-files-built-elsewhere). It checks that the upload belongs to this run and attempt and matches its listed size and SHA-256 digest. Then it checks that the upload holds the retained archives, release notes, and release assets byte for byte. A Git bundle need not rebuild byte for byte, so it is not compared. A custom Actions workflow that runs `npr release` should pass `NPR_ARTIFACT_ID` too. Without it, the upload is not checked, and the log says so. A separate `npm-release-RUN-ATTEMPT` upload keeps later diagnostics, even on failure. Both are retained for 30 days. Local callers must preserve the artifacts directory themselves; a local run or simulated copy does not prove a live upload succeeded.
+## Actions Artifacts
+
+In GitHub Actions, publication requires a successful `npm-release-prepared-RUN-ATTEMPT` upload of the prepared files (hidden files included). Both interfaces pass its `artifact-id` to `npr release` as `NPR_ARTIFACT_ID`. Before publishing, `npr release` downloads that upload through the GitHub REST API, with the same client and `actions: read` permission as [artifact downloads](usage.md#download-files-built-elsewhere). It checks that the upload belongs to this run and attempt and matches its listed size and SHA-256 digest. Then it checks that the upload holds the retained archives, release notes, and release assets byte for byte. A Git bundle need not rebuild byte for byte, so it is not compared. A custom Actions workflow that runs `npr release` should pass `NPR_ARTIFACT_ID` too. Without it, the upload is not checked, and the log says so. A separate `npm-release-RUN-ATTEMPT` upload keeps later diagnostics, even on failure. Both are retained for 30 days. A local run or simulated copy does not prove a live upload succeeded.
 
 Captured inputs and semantic analysis pass between steps only within one invocation; see [Input Transport and Recovery](execution.md#input-transport-and-recovery).
 
@@ -37,7 +44,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 
-A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. A registry visibility timeout is recorded as unverified and never permits republishing.
+A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. If npm visibility times out, the release still completes and records `verification: "unverified"`; run `npr verify` later. It never permits republishing. Authentication, network, metadata, identity, and integrity failures are errors. A visible package does not prove that OIDC trusted publishing is configured. Actions artifacts expire after 30 days, so preserve them first.
 
 `GitHubReleaseHost` uses GitHub's `sha256:` asset digest, or downloads and hashes the asset through the authenticated API when the digest is missing or malformed. Custom `Command` adapters must support `options.output`: write binary stdout to that path (relative to `cwd`), return an empty string, and reject failed commands.
 
@@ -49,17 +56,12 @@ Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, an
 
 ## Recovery Limits
 
-Recovery mutates published outputs, so it needs explicit authorization. Before authorizing another mutation:
+A new dispatch does not resume an old release. It uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery. Never edit checksums or move release tags to hide a mismatch.
 
-1. Inspect registry state, remote commits and tags, hosted outputs, the retained archive, notes, `release.bundle`, and any `next.bundle`. Preserve this evidence before retention expires.
-2. Confirm the intended checkout and inputs, then rerun only the affected operations. A matching publication is reused, never overwritten.
-
-A new dispatch does not resume an old release; it uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output, or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery.
+## Verify
 
 `npr verify --artifacts PATH` checks the retained archives against the recorded release identity without publishing or changing Git history, even after the manifest advances:
 
 - With `registry: false` in `release.json`, it checks the archives and remote tag without a registry lookup.
 - When an archive records a build `commit`, the remote tag must point at that commit.
 - Recorded `floatingTags` must point at this release or a later one in its line.
-
-Never edit checksums or move release tags to hide a mismatch.

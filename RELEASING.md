@@ -49,7 +49,7 @@ A final artifact upload runs even after failure. Both uploads are kept for 30 da
 
 ## Trusted Publishing Setup
 
-Setup was authorized on November 11, 2026. The GitHub environment and default-branch rules were read back through the API, and a maintainer CLI read-back matched the npm fields below. The first OIDC publication, [`0.1.1`](https://www.npmjs.com/package/npm-package-release/v/0.1.1) in [run 43103743175](https://github.com/dblock/npm-package-release/actions/runs/43103743175), validated the publisher: registry metadata identifies it and includes provenance.
+Setup is complete. The first OIDC publication, [`0.1.1`](https://www.npmjs.com/package/npm-package-release/v/0.1.1) in [run 43103743175](https://github.com/dblock/npm-package-release/actions/runs/43103743175), validated the publisher.
 
 | Setting | Configured Value |
 | --- | --- |
@@ -87,7 +87,7 @@ To recover a failed self-release:
 3. Verify without publishing or changing Git with `node bin/npr.js verify --artifacts /absolute/path/to/downloaded-artifacts`.
 4. With explicit recovery authorization, reconstruct the intended checkout and inputs, run `npm ci` and `npm run build`, and rerun only the affected operations.
 
-A matching existing publication is reused; conflicting trees, archives, or refs fail. Nothing imports a downloaded bundle or rewinds development history. See [Recovery and Reconciliation](docs/recovery.md).
+See [Recovery and Reconciliation](docs/recovery.md) for what a rerun reuses and what fails.
 
 ## Manual Publication Alternative
 
@@ -101,27 +101,9 @@ Use this only if automation is unavailable, and only with the authorizations nam
 
 ## First Release
 
-[`0.1.0`](https://www.npmjs.com/package/npm-package-release/v/0.1.0) was published once, by manual approval of an npm stage on November 11, 2026; do not repeat this process. The [`v0.1.0` tag and GitHub Release](https://github.com/dblock/npm-package-release/releases/tag/v0.1.0) point to source commit `86e51cb4a5f1177caa0e9630a335cbe52b5add9f`. Stage `5f66f54b-f3dd-485b-af59-8dace067b438` (tag `bootstrap`) had SHA-1 `02712fde2ef814f7410596cf86d9772176586723` and integrity `sha512-2C8QBLeCCAlOPV/6PjbIfFZBXl0K5baxfu0Swuxo1e0MOH0dAqwOAOZXBwcCjVpK4260cALwl+LZR6Vp8tvXWA==`; the registry and GitHub Release archives match it byte for byte. Its bundled undated changelog and bootstrap documentation were accepted unchanged.
+[`0.1.0`](https://www.npmjs.com/package/npm-package-release/v/0.1.0) was published once, by manual approval of an npm stage; do not repeat this process. Its [tag and GitHub Release](https://github.com/dblock/npm-package-release/releases/tag/v0.1.0) hold the published archive. Lessons that still apply:
 
-For reference, the process authenticated with npm 2FA, staged the retained archive, reviewed and approved the stage, then promoted `latest` from the placeholder:
-
-```sh
-node --version
-npm --version
-npm login --registry=https://registry.npmjs.org
-npm whoami --registry=https://registry.npmjs.org
-bootstrap_dir="$(mktemp -d "${TMPDIR:-/tmp}/npr-bootstrap.XXXXXX")"
-npm pack --json --pack-destination "$bootstrap_dir" > "$bootstrap_dir/pack.json"
-PACKAGE_ARCHIVE="$bootstrap_dir/npm-package-release-0.1.0.tgz" npm run test:package
-npm stage publish /absolute/path/npm-package-release-0.1.0.tgz --tag bootstrap --access public --ignore-scripts --registry=https://registry.npmjs.org
-npm stage list npm-package-release --json --registry=https://registry.npmjs.org
-npm stage view 5f66f54b-f3dd-485b-af59-8dace067b438 --json --registry=https://registry.npmjs.org
-review_dir="$(mktemp -d "${TMPDIR:-/tmp}/npr-stage-review.XXXXXX")"
-(cd "$review_dir" && npm stage download 5f66f54b-f3dd-485b-af59-8dace067b438 --registry=https://registry.npmjs.org)
-npm stage approve 5f66f54b-f3dd-485b-af59-8dace067b438 --registry=https://registry.npmjs.org
-npm view npm-package-release@0.1.0 --json --registry=https://registry.npmjs.org
-npm dist-tag add npm-package-release@0.1.0 latest --registry=https://registry.npmjs.org
-npm view npm-package-release dist-tags --json --registry=https://registry.npmjs.org
-```
-
-Lessons that still apply: a stage's tag is immutable, so approval publishes under that tag and `latest` needs a separate update; a pending stage blocks direct publication of the same version; never stage or approve again after an ambiguous result without inspecting registry state; and do not unpublish placeholders, since [removing all published versions](https://docs.npmjs.com/policies/unpublish/) triggers a 24-hour publication block.
+- A stage's tag is immutable, so approval publishes under that tag and `latest` needs a separate update.
+- A pending stage blocks direct publication of the same version.
+- Never stage or approve again after an ambiguous result without inspecting registry state.
+- Do not unpublish placeholders, since [removing all published versions](https://docs.npmjs.com/policies/unpublish/) triggers a 24-hour publication block.

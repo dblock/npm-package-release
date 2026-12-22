@@ -1,18 +1,20 @@
 # Detailed Usage
 
+Start with [New Project Setup](#new-project-setup). The [releases-as-code design](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md) describes the release order and rules shared with its other libraries.
+
 ## Requirements
 
 - One public root npm package on `registry.npmjs.org`, or several [workspaces](#several-packages) with one version, with a numeric version or a [prerelease](#prerelease-versions), and an optional matching `package-lock.json`.
 - Node.js 22.14+, 24, or 26+, Git, and npm 11.5.1+ for Trusted Publishing. The workflow defaults to Node.js 26 and npm 12.
 - `gh` and `GH_TOKEN` for GitHub Releases, and for the repository rules check on GitHub Actions.
 
-Built-in services do not support alternate registries or independent workspace versions; [custom workflows](workflows.md) can supply their own classes. Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
+Alternate registries and independent workspace versions need [custom workflows](workflows.md). Projects not published to a registry can [release only as a GitHub Release](#releases-without-a-registry), including [JavaScript GitHub Actions](#github-actions-releases).
 
 The CLI is `npr`, installed with this package (not the unrelated npm package named `npr`). Always upgrade the dependency and the pinned workflow or action together.
 
 ## New Project Setup
 
-Run these steps from a checkout of **your package's repository** with Node.js 26 and npm 12. The commands read the package name and version from `package.json`, and `gh` infers the GitHub repository and default branch from the checkout.
+Run these steps in a checkout of **your package's repository** with Node.js 26 and npm 12. The commands read the package name and version from `package.json`, and `gh` infers the GitHub repository and default branch from the checkout.
 
 ### 1. Install and Configure
 
@@ -65,7 +67,7 @@ Merge the workflow and the locked dependency into your default branch.
 
 ### 3. Reserve the Package Name
 
-Skip this step if your package is already published. npm accepts a trusted publisher only for an existing package, so reserve a new name with an empty `0.0.0` placeholder and let the workflow publish your real first version. Keep your checked-in version at an unpublished `0.1.0`.
+Skip this step if your package is already published. npm accepts a trusted publisher only for an existing package, so reserve a new name with an empty `0.0.0` placeholder. Keep your checked-in version at an unpublished `0.1.0`; the workflow publishes it.
 
 ```sh
 npm exec --offline -- npr reserve --dry-run
@@ -108,9 +110,19 @@ npm exec --offline -- npr trust
 
 Use the filename of **your calling workflow**, not the reusable one, and check the saved owner, repository, filename, environment, and direct-publish permission. Do not add an npm token or `NODE_AUTH_TOKEN` to GitHub secrets. A new publisher must publish within [two days](https://docs.npmjs.com/trusted-publishers/), so configure it when you are ready; `npr bootstrap` reserves and trusts in one step.
 
+You can instead use the [npm website](https://www.npmjs.com). Open your package's **Settings → Trusted publishing** and add a **GitHub Actions** publisher:
+
+| Field | Value |
+| --- | --- |
+| Organization or user | Your GitHub owner. |
+| Repository | Your package's repository, not this tool's repository. |
+| Workflow filename | `release.yml`, the caller filename only. |
+| Environment name | `release`. |
+| Allowed actions | Direct `npm publish`, not stage-only. |
+
 #### Restrict the Release Environment
 
-GitHub creates the unprotected `release` environment on the first run, and npm does not check the branch, so a dispatch from any branch can publish. Restricting it to your default branch is optional; it matters only when some writers can push branches but not the default branch. To restrict it and read both settings back:
+GitHub creates the `release` environment unprotected on the first run, and npm does not check the branch, so a dispatch from any branch can publish. Restrict it if some writers can push branches but not the default branch. To restrict it and read both settings back:
 
 ```sh
 repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
@@ -181,11 +193,11 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attes
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
-`--offline` only stops npm from downloading missing tooling, so install the package first; validation and consumer installs still reach the registry.
+`--offline` only stops npm from downloading missing tooling, so install the package first. Validation and consumer installs still reach the registry.
 
 [`SemanticReleaseWorkflow`](semantic.md) uses the same commands and Actions inputs, but picks versions from Conventional Commits and skips next-version preparation unless configured.
 
-Progress goes to standard output; errors, including a failed child command's output, go to standard error with exit status 1. Success, even an [unverified](#recovery) one, exits 0. Read state from `release.json`, not the log:
+Progress goes to standard output. Errors, including a failed command's output, go to standard error with exit status 1. Success, even an [unverified](#recovery) one, exits 0. Read state from `release.json`, not the log:
 
 ```text
 [npr] prepared: example@0.1.0
@@ -258,12 +270,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds). See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
 
-Changelog formats:
-
-- `KeepAChangelog` (default): write notes under `## [Unreleased]`; releases become `## [0.1.0] - YYYY-MM-DD`, and `[Unreleased]: https://github.com/owner/repo/compare/v0.0.1...master` links are updated.
-- `IntrideaChangelog`: write notes under `## 0.1.0 (Next)` with at least one `- Your contribution here.` placeholder; releases become `## 0.1.0 (YYYY/MM/DD)`.
-
-Empty sections fail before publication. See [Changelog Templates](changelogs.md) for prompts and categories. Custom `Changelog.release`/`next` methods receive `cwd` with the version and date data.
+The changelog class selects the format; it is not detected from the file. `KeepAChangelog` (default) reads notes under `## [Unreleased]`. `IntrideaChangelog` reads them under `## 0.1.0 (Next)`, with a `- Your contribution here.` placeholder. See [Changelog Templates](changelogs.md) for headings, prompts, categories and custom classes.
 
 ## Success and Failure Commands
 
@@ -278,7 +285,12 @@ export default new ReleaseWorkflow({
 });
 ```
 
-Each is a program and its arguments, run in the repository root without a shell, with a 120-second limit. Its standard output is logged. `successCommand` runs once after `npr release` completes. `failureCommand` runs once when `npr release` fails, even if only a late step, such as pruning old channel builds, failed after publication. `npr prepare` and `npr preflight` run neither, and neither does a [dry run](#dry-run). The Actions interfaces also run `failureCommand` when preparation fails, or when the upload or attestation before publication fails, with `npr notify-failure`. A failed setup or prerequisite check, or a canceled job, runs nothing.
+Each is a program and its arguments, run in the repository root without a shell, with a 120-second limit. Its standard output is logged.
+
+- `successCommand` runs once after `npr release` completes.
+- `failureCommand` runs once when `npr release` fails, even if only a late step, such as pruning old channel builds, failed after publication.
+- On Actions, `failureCommand` also runs, with `npr notify-failure`, when preparation fails or the upload or attestation before publication fails.
+- `npr prepare`, `npr preflight` and a [dry run](#dry-run) run neither. A failed setup or prerequisite check, or a canceled job, runs nothing.
 
 | Variable | Success | Failure |
 | --- | --- | --- |
@@ -295,7 +307,7 @@ The commands get the environment of `npr`, including `GH_TOKEN` in Actions. The 
 
 ## Several Packages
 
-Release several npm workspaces with one version, one tag, and one GitHub Release by listing their package names:
+Release npm workspaces with one version, one tag and one GitHub Release by listing their package names:
 
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
@@ -305,18 +317,25 @@ export default new ReleaseWorkflow({
 });
 ```
 
-The root `package.json` must be `"private": true`, declare `workspaces`, and have the `name`, `version`, and `repository` of the release. It is never published. Every listed package must be public and have the root version and the root's `repository`, which Trusted Publishing checks in each package. A listed package that depends on another workspace, other than in `devDependencies`, needs that one listed too, and listed packages cannot depend on each other in a cycle. Dependencies on a listed package must be its version, alone or after `^` or `~`. `devDependencies` and unlisted packages may also use `*`, which a published package may not, since it would install the `latest` version instead of the released one. `npr` checks all of this before it changes anything. It finds the workspaces with `npm query`, which lists only installed ones, so run `npm ci` first.
+Requirements, all checked before anything changes:
 
-- Releasing and preparing the next version update the root and the listed packages, every dependency on a listed package, and `package-lock.json`. Other workspaces keep their version.
-- There is one root changelog.
-- Each package is packed, checked for [unexpected files](#package-contents), and installed with the listed packages it needs before anything is published. Every archive is retained, attested, and attached to the GitHub Release.
-- Packages are published in dependency order. npm publication is not atomic: a rerun reuses the packages that the registry has with the same bytes and publishes the rest. A package whose published bytes differ stops the release before anything else is published.
-- Each package needs its own [trusted publisher](#5-configure-trusted-publishing), and `preflight` checks each one. Reserve a new name with `npr bootstrap` in its directory.
-- `workspaces` cannot be combined with `project` or `projects`, and `SemanticReleaseWorkflow` does not support it.
+- The root `package.json` is `"private": true`, declares `workspaces`, and has the release's `name`, `version` and `repository`. It is never published.
+- Every listed package is public and has the root `version` and `repository`, which Trusted Publishing checks in each package.
+- A listed package that depends on another workspace, other than in `devDependencies`, needs that one listed too. Listed packages cannot depend on each other in a cycle.
+- A dependency on a listed package is its version, alone or after `^` or `~`. `devDependencies` and unlisted packages may also use `*`. A published package may not, since it would install `latest` instead of the released version.
+- Run `npm ci` first, because `npr` finds workspaces with `npm query`, which lists only installed ones.
+
+What a release does:
+
+- Updates the version of the root and listed packages, every dependency on a listed package, and `package-lock.json`, also for the next version. Other workspaces keep their version. There is one root changelog.
+- Packs, [checks](#package-contents) and installs each package with the listed packages it needs before publishing anything. Every archive is retained, attested and attached to the GitHub Release.
+- Publishes in dependency order. This is not atomic: a rerun reuses packages the registry has with the same bytes and publishes the rest. A package whose published bytes differ stops the release before anything else is published.
+
+Each package needs its own [trusted publisher](#5-configure-trusted-publishing), and `preflight` checks each one. Reserve a new name with `npr bootstrap` in its directory. `workspaces` cannot be combined with `project` or `projects`, and `SemanticReleaseWorkflow` does not support it.
 
 ## Package Contents
 
-Before tagging or publishing, every file in the npm tarball must match its blob in Git at the release commit, byte for byte. This catches a package that ships files you never committed, or edited after the release commit. Build output, such as TypeScript compiled into an ignored `dist/`, is not in Git, so list it in `generated`:
+Every file in the npm tarball must match Git at the release commit, byte for byte, or the release fails before tagging. List build output that is not in Git, such as an ignored `dist/`, in `generated`:
 
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
@@ -358,7 +377,7 @@ Rules:
 - Files selected by several entries get all their patterns, `versionReferences` first.
 - Never select files under `.github/workflows/`: a workflow's `GITHUB_TOKEN` cannot push them, so the push would fail after publication. Such paths and globs (including `.github/**`, `**/*.yml`, and `**`) are rejected. Read versions at run time instead. Composite `action.yml` files are fine.
 
-Options are checked when the workflow is constructed, and all files are checked before any is written, so errors change nothing. `SemanticReleaseWorkflow` accepts both options; without next-version preparation only the release commit changes.
+A bad option or a pattern that matches nothing changes nothing. `SemanticReleaseWorkflow` accepts both options. Without next-version preparation only the release commit changes.
 
 ## Releases Without a Registry
 
@@ -515,13 +534,19 @@ export default new ReleaseWorkflow({
 | `packageCommand` | Required without `download` | Command run without a shell from the repository root on the release commit, before tagging or publication, with `SOURCE_DATE_EPOCH`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` set. |
 | `artifactCheckCommand` | Required | Command run without a shell from the repository root against the retained copies, before tagging. |
 
-1. After the release commit and any [downloads](#download-files-built-elsewhere), the package command builds the files. Write them to an ignored directory: a command that changes tracked or unignored files fails.
-2. The globs select the files. Symbolic links, two files with the same name, and names that collide with a project archive or the inventory fail. Names may use only letters, digits, `.`, `_`, `+`, and `-`, and may not start or end with a period, because GitHub renames other names.
-3. The files are copied unchanged into `assets/` of the artifacts directory, with an inventory `NAME-VERSION.assets.json` (`@` removed, `/` replaced by `-`) that lists the package name, version, release commit, and each file's name, size, and SHA-256.
-4. The artifact check command checks those copies. In its arguments, `{artifact-directory}` is the absolute path of the copies, `{release-version}` the released version, and `{release-commit}` the release commit; `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` hold the same values. The copies must still match the inventory afterwards.
-5. The GitHub Release gets every file and the inventory, after the project archives. A hosted asset with the same name and SHA-256 is reused; a different one fails without being replaced.
+1. After the release commit and any [downloads](#download-files-built-elsewhere), the package command builds the files. Write them to an ignored directory, because a command that changes tracked or unignored files fails.
+2. The globs select the files. Symbolic links, two files with the same name, and names that collide with a project archive or the inventory fail. Names use only letters, digits, `.`, `_`, `+` and `-`, and do not start or end with a period.
+3. The files are copied unchanged into `assets/` of the artifacts directory, with an inventory `NAME-VERSION.assets.json` (`@` removed, `/` replaced by `-`) that lists the package name, version, release commit, and each file's name, size and SHA-256.
+4. The check command checks those copies. In its arguments, `{artifact-directory}` is their absolute path, `{release-version}` the version and `{release-commit}` the commit. `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION` and `NPR_RELEASE_COMMIT` hold the same values. The copies must still match the inventory afterwards.
+5. The GitHub Release gets every file and the inventory, after the project archives. A hosted asset with the same name and SHA-256 is reused. A different one fails without being replaced.
 
-Assets need a release host. The prepared Actions artifact includes them, and `npr verify` checks the copies against `release.json` and the inventory. `npr release` after `npr prepare`, or a retry from the same artifacts directory, reuses assets retained for the same release commit without running the package command again; the check runs again. Assets retained for another version are rebuilt, and assets of the same version from another commit fail until you remove `assets/`. A retry with a new artifacts directory runs the package command again; if its output differs, for example because it signs files, assets that were already attached fail as conflicts. To recover, retry with the `assets/` directory from the preserved artifacts.
+Assets need a release host. The prepared Actions artifact includes them, and `npr verify` checks the copies against `release.json` and the inventory.
+
+On a retry:
+
+- With the same artifacts directory, assets retained for the same release commit are reused without running the package command. The check runs again.
+- Assets retained for another version are rebuilt. Assets of the same version from another commit fail until you remove `assets/`.
+- With a new artifacts directory, the package command runs again. If its output differs, for example because it signs files, assets already attached fail as conflicts. Retry with the `assets/` directory from the preserved artifacts.
 
 ## Container Images
 
@@ -552,17 +577,18 @@ Here `scripts/save-images.sh` builds one image per platform and writes each with
 | `auth` | `github-token` | `github-token` logs in with `GITHUB_ACTOR` and `GH_TOKEN` or `GITHUB_TOKEN`, and only to `ghcr.io`. `variables`, required for every other registry, reads the two environment variables named below. |
 | `usernameVariable`, `tokenVariable` | None | Variable names for `auth: "variables"`, such as `CONTAINER_USERNAME` and `CONTAINER_TOKEN`. |
 
-Containers are published only when `containers` lists them. They need `assets` and a release host, and a registry and repository may be listed only once. A release that publishes needs both login values: preflight and the check before the tag fail when either is missing, naming the variables. `npr verify` reads anonymously without them. The `github-token` login is sent to `ghcr.io` only (and the HTTPS token realm it names): any other `registry`, including one with a port or a GitHub Enterprise Server's, with `auth` omitted or `github-token` fails when the configuration loads.
+Containers need `assets` and a release host, and a registry and repository may be listed only once. Preflight and the check before the tag fail when a login value is missing, naming the variables. The `github-token` login is sent only to `ghcr.io` (and the HTTPS token realm it names). Any other `registry`, including one with a port or a GitHub Enterprise Server's, fails when the configuration loads unless it uses `auth: "variables"`.
 
-- **Archives.** An asset is a `docker save` or OCI layout tar archive, optionally gzip compressed, that holds exactly one image, of at most 2 GiB. Layers stored with gzip are pushed as they are, uncompressed layers are compressed, and zstd is refused. Symbolic links in an archive are not followed.
-- **Platforms.** All images of one entry form one multi-architecture index with one entry per platform. Two images for the same platform fail.
-- **Tags.** A stable release is tagged `X.Y.Z`, `X.Y`, and `latest`. `X.Y` and `latest` never move to an older version. A published `X.Y.Z` is never replaced: a different digest under it fails, and the same digest is reused.
-- **Prereleases and channel builds.** They take no tags and publish no image. Their assets must still be readable images.
-- **Order.** Before the release tag exists, npr builds the index and fails on a conflicting version tag. After the GitHub Release is created, it publishes each registry in turn, then reads every tag back. A failed registry does not stop the others, and the error names each one that failed. A retry with the same release assets uploads only what a registry lacks. `npr verify` fails for a registry that does not hold the image the release meant to publish.
+The [shared container rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#container-images) apply. In particular:
 
-`npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare digests. A [dry run](#dry-run) builds them, and for a stable version also compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
+- **Archives.** Each asset is a `docker save` or OCI layout tar archive, optionally gzip compressed, with exactly one image of at most 2 GiB. zstd layers are refused. Symbolic links in an archive are not followed.
+- **Platforms.** The images of one entry form one multi-platform index. Two images for one platform fail.
+- **Tags.** A stable release is tagged `X.Y.Z`, `X.Y` and `latest`. A published `X.Y.Z` is never replaced. Prereleases and channel builds publish no image, but their assets must still be readable images.
+- **Failures.** A failed registry does not stop the others, and the error names each one that failed. A retry uploads only what a registry lacks. `npr verify` fails for a registry that does not hold the image the release meant to publish.
 
-The digest of a layer that npr compresses depends on the zlib in Node.js, so retry a failed release with the same Node.js version. A new build of an image usually has another digest, which a registry that already holds the version refuses. So a retry that builds the images again, such as a new Actions attempt, completes only if the build is reproducible. Otherwise, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
+`npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare images. A [dry run](#dry-run) builds them, and for a stable version compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
+
+A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
 ### Publish Containers From Actions
 
@@ -624,15 +650,22 @@ Downloaded files can go into three places:
 - **Release assets.** `assets` selects them like any other file. With `download`, `packageCommand` is optional: without one, `assets` selects the downloaded files as they are; with one, it runs after the downloads, so it can repackage them into another directory or add files it builds.
 - **A `ZipArchive` build directory**, if its build command copies them there from `into`.
 
-Commands must write outside every `into` directory and leave downloaded files unchanged. `npr release` after `npr prepare` checks that the directories still hold exactly what was downloaded, and fails if a command added, changed, or removed a file there.
+Commands must write outside every `into` directory and leave downloaded files unchanged, or `npr release` after `npr prepare` fails.
 
-Before downloading anything, every `into` must be a repository-relative directory that Git ignores, such as `vendor/` listed in `.gitignore`, that does not pass through a file or symbolic link, and that is empty or does not exist yet. Files land under it unchanged. Two downloads that produce the same path fail rather than replace each other, and a ZIP entry that is not a regular file or that leaves its directory is rejected. Path names must be valid on every platform, so `:`, Windows device names such as `CON`, and names that end in a period or space fail. Each artifact, asset, file, and extracted artifact is limited to 1 GiB, all downloaded files together to 4 GiB, and files download one at a time. Artifact ZIPs drop executable permissions, so a package command that repackages binaries sets them again.
+Rules:
 
-GitHub downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`; both Actions interfaces pass `GH_TOKEN`. They check GitHub's size and SHA-256 digest when GitHub provides one. Neither the token nor any other credential reaches signed storage or a `url` download, and redirects must stay on HTTPS. Artifact downloads work only in GitHub Actions and need the `actions: read` permission. Release downloads read the repository from `GITHUB_REPOSITORY` or the `repository` URL in `package.json`.
+- Every `into` is a repository-relative directory that Git ignores, such as `vendor/` in `.gitignore`. It does not pass through a file or symbolic link, and is empty or does not exist yet.
+- Two downloads that produce the same path fail. A ZIP entry that is not a regular file or that leaves its directory is rejected.
+- Path names must be valid on every platform: no `:`, no Windows device names such as `CON`, and no names that end in a period or space.
+- Each artifact, asset, file and extracted artifact is limited to 1 GiB, and all downloads together to 4 GiB. Files download one at a time.
+- Artifact ZIPs drop executable permissions, so a package command that repackages binaries sets them again.
 
-`npr release` after `npr prepare`, or a retry in the same job, finds the files it downloaded for the same release commit and downloads nothing again. A new attempt downloads again. A failed download leaves files that you remove before retrying in the same checkout.
+GitHub downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`; both Actions interfaces pass `GH_TOKEN`. Size and SHA-256 are checked when GitHub provides them. No credential reaches signed storage or a `url` download, and redirects stay on HTTPS. Artifact downloads work only in GitHub Actions and need `actions: read`. Release downloads read the repository from `GITHUB_REPOSITORY` or the `repository` URL in `package.json`.
 
-After a release fails part of the way, re-run only the failed jobs. The new attempt downloads the same artifacts of the run. Re-running all jobs rebuilds them, and rebuilt files that differ from those already published or attached fail as conflicts.
+On retries:
+
+- `npr release` after `npr prepare`, or a retry in the same job, reuses the files downloaded for the same release commit. A new attempt downloads again. After a failed download, remove the leftover files before retrying in the same checkout.
+- After a release fails part of the way, re-run only the failed jobs, so the new attempt downloads the same artifacts. Re-running all jobs rebuilds them, and files that differ from those already published or attached fail as conflicts.
 
 ### Release Files Built by Other Jobs
 
@@ -705,13 +738,13 @@ export default new ReleaseWorkflow({
 });
 ```
 
-- `["major", "minor"]` moves `vX` and `vX.Y`; `["major"]` moves only `vX`. Releasing `1.2.3` with both moves `v1` and `v1.2` to the `v1.2.3` commit (the build commit for `GitHubAction`). `v1.2.3` itself never moves.
-- Tags move after the GitHub Release is created, with a leased push that fails on concurrent changes.
-- Tags never move backwards: releasing `1.0.4` after `1.1.0` moves `v1.0` and leaves `v1` at `1.1.0`. If an existing tag's commit has no release tag in its line, the step fails without changes so you can inspect it.
-- [Prereleases](#prerelease-versions) never move them.
-- `release.json` records the moved tags as `floatingTags`.
+`["major", "minor"]` moves `vX` and `vX.Y`, and `["major"]` only `vX`. Releasing `1.2.3` with both moves `v1` and `v1.2` to the `v1.2.3` commit (the build commit for `GitHubAction`). Rules:
+
+- Tags only move forward. Releasing `1.0.4` after `1.1.0` moves `v1.0` and leaves `v1` at `1.1.0`. [Prereleases](#prerelease-versions) never move them.
+- If a floating tag is on a commit without a release tag of its line, the release fails without changing floating tags, so you can inspect it. This happens after publication, the push and the GitHub Release.
 - No tag ruleset may block updates to `vX` and `vX.Y`.
-- Switching from `["major", "minor"]` to `["major"]` leaves `vX.Y` tags at their last release; tell your users.
+- `release.json` records the moved tags as `floatingTags`.
+- After switching from `["major", "minor"]` to `["major"]`, `vX.Y` tags stay at their last release. Tell your users.
 
 ## Patch Branches
 
@@ -725,17 +758,14 @@ export default new ReleaseWorkflow({
 });
 ```
 
-- Names are exact, not patterns. The list replaces the default, so list the default branch to keep releasing from it.
-- The release runs from the checked-out branch, which must be listed. Any other branch fails before files change.
-- On a listed branch other than the default, the release commit, tag, and next-version commit are pushed to that branch. The default branch is not touched.
-- The checkout is compared with that branch on the remote, and Actions must be dispatched from it.
-- npm moves `latest` to whatever is published last, so a patch to an older line would become what `npm install example` installs. A release from a listed branch other than the default is published with the dist-tag `release-BRANCH` instead, such as `release-1-stable`. Characters npm does not accept in a tag become `-`.
-- Set `distTag` to choose another tag, such as `distTag: "latest-1"`. Use `distTag: "latest"` only when the maintenance branch is the newest released line.
-- The default `GitHubReleaseHost` creates the GitHub Release with `--latest=false`. An explicit `host` is used as given.
-- The default branch publishes stable versions with `latest`.
-- [Floating tags](#floating-tags) still never move backwards: releasing `1.0.4` after `1.1.0` moves `v1.0` only.
-- `SemanticReleaseWorkflow` rejects `branches` and `distTag`; it releases only from the default branch.
-- A [prerelease](#prerelease-versions) from a maintenance branch uses `prereleaseDistTag`, not `release-BRANCH` or `distTag`.
+- Names are exact, not patterns. The list replaces the default, so include the default branch to keep releasing from it.
+- The release runs from the checked-out branch, which must be listed. Actions must be dispatched from it. Any other branch fails before files change.
+- The release commit, tag and next-version commit go to that branch. The default branch is not touched.
+- A branch other than the default publishes with the npm dist-tag `release-BRANCH`, such as `release-1-stable`, instead of `latest`. Characters npm does not accept in a tag become `-`. Its GitHub Release is not marked latest, unless you pass your own `host`.
+- Set `distTag` to use another tag, such as `distTag: "latest-1"`. Use `distTag: "latest"` only when this is the newest released line.
+- A [prerelease](#prerelease-versions) uses `prereleaseDistTag`, not `release-BRANCH` or `distTag`.
+- [Floating tags](#floating-tags) never move backwards.
+- `SemanticReleaseWorkflow` rejects `branches` and `distTag`.
 
 Create the branch from the last release tag of the line and push it. Commit the next patch version and its changelog section there, then dispatch from it:
 
@@ -751,14 +781,15 @@ The workflow file and `npr.config.js` are read from the dispatched branch, so bo
 
 To publish a release candidate, set the version to a SemVer prerelease, such as `1.2.0-rc.1`, in `package.json` or with the `version` input. Build metadata, such as `+build.1`, is rejected.
 
-- npm publishes it with the dist-tag `next`, never `latest`, so `npm install example` keeps installing the last stable release. Install the prerelease with `npm install example@next`. Set `prereleaseDistTag` to use another tag, such as `prereleaseDistTag: "rc"`.
-- The default `GitHubReleaseHost` creates the `v1.2.0-rc.1` GitHub Release with `--prerelease` and `--latest=false`.
-- [Floating tags](#floating-tags) and [`releaseReferences`](#version-references) don't move, and a prerelease from a [maintenance branch](#patch-branches) leaves `release-BRANCH` alone. `versionReferences` follow the prerelease, so their patterns must [capture the suffix](#version-references).
-- An explicit `publisher: new NpmPackage(cwd, run, { tag })` is used as given, but it refuses to publish a prerelease with `latest`.
-- The changelog gets its own `## 1.2.0-rc.1 (YYYY/MM/DD)` or `## [1.2.0-rc.1] - YYYY-MM-DD` section. With `IntrideaChangelog`, write the notes under `## 1.2.0-rc.1 (Next)`.
-- The next development version is the next prerelease, `1.2.0-rc.2`, with a new `## 1.2.0-rc.2 (Next)` or `## [Unreleased]` section.
+The [shared prerelease rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#prereleases) apply. For npm:
 
-For the final release, dispatch with `version: 1.2.0`, or set `package.json` to `1.2.0` first. It publishes `latest`, moves floating tags, and continues with `1.2.1`. With `IntrideaChangelog`, the `1.2.0-rc.2 (Next)` section becomes `1.2.0 (YYYY/MM/DD)`.
+- It publishes with the dist-tag `next`, so `npm install example` keeps installing the last stable release, and `npm install example@next` installs the prerelease. Set `prereleaseDistTag` to use another tag, such as `"rc"`. An explicit `publisher: new NpmPackage(cwd, run, { tag })` is used as given, but refuses `latest`.
+- The default `GitHubReleaseHost` creates the GitHub Release with `--prerelease` and `--latest=false`.
+- [Floating tags](#floating-tags) and [`releaseReferences`](#version-references) don't move. `versionReferences` follow the prerelease, so their patterns must [capture the suffix](#version-references).
+- The changelog gets its own `## 1.2.0-rc.1 (YYYY/MM/DD)` or `## [1.2.0-rc.1] - YYYY-MM-DD` section. With `IntrideaChangelog`, write the notes under `## 1.2.0-rc.1 (Next)`.
+- The next development version is `1.2.0-rc.2`, with a new section.
+
+For the final release, dispatch with `version: 1.2.0`, or set `package.json` to `1.2.0` first. It publishes `latest`, moves floating tags and continues with `1.2.1`. With `IntrideaChangelog`, the `1.2.0-rc.2 (Next)` section becomes `1.2.0 (YYYY/MM/DD)`.
 
 `SemanticReleaseWorkflow` rejects prerelease versions and `prereleaseDistTag`.
 
@@ -784,22 +815,34 @@ export default new ReleaseWorkflow({
 | `destinations` | `["github"]` | Where builds go. `github` creates a GitHub Release with the configured host. `npm` publishes with the configured publisher and the channel name as the dist-tag. |
 | `keep` | All | How many GitHub Releases of the channel to keep. After each build, older ones are deleted with their tags. Needs `github` in `destinations`. |
 
-- Channel names are lowercase letters, digits, and hyphens, starting with a letter. `latest`, the bump keywords `major`, `minor`, `patch`, `premajor`, `preminor`, `prepatch`, and `prerelease`, `release-*` maintenance tags, and names npm reads as a version range are rejected.
-- A version that starts with a letter, other than a `v` and a digit, must name a declared channel. Any other name fails and lists the declared channels. An empty version or one such as `1.2.0` releases as before.
-- The build number is one more than the highest `vBASE-CHANNEL.N` tag on the remote or in the checkout, starting at 1. Other channels, manual prereleases such as `v0.2.0-rc.1`, and stable tags don't count. A channel named like a manual prerelease identifier, such as `rc`, shares its tags, so pick a name you don't use for manual prereleases. `BASE` is the `MAJOR.MINOR.PATCH` of the checked-in version, so `0.2.0-rc.2` builds `0.2.0-next.N`.
-- Nothing is committed back. The release commit holds the version in `package.json`, the lockfile, and `versionReferences`, plus `prepare` hook edits, which still run with the channel version. It is created on a detached HEAD, tagged, and only the tag is pushed. Branches don't move, locally or on the remote, and the checkout is left detached at the build.
-- The changelog is neither released nor reopened, and no next development version is prepared. [Floating tags](#floating-tags) and `releaseReferences` don't move.
-- The notes list the commits since the last stable `vX.Y.Z` tag. With [`GitHubReleaseNotes`](changelogs.md#github-release-notes), GitHub generates them from the last stable tag instead. The annotated tag keeps them for reruns.
-- With `github`, the GitHub Release is marked as a prerelease and not latest. It gets the same [release assets](#release-assets), [downloads](#download-files-built-elsewhere), and [attestations](#build-provenance-attestations) as a release. `ArtifactDownload` reads artifacts of the release run itself, not of the CI run that triggered it.
-- Builds go only to GitHub by default. Add `npm` to `destinations` to also publish them to npm with the channel name as the dist-tag, so `npm install example@next` installs the newest build. They never publish with `latest`, and maintenance dist-tags don't move. A custom `publisher` is used as given. Manual [prereleases](#prerelease-versions) also publish with `next` by default, so a channel named `next` moves that tag back to the newest build; set `prereleaseDistTag` to another tag, such as `rc`, to keep them apart.
-- Channel builds come from the default branch. The checkout may be the branch or a detached commit that the remote default branch contains, such as the one CI tested. Other branches, including listed [patch branches](#patch-branches), are rejected.
-- A rerun for the same source reuses its build: preparation and publication in one job, a rerun attempt, or a new run for the same commit finds the tag built from it. Matching hosted assets are reused, and differing ones fail.
-- The tag is pushed before npm publication, so it claims the build number. If another run pushes the same tag first, the release fails before publishing or creating the GitHub Release. Run it again for the next build number.
-- With `keep`, each build then deletes the GitHub prereleases of its channel beyond the newest `keep`, ordered by version, together with their tags. Only tags on detached commits count as builds. The build just released is never deleted. Other channels, manual prereleases whose tags are on the branch (even ones named like the channel), stable releases, and drafts stay. Retention needs the `contents: write` that creating releases already needs.
-- A deleted build loses its tag and release commit, so it can't be checked out or reconciled against its tag. Its npm version, if any, stays installable: npm never lets a version be reused, so nothing is unpublished.
-- If a deletion fails, the run fails after the build is released. Running it again reuses the build and prunes again.
-- A destination needs its target: `github` fails with `host: null`, and `npm` with `publisher: null`. A channel without `github`, such as `destinations: ["npm"]`, creates no GitHub Release.
+The [shared channel rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#prerelease-channels) apply.
+
+Names and versions:
+
+- Channel names are lowercase letters, digits and hyphens, starting with a letter. `latest`, the bump keywords `major`, `minor`, `patch`, `premajor`, `preminor`, `prepatch` and `prerelease`, `release-*` tags and names npm reads as a version range are rejected.
+- A version that starts with a letter, other than `v` and a digit, must name a declared channel, or the release fails and lists them. An empty version or one such as `1.2.0` releases as usual.
+- The build number is one more than the highest `vBASE-CHANNEL.N` tag on the remote or in the checkout. `BASE` is the `MAJOR.MINOR.PATCH` of the checked-in version, so `0.2.0-rc.2` builds `0.2.0-next.N`. A channel named like a manual prerelease, such as `rc`, shares its tags, so pick a name you don't use for those.
+
+What a build changes:
+
+- The release commit holds the version in `package.json`, the lockfile and `versionReferences`, plus `prepare` hook edits. Only its tag is pushed, and the checkout is left detached there. Branches, the changelog, `releaseReferences` and [floating tags](#floating-tags) don't change.
+- The notes list the commits since the last stable `vX.Y.Z` tag, or come from [`GitHubReleaseNotes`](changelogs.md#github-release-notes).
+- With `github`, the GitHub Release is a prerelease with the same [release assets](#release-assets), [downloads](#download-files-built-elsewhere) and [attestations](#build-provenance-attestations) as a release. `ArtifactDownload` reads artifacts of the release run, not of the CI run that triggered it.
+- Add `npm` to `destinations` to publish to npm with the channel as the dist-tag, never `latest`. A custom `publisher` is used as given. Manual [prereleases](#prerelease-versions) also use `next` by default, so with a channel named `next`, set `prereleaseDistTag` to another tag, such as `rc`.
+- A destination needs its target: `github` fails with `host: null`, and `npm` with `publisher: null`. `destinations: ["npm"]` creates no GitHub Release.
+
+Where and how builds run:
+
+- Builds come from the default branch, or a detached commit that the remote default branch contains, such as the one CI tested. [Patch branches](#patch-branches) are rejected.
+- A rerun for the same commit finds the tag built from it and reuses it. Matching hosted assets are reused, and differing ones fail.
+- The tag is pushed before npm publication and claims the number. If another run pushes it first, the release fails before publishing. Run it again for the next number.
 - `SemanticReleaseWorkflow` rejects `channels` and channel versions.
+
+Retention with `keep`:
+
+- Each build deletes the GitHub prereleases of its channel beyond the newest `keep`, by version, with their tags. Only tags on detached commits count as builds. The new build, other channels, manual prereleases, stable releases and drafts stay.
+- A deleted build can't be checked out or reconciled. Its npm version stays installable, because npm never lets a version be reused.
+- If a deletion fails, the run fails after the build is released. Running it again reuses the build and prunes again.
 
 ### Release After CI
 
@@ -834,11 +877,11 @@ jobs:
 
 Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
 
-- With a nonempty `version`, the reusable workflow also runs for a push, or for a `workflow_run` that succeeded for a push. It runs only for the default branch of the repository itself, and skips failed runs and runs for pull requests, other branches, or forks. It checks out the commit the `workflow_run` tested, or the pushed commit. Only a channel version releases for these events; others still need a manual dispatch.
-- Builds after CI serialize. The reusable workflow queues builds that don't come from a manual dispatch in their own concurrency group, `npm-package-release-OWNER/REPO-CHANNEL`, and the caller's group above does the same. GitHub keeps only the newest pending run of a group, so a burst of pushes builds the newest commit. A manually dispatched channel build shares the release group, so it can race a build after CI. The tag push catches that: the later run fails before publishing, and running it again picks the next number.
-- Each run builds the commit it was given. Rerunning an old CI run, or one from before a stable release, makes a new build of that older commit, such as `0.2.0-next.5` after `0.2.0` shipped. With `npm` in `destinations`, its dist-tag then points at that build until the next one.
-- The job runs in the `release` environment, whose branch restriction allows the default branch. Required reviewers on it would have to approve every build.
-- `contents: write` creates the tags. Add `attestations: write` with `attestations: build-provenance`.
+- With a nonempty `version`, the reusable workflow also runs for a push, or a successful `workflow_run` for a push, on the default branch of the repository itself. It skips failed runs, pull requests, other branches and forks. It checks out the tested or pushed commit. Only channel versions release this way.
+- Builds after CI queue in their own concurrency group, `npm-package-release-OWNER/REPO-CHANNEL`, like the caller's group above. GitHub keeps only the newest pending run, so a burst of pushes builds the newest commit. A manually dispatched channel build shares the release group, so it can race a build after CI. The later tag push fails before publishing; run it again.
+- Rerunning an old CI run, for example from before a stable release, makes a new build of that older commit, and with `npm` in `destinations` moves the dist-tag to it until the next build.
+- Required reviewers on the `release` environment would have to approve every build. The environment's branch restriction must allow the default branch.
+- Add `attestations: write` with `attestations: build-provenance`.
 
 ### Using Pre-Release Builds
 
@@ -856,7 +899,7 @@ gh release download "$tag" --repo owner/example --pattern '*.tgz'
 npm install ./example-*.tgz
 ```
 
-npm never lets a version be reused, so publishing every commit adds a version to the registry each time.
+Publishing every commit to npm adds a permanent version to the registry each time.
 
 ## JavaScript API
 
@@ -892,26 +935,26 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
-Node.js and npm versions must be compatible with your package. The workflow runs only on manual dispatch from a branch, in the `release` environment, and checks out that branch. With a nonempty `version`, it also runs [after CI](#release-after-ci), and releases only a [channel build](#pre-release-channels) there. The CLI then refuses any branch but the default, or one not listed in [`branches`](#patch-branches). It releases only after the prepared artifacts [upload](recovery.md) successfully.
+Node.js and npm versions must be compatible with your package. The workflow runs on manual dispatch from a branch, in the `release` environment, and checks out that branch. It also runs [after CI](#release-after-ci) for channel builds. The CLI refuses any branch but the default, or one listed in [`branches`](#patch-branches). It publishes only after the prepared artifacts [upload](recovery.md) successfully.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 
 ### Release Prerequisites
 
-Both interfaces run `npr preflight` before preparation, so missing permissions fail before any edit, push, or publication. It checks:
+Both interfaces run `npr preflight` before preparation, so missing permissions fail before any edit, push or publication. It checks:
 
-- **Checkout:** the checkout is clean and on the release branch, and the run was dispatched from it. Both interfaces check after setup: the reusable workflow's `npm ci` and optional build, or the caller's steps before the composite action. So a missing `.gitignore` entry, such as for `node_modules/` or a build directory, fails here. The error lists the changed paths and the `.gitignore` lines that would ignore untracked ones.
-- **Trusted Publishing:** with the default npm publisher on GitHub Actions, it exchanges the job's OIDC token at npm as `npm publish` does. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow, and environment. It prints the token's repository, workflow, and environment, which also appear in the error when npm rejects them. The short-lived npm credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this check.
-- **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. Read access does not prove that the login can push.
-- **Attestations:** the `attestations` kinds are valid; an unknown kind, such as a typo, fails before anything is built.
-- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. It sends nothing. A [channel build](#pre-release-channels) checks pushing its tag instead, and skips the branch rules below.
-- **Repository rules:** on GitHub Actions it reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the release branch and the `vVERSION` tag. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check. So do tag rules that restrict creation or require signatures. With [`floatingTags`](#floating-tags), tag rules that restrict creation, updates, or force pushes of `vX` or `vX.Y`, or that require signatures, fail too. Rules the token can bypass are fine. Preflight reads them with `gh` and `GH_TOKEN`, which both Actions interfaces pass.
+- **Checkout:** clean, on a release branch, and the run was dispatched from it. The check runs after setup, such as `npm ci`, so a `node_modules/` or build directory missing from `.gitignore` fails here. The error lists the changed paths and the `.gitignore` lines to add.
+- **Trusted Publishing:** with the default npm publisher on Actions, it exchanges the job's OIDC token at npm. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow and environment, which it prints. The credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this.
+- **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. This does not prove the login can push.
+- **Attestations:** the kinds are valid.
+- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. A [channel build](#pre-release-channels) checks its tag instead and skips the branch rules.
+- **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.
 
-The check cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection needs admin access to read, so it only produces a warning. [Semantic releases](semantic.md) choose the version during preparation, so their preflight skips the release tag rules. Run `npr preflight` locally to check the checkout and your own push access.
+It cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection only produces a warning, because reading it needs admin access. [Semantic releases](semantic.md) skip the release tag rules, because the version is chosen later. Run `npr preflight` locally to check your checkout and push access.
 
 ### Dry Run
 
-Set `dry-run: true` to rehearse a release. The job runs the [prerequisite checks](#release-prerequisites), prepares the release with `npr prepare`, and uploads the prepared artifacts. It runs validation, hooks, and asset builds, and writes the version, changelog, commit, and tag in the job's checkout only, which the runner discards. It never pushes, publishes, attests, or creates a GitHub Release, and `success` hooks don't run. A preparation that fails runs `failure` hooks, as a local `npr prepare` does. Your own validators, hooks, and asset commands run with the job's permissions, including `GH_TOKEN`, so they must not push or publish. It still runs in the `release` environment, so its required reviewers still approve it. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
+Set `dry-run: true` to rehearse a release. It runs the [prerequisite checks](#release-prerequisites), validation, hooks and asset builds, and uploads the prepared artifacts. It never pushes, publishes, attests or creates a GitHub Release, and `success` hooks don't run (a failed preparation runs `failure` hooks). Your hooks and commands run with the job's permissions, including `GH_TOKEN`, so they must not push or publish. Required reviewers of the `release` environment still approve it. To dispatch dry runs, add a boolean input to your caller:
 
 ```yaml
 on:
@@ -933,9 +976,9 @@ Then run `gh workflow run release.yml -f dry-run=true`.
 
 ### Run on a Pinned Runner or Container
 
-By default the release job runs on `ubuntu-latest`. To release on the same environment as your CI, pin the runner label with `runs-on` and run the job in a container image with `container`. npm Trusted Publishing needs a GitHub-hosted runner, such as `ubuntu-24.04` or a larger runner. Pin the image by digest. An empty `container` runs the job on the runner itself.
+To release in the same environment as your CI, set `runs-on` and `container`. npm Trusted Publishing needs a GitHub-hosted runner, such as `ubuntu-24.04`. Pin the image by digest.
 
-A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or later for full history, setting up Node.js needs `tar` and `gzip`, and the prerequisite check and GitHub Releases need `gh`. Install them with `system-setup-command`, JSON argv that runs first in the job, as the container's user, before checkout. It can't call a file from your repository, which isn't checked out yet. It gets no action inputs, no `GH_TOKEN`, and no `ACTIONS_*` runner credentials for the cache, artifacts, or OIDC. Shell syntax needs an explicit shell in argv. For example, on Azure Linux:
+A minimal image may lack tools: Git 2.18 or later, `tar`, `gzip` and `gh`. Install them with [`system-setup-command`](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#setup-commands), a JSON list that runs first, as the container's user, before checkout. It gets no action inputs, `GH_TOKEN` or `ACTIONS_*` credentials, and can't call a file from your repository. Shell syntax needs an explicit shell in the list. For example, on Azure Linux:
 
 ```yaml
     with:
@@ -944,7 +987,7 @@ A minimal image may lack the tools the release needs. Checkout needs Git 2.18 or
       system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "git", "gzip", "tar"]'
 ```
 
-The image must use glibc, because GitHub runs JavaScript actions such as checkout, Node.js setup, and the artifact upload with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. Steps run as the image's user, usually root, so project commands and hooks run as that user too.
+The image must use glibc, because GitHub runs JavaScript actions such as checkout with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the container's starting search path. Project commands and hooks run as the image's user, usually root.
 
 ### Build Provenance Attestations
 
@@ -964,9 +1007,9 @@ jobs:
       attestations: build-provenance
 ```
 
-The reusable workflow doesn't declare permissions of its own, so the job gets the ones your caller grants. `attestations` is a space- or comma-separated list of kinds; `build-provenance` is the only kind now, and preflight rejects unknown ones. Without it, callers need not grant `attestations: write`. Always declare `permissions` in the caller: without them, the job gets the repository's default token permissions.
+The job gets the permissions your caller grants, so always declare them. Without them, it gets the repository's default token permissions. `attestations` is a space- or comma-separated list of kinds, and `build-provenance` is the only one.
 
-After the prepared files upload, [`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets, and the asset inventory. Release notes and Git bundles are not attested. Preparation lists the files and their SHA-256 digests in `attestation-subjects.txt` in the artifacts directory. If the attestation fails, nothing is published, pushed, or hosted. Publication keeps the list that was attested, and it checks the list against the prepublication upload and the files it rebuilt. Files that differ from the attested digests, or a missing attestation ID with `build-provenance` requested, stop the release before publication. The attestation kind, ID, URL, repository, and files go into `release.json` and the job summary. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
+[`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets and the asset inventory. Release notes and Git bundles are not attested. A failed attestation, or files that differ from the attested ones, stop the release before anything is published. The files and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
 
 To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify FILE --repo OWNER/REPO` for each attested file, with the repository from `release.json` or `--repo`:
 
@@ -982,13 +1025,6 @@ For step-based integration, adapt the [composite action example](../examples/act
 
 ## Recovery
 
-Never blindly rerun publication. A failed `publishing` phase may still have been accepted by npm, and a published archive cannot be replaced. First inspect:
+Never blindly rerun publication. A failed `publishing` phase may still have been accepted by npm, and a published version cannot be replaced. Check the run summary, `release.json`, npm, the Git tag and the GitHub Release first, and keep the Actions artifacts, which expire after 30 days.
 
-- `release.json`, the retained archive, notes, `release.bundle`, and `next.bundle` if present.
-- Registry metadata, remote refs, and GitHub Releases.
-
-With explicit authorization, rerun from the intended checkout with the same inputs; each operation reuses matching outputs and fails on conflicts. Never move release tags, overwrite evidence, or change a build to hide a checksum mismatch. `npr verify --artifacts PATH` rechecks without changes.
-
-If npm visibility times out, the release still completes and records `verification: "unverified"`; run `npr verify` later. Authentication, network, metadata, identity, and integrity failures are errors. A visible package does not prove that OIDC trusted publishing is configured. Preserve Actions artifacts before they expire after 30 days.
-
-See [Recovery and Reconciliation](recovery.md) for how each output is reconciled and the limits of recovery.
+See [Recovery and Reconciliation](recovery.md) for how to rerun safely, `npr verify`, and the limits of recovery.
