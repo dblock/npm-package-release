@@ -375,9 +375,9 @@ test("channel builds push the tag before npm publication, and a lost race publis
   assert.deepEqual(raced.calls.publish, []);
 });
 
-test("channel builds come from the default branch and listed branches, each with its own dist-tag", async (t) => {
+test("channel builds come from each listed branch, each with its own dist-tag", async (t) => {
   const fixture = await channelFixture(t);
-  const config = { ...fixture.config, branches: ["1.x"], channels: { next: new Channel({ destinations: ["github", "npm"] }) } };
+  const config = { ...fixture.config, branches: ["master", "1.x"], channels: { next: new Channel({ destinations: ["github", "npm"] }) } };
   await fixture.git("switch", "--quiet", "-c", "1.x");
   await writeFile(join(fixture.cwd, "index.js"), 'export const message = "A real packed consumer"; // patch\n');
   await fixture.git("commit", "--quiet", "-am", "Fix a bug");
@@ -405,8 +405,30 @@ test("channel builds refuse an unlisted branch when branches are listed", async 
   const fixture = await channelFixture(t);
   await fixture.git("switch", "--quiet", "-c", "feature");
   await assert.rejects(release(new ReleaseWorkflow({ ...fixture.config, branches: ["master", "1.x"] }), fixture),
-    /^Error: Channel releases run from the default branch, a listed release branch \(master, 1\.x\), or a detached commit on one\.$/u);
+    /^Error: Channel releases run from a listed release branch \(master, 1\.x\), or a detached commit on one\.$/u);
   assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9"]);
+});
+
+test("channel builds refuse the default branch when the listed branches leave it out", async (t) => {
+  const fixture = await channelFixture(t);
+  const workflow = new ReleaseWorkflow({ ...fixture.config, branches: ["1.x"] });
+  const refused = /^Error: Channel releases run from a listed release branch \(1\.x\), or a detached commit on one\.$/u;
+  await assert.rejects(release(workflow, fixture), refused);
+  await fixture.git("switch", "--quiet", "--detach");
+  await assert.rejects(release(workflow, fixture), refused);
+  assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9"]);
+  assert.deepEqual(fixture.calls.publish, []);
+
+  await fixture.git("switch", "--quiet", "-c", "1.x");
+  await writeFile(join(fixture.cwd, "index.js"), 'export const message = "A real packed consumer"; // patch\n');
+  await fixture.git("commit", "--quiet", "-am", "Fix a bug");
+  await fixture.git("push", "--quiet", "-u", "origin", "1.x");
+  await fixture.git("switch", "--quiet", "--detach");
+  const provider = new GitHubExecutionProvider({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/1.x" });
+  const config = { ...workflow.config, channels: { next: new Channel({ destinations: ["github", "npm"] }) } };
+  const result = await release(new ReleaseWorkflow(config), { ...fixture, provider });
+  assert.equal(result.branch, "1.x");
+  assert.ok(fixture.calls.publish[0].includes("--tag=next-1.x"));
 });
 
 test("a channel with keep deletes its oldest GitHub prereleases with their tags, never the new build or manual ones", async (t) => {
