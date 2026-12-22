@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (Next)
+## 0.8.0 (2026/12/22)
 
 - [#100](https://github.com/dblock/npm-package-release/pull/100): Publish the `docker save` or OCI layout release assets as multi-architecture container images to `ghcr.io` and other registries with `containers: [new ContainerTarget({ registry, repository, images })]`, without a container runtime. The workflow's GitHub token logs in to `ghcr.io` only; other registries take a login from variables. - [@dblock](https://github.com/dblock).
 - [#101](https://github.com/dblock/npm-package-release/pull/101): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
@@ -19,7 +19,6 @@
 - [#117](https://github.com/dblock/npm-package-release/pull/117): Retry GitHub Release creation while GitHub does not see the pushed tag, and let a rerun from the source commit pass the push access check once the release is pushed - [@dblock](https://github.com/dblock).
 - [#118](https://github.com/dblock/npm-package-release/pull/118): Retry the check of the prepublication upload while GitHub does not show it yet, so that a delay does not fail the release before publication - [@dblock](https://github.com/dblock).
 - [#119](https://github.com/dblock/npm-package-release/pull/119): Stop killing `npm test` and `npm run lint` after 120 seconds during a release - [@dblock](https://github.com/dblock).
-- Your contribution here.
 
 ## 0.7.0 (2026/12/19)
 
