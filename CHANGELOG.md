@@ -5,6 +5,7 @@
 - [#100](https://github.com/dblock/npm-package-release/pull/100): Publish the `docker save` or OCI layout release assets as multi-architecture container images to `ghcr.io` and other registries with `containers: [new ContainerImage({ registry, repository, images })]`, without a container runtime. The workflow's GitHub token logs in to `ghcr.io` only; other registries take a login from variables. - [@dblock](https://github.com/dblock).
 - [#101](https://github.com/dblock/npm-package-release/pull/101): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
 - [#103](https://github.com/dblock/npm-package-release/pull/103): The reusable workflow's `dry-run` also prepares the release and uploads its artifacts, so build and packaging errors show up without releasing. It still pushes and publishes nothing - [@dblock](https://github.com/dblock).
+- [#104](https://github.com/dblock/npm-package-release/pull/104): Run a program after a release succeeds or fails with the `successCommand` and `failureCommand` options. It gets the version, tag, and error in `NPR_` variables. The new `npr notify-failure` command lets the Actions interfaces report failures before publication - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)

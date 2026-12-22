@@ -127,6 +127,10 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
    * match Git at the release commit byte for byte; files under `download` directories are always allowed.
    */
   readonly generated?: readonly string[];
+  /** A program and its arguments to run in the repository root after a release succeeds. */
+  readonly successCommand?: readonly string[];
+  /** A program and its arguments to run in the repository root after a release fails. */
+  readonly failureCommand?: readonly string[];
   readonly prepare?: (context: HookContext) => Promise<void>;
   readonly next?: (context: HookContext) => Promise<void>;
 }

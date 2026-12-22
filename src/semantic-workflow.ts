@@ -8,6 +8,7 @@ import { Workflow } from "./workflow.js";
 import { GitHubAction } from "./action.js";
 import { containerOptions } from "./container.js";
 import { prepareRelease, finishRelease } from "./release.js";
+import { callbackOptions, notifyReleaseFailure, releaseWithCallbacks } from "./callbacks.js";
 import { lifecycleOptions } from "./lifecycle.js";
 import { preflight } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
@@ -147,7 +148,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...containerOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...containerOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)
@@ -159,10 +160,15 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
   }
 
   async run(options: ReleaseOptions = {}, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<ReleaseState> {
-    return this.workflow.run(lifecycleOptions(this.config, options), execution, provider);
+    return releaseWithCallbacks(this.config, options, (tracked) => this.workflow.run(tracked, execution, provider));
   }
   async prepare(options: ReleaseOptions = {}): Promise<BuiltRelease> {
     return this.preparation.run(lifecycleOptions(this.config, options, false));
+  }
+
+  /** Run `failureCommand` for a release that failed outside `run`, such as during preparation in Actions. */
+  async notifyFailure(options: ReleaseOptions = {}): Promise<void> {
+    return notifyReleaseFailure(this.config, options);
   }
 
   /** Check release prerequisites without changes; the release tag is unknown until analysis, so tag rules are skipped. */

@@ -6,6 +6,7 @@ import { NpmPackage } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { GitHubAction } from "./action.js";
 import { Workflow } from "./workflow.js";
+import { callbackOptions, notifyReleaseFailure, releaseWithCallbacks } from "./callbacks.js";
 import { lifecycleOptions } from "./lifecycle.js";
 import { preflight as checkPrerequisites } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
@@ -52,7 +53,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config),
+      ...branchOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)
@@ -62,11 +63,16 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
   }
 
   async run(options: ReleaseOptions = {}, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<ReleaseState> {
-    return this.workflow.run(lifecycleOptions(this.config, options), execution, provider);
+    return releaseWithCallbacks(this.config, options, (tracked) => this.workflow.run(tracked, execution, provider));
   }
 
   async prepare(options: ReleaseOptions = {}): Promise<BuiltRelease> {
     return this.preparation.run(lifecycleOptions(this.config, options, false));
+  }
+
+  /** Run `failureCommand` for a release that failed outside `run`, such as during preparation in Actions. */
+  async notifyFailure(options: ReleaseOptions = {}): Promise<void> {
+    return notifyReleaseFailure(this.config, options);
   }
 
   /** Check release prerequisites without editing, committing, tagging, pushing, building, or publishing. */
@@ -97,6 +103,15 @@ export async function preflight(
     throw new Error("Export a workflow instance implementing preflight.");
   }
   return workflow.preflight(options);
+}
+
+export async function notifyFailure(
+  workflow: { notifyFailure(options: ReleaseOptions): Promise<void> }, options: ReleaseOptions = {},
+): Promise<void> {
+  if (!workflowInstance(workflow) || typeof workflow.notifyFailure !== "function") {
+    throw new Error("Export a workflow instance implementing notifyFailure.");
+  }
+  return workflow.notifyFailure(options);
 }
 
 export async function release<Output>(workflow: Step<ReleaseOptions, Output>, options: ReleaseOptions = {}): Promise<Output> {

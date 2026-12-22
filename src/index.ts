@@ -1,7 +1,7 @@
 import metadata from "../package.json" with { type: "json" };
 
 export const version = metadata.version;
-export { release, verify, prepare, preflight } from "./release.js";
+export { release, verify, prepare, preflight, notifyFailure } from "./release.js";
 export type { PreflightOptions, PreflightReport } from "./preflight.js";
 export { releaseChangelog, nextChangelog } from "./changelog.js";
 export type { ChangelogTemplate } from "./changelog.js";

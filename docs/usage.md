@@ -162,6 +162,7 @@ npm exec --offline -- npr release
 npm exec --offline -- npr release --version 1.2.3 --config npr.config.js
 npm exec --offline -- npr prepare --artifacts /path/to/artifacts
 npm exec --offline -- npr preflight --version 1.2.3
+npm exec --offline -- npr notify-failure --artifacts /path/to/artifacts
 npm exec --offline -- npr release --version next
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
 npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attestations build-provenance --repo owner/example
@@ -173,9 +174,10 @@ npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attes
 | `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. A `--version` that names a declared channel, such as `next`, releases a [channel build](#pre-release-channels) instead. Get authorization and configure authentication first. |
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
+| `notify-failure` | Runs [`failureCommand`](#success-and-failure-commands) for a release that failed outside `release`. The Actions interfaces run it for you. |
 | `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `notify-failure` accepts `--config`, `--version`, and `--artifacts`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -241,6 +243,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `prepare` | None | Extra release edits after version and changelog updates. |
 | `validator` | `new HookValidator()` | A `ReleaseValidator`. `HookValidator({ validate, validateArtifact })` adds checks; the default runs `npm test` and `npm run lint` on release and next-version files. |
 | `next` | None | Extra next-version edits. Requires `development`. |
+| `successCommand`, `failureCommand` | None | A program and its arguments, such as `["node", "scripts/notify.js"]`, run after a release succeeds or fails; see [Success and Failure Commands](#success-and-failure-commands). |
 | `verifier` | `RegistryVisibility` | A `RegistryVerifier`. `new RegistryVisibility(publisher, { attempts: 6, delay: 10000 })` sets lookups (at most 60 attempts, delay at most 60000 ms). Omit or `null` when `publisher` is `null`. |
 | `versions` | `NumericPatchVersions` | A `VersionPolicy` selecting the release version. |
 | `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` for the next version; `null` skips the next-version commit (the `SemanticReleaseWorkflow` default). |
@@ -260,6 +263,34 @@ Changelog formats:
 - `IntrideaChangelog`: write notes under `## 0.1.0 (Next)` with at least one `- Your contribution here.` placeholder; releases become `## 0.1.0 (YYYY/MM/DD)`.
 
 Empty sections fail before publication. See [Changelog Templates](changelogs.md) for prompts and categories. Custom `Changelog.release`/`next` methods receive `cwd` with the version and date data.
+
+## Success and Failure Commands
+
+Run a program after a release, for example to notify a team, without writing a [hook](hooks.md):
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  successCommand: ["node", "scripts/notify.js"],
+  failureCommand: ["node", "scripts/notify.js"],
+});
+```
+
+Each is a program and its arguments, run in the repository root without a shell, with a 120-second limit. Its standard output is logged. `successCommand` runs once after `npr release` completes. `failureCommand` runs once when `npr release` fails, even if only a late step, such as pruning old channel builds, failed after publication. `npr prepare` and `npr preflight` run neither, and neither does a [dry run](#dry-run). The Actions interfaces also run `failureCommand` when preparation fails, or when the upload or attestation before publication fails, with `npr notify-failure`. A failed setup or prerequisite check, or a canceled job, runs nothing.
+
+| Variable | Success | Failure |
+| --- | --- | --- |
+| `NPR_STATUS` | `success` | `failure` |
+| `NPR_RELEASE_VERSION` | The released version | The version, or empty when the release failed before it retained one |
+| `NPR_NEXT_VERSION` | The next development version, or empty | The same |
+| `NPR_CHANNEL` | The [channel](#pre-release-channels) of a channel build, or empty | The same |
+| `NPR_TAG` | The release tag | Not set |
+| `NPR_RELEASE_COMMIT` | The release commit | Not set |
+| `NPR_VERIFICATION` | The [verification result](recovery.md), such as `verified` | Not set |
+| `NPR_ERROR` | Not set | The error of the release, cut to 4000 characters. `notify-failure` has only a general message for a failed upload or attestation |
+
+The commands get the environment of `npr`, including `GH_TOKEN` in Actions. The reusable workflow accepts no other secrets for them. When `successCommand` fails, the release is complete, `npr` says so and exits with 1, and a rerun reconciles the release and runs it again. When `failureCommand` fails, `npr` reports it and keeps the error of the release. Both run again on reruns, so make their effects idempotent.
 
 ## Package Contents
 
@@ -815,7 +846,7 @@ await release(workflow, { version: "1.2.3" });
 await verify();
 ```
 
-`release` requires a workflow instance; `release` and `verify` return the retained state (a custom workflow returns its final step's output). Options include `cwd`, `artifacts`, `log`, scoped `env`, and an argument-based async `run` executor, which is trusted code. `releaseChangelog(source, { format, version, date })` returns `{ source, notes }`, and `nextChangelog(source, { format, version, releasedVersion })` returns the next source text. TypeScript declarations are included.
+`notifyFailure(workflow, { artifacts })` does what `npr notify-failure` does. `release` requires a workflow instance; `release` and `verify` return the retained state (a custom workflow returns its final step's output). Options include `cwd`, `artifacts`, `log`, scoped `env`, and an argument-based async `run` executor, which is trusted code. `releaseChangelog(source, { format, version, date })` returns `{ source, notes }`, and `nextChangelog(source, { format, version, releasedVersion })` returns the next source text. TypeScript declarations are included.
 
 ## GitHub Actions
 

@@ -136,8 +136,14 @@ export function lifecycleOptions(config: ReleaseConfig, options: ReleaseOptions,
 export class LifecycleInvocation implements WorkflowObserver {
   private hookFailure?: { readonly error: unknown; readonly details: LifecycleHookFailure };
   private lastStepInput: unknown;
+  private lastRecord: unknown;
   constructor(private readonly hooks: LifecycleHooks, private readonly observer?: WorkflowObserver,
     private readonly notifySuccess = true) {}
+
+  /** The retained state of the last release record a step received or returned, if the release got that far. */
+  get state(): ReleaseState | undefined {
+    return isReleaseContext(this.lastRecord) ? this.lastRecord.state : undefined;
+  }
 
   details(error: unknown): LifecycleHookFailure | undefined {
     return this.hookFailure?.error === error ? this.hookFailure?.details : undefined;
@@ -159,6 +165,7 @@ export class LifecycleInvocation implements WorkflowObserver {
 
   async started(event: StepEvent): Promise<void> {
     this.lastStepInput = event.input;
+    if (isReleaseContext(event.input)) this.lastRecord = event.input;
     if (this.enabled(event)) {
       await this.invoke(event.id, "before", event.input as LifecycleStages[typeof event.id]["before"], event.execution, event.input);
     }
@@ -166,6 +173,7 @@ export class LifecycleInvocation implements WorkflowObserver {
   }
 
   async completed(event: StepEvent & { readonly output: unknown }): Promise<void> {
+    if (isReleaseContext(event.output)) this.lastRecord = event.output;
     if (this.enabled(event)) {
       await this.invoke(event.id, "after", event.output as LifecycleStages[typeof event.id]["after"], event.execution,
         isReleaseContext(event.output) ? event.output : event.input);
