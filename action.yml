@@ -17,6 +17,7 @@ runs:
   using: composite
   steps:
     - name: Check Release Prerequisites
+      id: preflight
       shell: bash
       env:
         NPR_CONFIG: ${{ inputs.config }}
@@ -67,9 +68,9 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Run Failure Command
-      # npr release runs the command itself; this covers preparation and the steps between it and publication.
+      # npr release runs the command itself; this covers preflight, preparation and the steps between it and publication.
       if: >-
-        ${{ failure() && (steps.prepare.outcome == 'failure' ||
+        ${{ failure() && (steps.preflight.outcome == 'failure' || steps.prepare.outcome == 'failure' ||
         (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}
       shell: bash
       env:

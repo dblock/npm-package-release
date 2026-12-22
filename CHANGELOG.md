@@ -11,6 +11,7 @@
 - [#108](https://github.com/dblock/npm-package-release/pull/108): Simplified the documentation and linked the shared releases-as-code design for common behavior - [@dblock](https://github.com/dblock).
 - [#109](https://github.com/dblock/npm-package-release/pull/109): **Breaking:** renamed CLI flags, configuration keys, hook steps, and SDK types to the names shared by the Releases as Code libraries; see [UPGRADING](UPGRADING.md#070-to-080) - [@dblock](https://github.com/dblock).
 - [#110](https://github.com/dblock/npm-package-release/pull/110): **Breaking:** unknown settings fail by name, a version must be higher than the releases on the branch's history, floating tag conflicts fail before publication, and `SOURCE_DATE_EPOCH` is always the time of the source commit. Without a changelog the notes are `Release X.Y.Z.`, and channel builds also come from the branches in `branches` - [@dblock](https://github.com/dblock).
+- [#111](https://github.com/dblock/npm-package-release/pull/111): On Actions, `failureCommand` now also runs when the prerequisite check fails - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)

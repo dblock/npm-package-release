@@ -156,6 +156,7 @@ jobs:
           git config --local user.name "$NPR_GIT_USER_NAME"
           git config --local user.email "$NPR_GIT_USER_EMAIL"
       - name: Check Release Prerequisites
+        id: preflight
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
@@ -192,9 +193,9 @@ jobs:
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$RUNNER_TEMP/npr-release"
       - name: Run Failure Command
-        # npr release runs the command itself; this covers preparation and the steps between it and publication.
+        # npr release runs the command itself; this covers preflight, preparation and the steps between it and publication.
         if: >-
-          ${{ failure() && !inputs.dry-run && (steps.prepare.outcome == 'failure' ||
+          ${{ failure() && !inputs.dry-run && (steps.preflight.outcome == 'failure' || steps.prepare.outcome == 'failure' ||
           (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}

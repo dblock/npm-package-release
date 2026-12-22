@@ -289,8 +289,8 @@ Each is a program and its arguments, run in the repository root without a shell,
 
 - `successCommand` runs once after `npr release` completes.
 - `failureCommand` runs once when `npr release` fails, even if only a late step, such as pruning old channel builds, failed after publication.
-- On Actions, `failureCommand` also runs, with `npr notify-failure`, when preparation fails or the upload or attestation before publication fails.
-- `npr prepare`, `npr preflight` and a [dry run](#dry-run) run neither. A failed setup or prerequisite check, or a canceled job, runs nothing.
+- On Actions, `failureCommand` also runs, with `npr notify-failure`, when the prerequisite check or preparation fails, or the upload or attestation before publication fails.
+- `npr prepare`, `npr preflight` and a [dry run](#dry-run) run neither. A failed setup step, such as installing dependencies, or a canceled job runs nothing.
 
 | Variable | Success | Failure |
 | --- | --- | --- |
@@ -301,7 +301,7 @@ Each is a program and its arguments, run in the repository root without a shell,
 | `NPR_TAG` | The release tag | Not set |
 | `NPR_RELEASE_COMMIT` | The release commit | Not set |
 | `NPR_VERIFICATION` | The [verification result](recovery.md), such as `verified` | Not set |
-| `NPR_ERROR` | Not set | The error of the release, cut to 4000 characters. `notify-failure` has only a general message for a failed upload or attestation |
+| `NPR_ERROR` | Not set | The error of the release, cut to 4000 characters. `notify-failure` has only a general message for a failed prerequisite check, upload or attestation |
 
 The commands get the environment of `npr`, including `GH_TOKEN` in Actions. The reusable workflow accepts no other secrets for them. When `successCommand` fails, the release is complete, `npr` says so and exits with 1, and a rerun reconciles the release and runs it again. When `failureCommand` fails, `npr` reports it and keeps the error of the release. Both run again on reruns, so make their effects idempotent.
 

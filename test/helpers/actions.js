@@ -87,14 +87,15 @@ export async function checkActions(t, archive, files = [
       assert.equal(inputs["git-user-name"].default, "github-actions[bot]");
       assert.equal(inputs["git-user-email"].default, "41898282+github-actions[bot]@users.noreply.github.com");
     }
-    // A failure that npr release cannot see, in preparation or before publication, runs the failure command.
+    // A failure that npr release cannot see, in preflight, preparation or before publication, runs the failure command.
     const notify = steps.find((step) => step.name === "Run Failure Command");
     assert.equal(notify.if.replaceAll(/\s+/gu, " "), "${{ failure() && " + (file === "action.yml" ? "" : "!inputs.dry-run && ") +
-      "(steps.prepare.outcome == 'failure' || (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}");
+      "(steps.preflight.outcome == 'failure' || steps.prepare.outcome == 'failure' || (steps.prepare.outcome == 'success' && steps.publish.outcome == 'skipped')) }}");
     assert.equal(steps[preparation].id, "prepare");
     assert.equal(steps[publicationStep].id, "publish");
     assert.match(notify.run, /^npm exec --offline -- npr notify-failure /u);
     const prerequisites = steps[preparation - 1];
+    assert.equal(prerequisites.id, "preflight");
     assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --release-version "$NPR_VERSION"`);
     assert.equal(prerequisites.if, undefined);
     const fixture = selfRelease ?
