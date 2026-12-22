@@ -36,9 +36,9 @@ The reusable workflow passes the new flags to the installed package. Update the 
 - `SOURCE_DATE_EPOCH` is always the committer time of the source commit. A value you set is ignored.
 - A release that fails before its commit restores the files it edited, instead of leaving them. See [Failures Before the Release Commit](docs/usage.md#failures-before-the-release-commit).
 
-### Channel Builds From Patch Branches
+### Channel Builds and `branches`
 
-Channel builds now also come from the branches in `branches`, which were rejected before. With `npm` in `destinations`, they use the `CHANNEL-BRANCH` dist-tag. To build after CI, pass the same branches in the new `branches` input of the reusable workflow. If you use the composite action, extend the `head_branch` condition as in [Composite Action](docs/usage.md#composite-action).
+Channel builds now also come from the branches in `branches`, which were rejected before. The list replaces the default branch, as for releases: if `branches` leaves out the default branch, builds from it now fail. Add the default branch to the list to keep building from it, or remove it from your `workflow_run` filter, `push` trigger and composite action condition. With `npm` in `destinations`, they use the `CHANNEL-BRANCH` dist-tag. To build after CI, pass the same branches in the new `branches` input of the reusable workflow. If you use the composite action, extend the `head_branch` condition as in [Composite Action](docs/usage.md#composite-action).
 
 ## 0.6.0 to 0.7.0
 

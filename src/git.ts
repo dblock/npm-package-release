@@ -94,14 +94,14 @@ export class Git implements ReleaseRepository {
       .slice(`refs/remotes/${this.remote}/`.length);
     await this.run("check-ref-format", "--branch", this.branch);
     const branch = (await this.run("branch", "--show-current")).trim();
-    // A channel release builds the default branch or a listed one, often a detached commit CI tested; current() checks
-    // the remote branch has it.
+    // A channel release builds a release branch, often a detached commit CI tested; current() checks the remote branch
+    // has it. Listed branches replace the default branch.
     if (this.channel !== undefined && this.branches) {
       this.defaultBranch ??= this.branch;
-      const listed = (name: string) => name === this.defaultBranch || this.branches!.includes(name);
+      const listed = (name: string) => this.branches!.includes(name);
       const source = branch || (this.sourceBranch && listed(this.sourceBranch) ? this.sourceBranch : this.defaultBranch);
       if (!listed(source)) {
-        throw new Error(`Channel releases run from the default branch, a listed release branch (${this.branches.join(", ")}), ` +
+        throw new Error(`Channel releases run from a listed release branch (${this.branches.join(", ")}), ` +
           "or a detached commit on one.");
       }
       this.branch = source;
