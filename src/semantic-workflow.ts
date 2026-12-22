@@ -148,6 +148,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
     if (configuredProjects(config).some((project) => project instanceof GitHubAction)) {
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
+    if (config.workspaces !== undefined) throw new Error("SemanticReleaseWorkflow does not support workspaces.");
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
     });

@@ -10,7 +10,7 @@ import { currentExecutionProvider } from "./execution.js";
 import { Git, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { NumericPatchVersions } from "./services.js";
-import { bindProjects, scopedCommand, sharedManifest } from "./steps.js";
+import { configuredReleaseProjects, scopedCommand, sharedManifest } from "./steps.js";
 import type { Command, Environment, ReleaseConfig, ReleaseOptions } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
@@ -75,7 +75,7 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   // An unknown attestation kind, such as a typo in the attestations input, fails before anything is built.
   const attestations = attestationKinds(env.NPR_ATTESTATIONS);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
-  const manifest = await sharedManifest(bindProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
+  const manifest = await sharedManifest(await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
   const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
   const tag = version === undefined ? undefined : `v${version}`;
@@ -85,7 +85,9 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   else if (publisher === null) report("Skipped npm Trusted Publishing: the release has no registry");
   else if (publisher !== "npm") report("Skipped npm Trusted Publishing: a custom publisher owns its authentication");
   else if (provider.name !== "github") report("Skipped npm Trusted Publishing: not running on GitHub Actions");
-  else report(await trustedPublishing(manifest.name, env, options.fetch ?? fetch, log));
+  else {
+    for (const name of config.workspaces ?? [manifest.name]) report(await trustedPublishing(name, env, options.fetch ?? fetch, log));
+  }
   // A channel release pushes only its tag; a rerun reuses the tag already pushed for its source.
   const target = channel === undefined ? branch : `tag ${tag}`;
   if (channel !== undefined && (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${tag}`])).trim()) {

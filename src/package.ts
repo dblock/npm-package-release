@@ -116,12 +116,12 @@ export class NpmPackage implements PackageProject, PackagePublisher {
     } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 
-  async consumer(archive: string, check: (consumer: string) => Promise<void>) {
+  async consumer(archive: string, check: (consumer: string) => Promise<void>, dependencies: readonly string[] = []) {
     const consumer = await mkdtemp(join(tmpdir(), "npr-consumer-"));
     try {
       await writeFile(join(consumer, "package.json"), JSON.stringify({ private: true, type: "module" }));
       await this.npm(["install", "--engine-strict", "--ignore-scripts", "--no-audit", "--no-fund",
-        "--package-lock=false", archive], { cwd: consumer });
+        "--package-lock=false", ...dependencies, archive], { cwd: consumer });
       await check(consumer);
     } finally {
       await rm(consumer, { recursive: true, force: true });
@@ -131,7 +131,8 @@ export class NpmPackage implements PackageProject, PackagePublisher {
   async intact(directory: string, state: ReleaseIdentity & { readonly artifact: Artifact }) {
     const { filename } = state.artifact;
     if (typeof filename !== "string" || basename(filename) !== filename) throw new Error("Invalid retained archive filename.");
-    const actual = await this.inspect(join(directory, filename), state);
+    const { name = state.name } = state.artifact;
+    const actual = await this.inspect(join(directory, filename), { name, version: state.version });
     if (actual.integrity !== state.artifact.integrity || actual.shasum !== state.artifact.shasum) {
       throw new Error("Retained archive integrity mismatch.");
     }
