@@ -26,7 +26,8 @@ async function retained(directory: string, file: string): Promise<Buffer> {
 /**
  * Downloads the prepublication upload of this run attempt with a `GitHubDownloader`, which lists this run's artifacts
  * through the REST API and checks the run, expiry, size, and digest, then checks that every required file of the upload
- * has the retained bytes. `NPR_ARTIFACT_ID` names the upload step's artifact and must be set.
+ * has the retained bytes. `NPR_ARTIFACT_ID` names the upload step's artifact and must be set. An upload that is not listed
+ * or served yet is tried up to six times, five seconds apart.
  */
 export async function verifyPreservation({ downloader, env, directory, required }: {
   /** A downloader bound to the release context. */
@@ -45,9 +46,20 @@ export async function verifyPreservation({ downloader, env, directory, required 
   }
   const name = preservedArtifactName(run, attempt);
   let bytes: Uint8Array | undefined;
-  // Artifact names are unique within a run, and this name binds the run and the attempt.
-  for await (const artifact of downloader.artifacts((candidate) => candidate === name)) bytes = artifact.bytes;
-  if (!bytes) throw new Error(`This run has no prepublication upload ${name}.`);
+  for (let tries = 1; !bytes; tries++) {
+    let unseen: unknown;
+    try {
+      // Artifact names are unique within a run, and this name binds the run and the attempt.
+      for await (const artifact of downloader.artifacts((candidate) => candidate === name)) bytes = artifact.bytes;
+    } catch (error) {
+      if (!(error as { unseenArtifact?: boolean }).unseenArtifact) throw error;
+      unseen = error;
+    }
+    if (bytes) break;
+    // GitHub can take a moment to see an artifact that was just uploaded.
+    if (tries >= 6) throw unseen ?? new Error(`This run has no prepublication upload ${name}.`);
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 5_000));
+  }
   const files = new Map(zipFiles(name, bytes).filter(({ directory: folder }) => !folder).map((file) => [file.path, file]));
   for (const path of required) {
     const expected = await retained(directory, path);

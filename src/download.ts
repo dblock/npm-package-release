@@ -665,7 +665,14 @@ export class GitHubDownloader implements Downloader {
       selected.push({ id: id as number, name, size: size as number, digest });
     }
     for (const { id, name, size, digest } of selected) {
-      const bytes = await this.get(this.api(`repos/${repository}/actions/artifacts/${id}/zip`), { accept: "application/vnd.github+json", limit: size, authorized: true });
+      let bytes: Buffer;
+      try {
+        bytes = await this.get(this.api(`repos/${repository}/actions/artifacts/${id}/zip`), { accept: "application/vnd.github+json", limit: size, authorized: true });
+      } catch (error) {
+        // GitHub can list an artifact before it serves the ZIP, which the prepublication check waits for.
+        if ((error as ResponseError).status === 404) throw Object.assign(error as Error, { unseenArtifact: true });
+        throw error;
+      }
       if (bytes.length !== size) throw new Error(`Artifact ${name} differs from its listed size.`);
       if (digest !== undefined && digest !== null && digest !== `sha256:${sha256(bytes)}`) throw new Error(`Artifact ${name} differs from its digest.`);
       yield Object.freeze({ name, bytes });
