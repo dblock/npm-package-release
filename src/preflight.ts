@@ -7,7 +7,7 @@ import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
-import { Git, floatingTagNames } from "./git.js";
+import { Git, buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { NumericPatchVersions } from "./services.js";
 import { configuredReleaseProjects, scopedCommand, sharedManifest } from "./steps.js";
@@ -94,10 +94,25 @@ export async function preflight(config: Configuration, options: PreflightOptions
   if (channel !== undefined && (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${tag}`])).trim()) {
     report(`Skipped push access: reusing the pushed tag ${tag} built from this source`);
   } else {
+    const dryRun = (refspec: string) => execute("git", ["push", "--dry-run", "--porcelain", remote, refspec]);
+    const denied = (error: unknown) =>
+      new Error(`Git cannot push to ${target}; grant contents: write. ${(error as Error).message}`, { cause: error });
     try {
-      await execute("git", ["push", "--dry-run", "--porcelain", remote, channel === undefined ? `HEAD:refs/heads/${branch}` : `HEAD:refs/tags/${tag}`]);
+      await dryRun(channel === undefined ? `HEAD:refs/heads/${branch}` : `HEAD:refs/tags/${tag}`);
     } catch (error) {
-      throw new Error(`Git cannot push to ${target}; grant contents: write. ${(error as Error).message}`, { cause: error });
+      // Porcelain output, which names why a ref was rejected, is on the failed command's standard output.
+      const rejected = /\((?:non-fast-forward|fetch first)\)/u.test(`${(error as Error).message}${(error as { stdout?: unknown }).stdout ?? ""}`);
+      const newer = channel === undefined && rejected ? await newerCommits(execute, remote, branch) : [];
+      if (!newer.length) throw denied(error);
+      // Reading tags fetches other refs, so the head of the branch is kept by its ID.
+      const head = newer[0]![0]!;
+      if (!await releasedFromHead(execute, remote, newer, tag)) {
+        throw new Error(`${branch} has moved past the checked-out commit, and no pushed release tag shows that this is a rerun. ` +
+          `If the release is already published, recover it by hand; otherwise start a new run from the latest commit. ${(error as Error).message}`,
+        { cause: error });
+      }
+      // A rerun has nothing new to push from HEAD, so pushing the branch's own head checks access.
+      try { await dryRun(`${head}:refs/heads/${branch}`); } catch (refused) { throw denied(refused); }
     }
     report(`Verified push access to ${target} with git push --dry-run`);
   }
@@ -120,6 +135,43 @@ export async function preflight(config: Configuration, options: PreflightOptions
   if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
   await provider.summary(`\n## npm Release Preflight\n\n${checks.map((line) => `- ${line}.`).join("\n")}\n`);
   return Object.freeze({ branch, ...(tag ? { tag } : {}), checks: Object.freeze(checks) });
+}
+
+/** The commits on the remote branch that HEAD lacks, each followed by its parents; none when the branch can't be read. */
+async function newerCommits(execute: Command, remote: string, branch: string): Promise<string[][]> {
+  try {
+    await execute("git", ["fetch", "--no-tags", remote, `refs/heads/${branch}`]);
+    const commits = (await execute("git", ["rev-list", "--parents", "HEAD..FETCH_HEAD"])).trim();
+    return commits ? commits.split(/\r?\n/u).map((line) => line.trim().split(" ")) : [];
+  } catch { return []; }
+}
+
+/**
+ * Whether a pushed tag shows that HEAD was already released: a release commit on the branch that was made from HEAD, or
+ * the tag of this version on HEAD itself, when the release needed no commit. A GitHub Action tags a build commit made
+ * from the release commit.
+ */
+async function releasedFromHead(execute: Command, remote: string, newer: string[][], tag: string | undefined): Promise<boolean> {
+  const head = (await execute("git", ["rev-parse", "HEAD"])).trim();
+  // A branch that was rewritten without HEAD holds no release made from it.
+  if (!newer.some(([, ...parents]) => parents.includes(head))) return false;
+  const releases: [commit: string, tag: string][] = tag ? [[head, tag]] : [];
+  for (const [commit, ...parents] of newer) {
+    if (!parents.includes(head)) continue;
+    const subject = (await execute("git", ["log", "-1", "--format=%s", commit!])).trim();
+    if (subject.startsWith("Prepare release ")) releases.push([commit!, `v${subject.slice("Prepare release ".length)}`]);
+  }
+  for (const [commit, name] of releases) {
+    // The peeled line of an annotated tag, which names its commit, sorts last.
+    const tagged = (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${name}`, `refs/tags/${name}^{}`]))
+      .trim().split(/\r?\n/u).at(-1)!.split("\t")[0];
+    if (!tagged) continue;
+    if (tagged === commit) return true;
+    await execute("git", ["fetch", "--no-tags", remote, `refs/tags/${name}`]);
+    const [parents, subject] = (await execute("git", ["show", "-s", "--format=%P%n%s", "FETCH_HEAD^{commit}"])).split("\n");
+    if (parents!.trim() === commit && subject!.trim() === buildCommitMessage(name.slice(1))) return true;
+  }
+  return false;
 }
 
 async function response(result: Response): Promise<Record<string, unknown>> {

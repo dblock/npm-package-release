@@ -214,15 +214,24 @@ export class GitHubReleaseHost implements ReleaseHost {
     };
     const existing = await inspect();
     if (existing === true) return;
-    try {
-      await this.run("gh", existing === null
-        ? ["release", "create", `v${release.version}`, archive, "--repo", this.repository,
-          "--verify-tag", "--title", release.version, "--notes-file", notes,
-          ...(prerelease ? ["--prerelease", "--latest=false"] : this.latest === undefined ? [] : [`--latest=${this.latest}`])]
-        : ["release", "upload", `v${release.version}`, archive, "--repo", this.repository]);
-    } catch (error) {
-      if (await inspect() === true) return;
-      throw error;
+    const args = existing === null
+      ? ["release", "create", `v${release.version}`, archive, "--repo", this.repository,
+        "--verify-tag", "--title", release.version, "--notes-file", notes,
+        ...(prerelease ? ["--prerelease", "--latest=false"] : this.latest === undefined ? [] : [`--latest=${this.latest}`])]
+      : ["release", "upload", `v${release.version}`, archive, "--repo", this.repository];
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.run("gh", args);
+        break;
+      } catch (error) {
+        // GitHub can take a moment to see a tag that was just pushed; --verify-tag then fails before creating anything.
+        if (attempt < 6 && String((error as Error).message).includes("aborting due to --verify-tag flag")) {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 5_000));
+          continue;
+        }
+        if (await inspect() === true) return;
+        throw error;
+      }
     }
     if (await inspect() !== true) throw new Error("Hosted release output could not be verified.");
   }

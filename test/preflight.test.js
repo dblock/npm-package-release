@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { preflight, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
+import { preflight, release, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
+import { actionProject, actionWorkflow } from "./helpers/action.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
 const repository = "repos/npr-test/example";
@@ -209,6 +210,98 @@ test("preflight fails before contacting npm when the checkout or push access is 
   await assert.rejects(preflight({}, denied.options), /Export a workflow instance implementing preflight\./u);
 });
 
+for (const [name, settings] of [["a release commit", {}], ["a release tagged on its source", { changelog: null }]]) {
+  test(`preflight accepts a rerun from the source commit after ${name} is pushed`, async (t) => {
+    const fixture = await releaseFixture(t);
+    const workflow = new ReleaseWorkflow({ ...fixture.config, ...settings });
+    const source = await fixture.commit();
+    const first = await release(workflow, fixture);
+    const pushed = await fixture.git("ls-remote", "origin", "refs/heads/master");
+    await fixture.git("reset", "--quiet", "--hard", source);
+    const report = await preflight(workflow, { cwd: fixture.cwd, run: fixture.run, env: fixture.env, log: () => {} });
+    assert.ok(report.checks.includes("Verified push access to master with git push --dry-run"));
+    assert.equal(await fixture.git("ls-remote", "origin", "refs/heads/master"), pushed);
+    await rm(fixture.artifactDirectory, { recursive: true });
+    const again = await release(workflow, fixture);
+    assert.equal(again.releaseCommit, first.releaseCommit);
+    assert.equal(fixture.events.filter((event) => event === "npm publish").length, 1);
+  });
+}
+
+for (const [name, config] of [["a release commit", {}], ["only a build commit", { changelog: null }]]) {
+  test(`preflight accepts a rerun from the source commit of a GitHub Action release with ${name}`, async (t) => {
+    const project = await actionProject(t);
+    const { workflow } = actionWorkflow(project, { config });
+    const source = (await project.git("rev-parse", "HEAD")).trim();
+    await release(workflow, project.options);
+    await project.git("reset", "--quiet", "--hard", source);
+    // A new runner may lack the build commit, which only the tag reaches.
+    await project.git("tag", "--delete", "v1.0.0");
+    await project.git("reflog", "expire", "--expire=now", "--all");
+    await project.git("gc", "--quiet", "--prune=now");
+    const report = await preflight(workflow, { ...project.options, log: () => {} });
+    assert.ok(report.checks.includes("Verified push access to main with git push --dry-run"));
+  });
+}
+
+test("preflight accepts a rerun from the source commit of a semantic release", async (t) => {
+  const fixture = await releaseFixture(t);
+  await fixture.git("commit", "--quiet", "--allow-empty", "-m", "feat: add a feature");
+  await fixture.git("push", "--quiet", "origin", "master");
+  const workflow = new SemanticReleaseWorkflow({ verifier: fixture.config.verifier, validator: fixture.config.validator });
+  const source = await fixture.commit();
+  await release(workflow, fixture);
+  await fixture.git("reset", "--quiet", "--hard", source);
+  const report = await workflow.preflight({ cwd: fixture.cwd, run: fixture.run, env: fixture.env, log: () => {} });
+  assert.ok(report.checks.includes("Verified push access to master with git push --dry-run"));
+});
+
+test("preflight checks access on a rerun by pushing the head of the branch, whatever version the checkout names", async (t) => {
+  const fixture = await releaseFixture(t);
+  const workflow = new ReleaseWorkflow(fixture.config);
+  const source = await fixture.commit();
+  await release(workflow, fixture);
+  await fixture.git("reset", "--quiet", "--hard", source);
+  const pushed = [];
+  let denied = false;
+  const run = async (program, args, options) => {
+    if (program === "git" && args[0] === "push") {
+      pushed.push(args.at(-1));
+      if (denied && !args.at(-1).startsWith("HEAD:")) throw new Error("remote: Permission denied");
+    }
+    return fixture.run(program, args, options);
+  };
+  const options = { cwd: fixture.cwd, run, env: fixture.env, log: () => {}, version: "0.5.0" };
+  await preflight(workflow, options);
+  const head = (await fixture.git("rev-parse", "origin/master")).trim();
+  assert.deepEqual(pushed, ["HEAD:refs/heads/master", `${head}:refs/heads/master`]);
+  denied = true;
+  await assert.rejects(preflight(workflow, options), /^Error: Git cannot push to master; grant contents: write\. remote: Permission denied$/u);
+});
+
+test("preflight says that the branch moved, without blaming the token, unless a release was made from HEAD", async (t) => {
+  const fixture = await releaseFixture(t);
+  const workflow = new ReleaseWorkflow(fixture.config);
+  const options = { cwd: fixture.cwd, run: fixture.run, env: fixture.env, log: () => {} };
+  const moved = /^Error: master has moved past the checked-out commit, and no pushed release tag shows that this is a rerun\./u;
+  const source = await fixture.commit();
+  await writeFile(join(fixture.cwd, "index.js"), "export const message = 1;\n");
+  await fixture.git("commit", "--quiet", "-am", "Another change");
+  await fixture.git("push", "--quiet", "origin", "master");
+  await fixture.git("reset", "--quiet", "--hard", source);
+  await assert.rejects(preflight(workflow, options), moved);
+  // A tag on a later commit, which was not made from HEAD, or on a commit that is not a release, changes nothing.
+  await fixture.git("tag", "v9.0.0", "origin/master");
+  await fixture.git("push", "--quiet", "origin", "v9.0.0");
+  await assert.rejects(preflight(workflow, options), moved);
+  // A push that fails for another reason is a permissions problem, although the branch also moved.
+  const run = async (program, args, runOptions) => {
+    if (program === "git" && args[0] === "push") throw new Error("remote: Permission denied");
+    return fixture.run(program, args, runOptions);
+  };
+  await assert.rejects(preflight(workflow, { ...options, run }), /grant contents: write\. remote: Permission denied$/u);
+});
+
 test("preflight reports the requested attestation kinds and rejects unknown ones before anything is built", async (t) => {
   const fixture = await releaseFixture(t);
   const options = (kinds) => ({ cwd: fixture.cwd, run: fixture.run, env: { ...fixture.env, NPR_ATTESTATIONS: kinds }, log: () => {} });
@@ -216,4 +309,46 @@ test("preflight reports the requested attestation kinds and rejects unknown ones
   assert.equal(report.checks[1], "Verified attestation kinds: build-provenance");
   await assert.rejects(preflight(new ReleaseWorkflow(fixture.config), options("build-provenance, true")),
     /^Error: Unknown attestation kind "true"; expected build-provenance\.$/u);
+});
+
+test("preflight refuses a rerun unless the pushed tags prove that HEAD was released", async (t) => {
+  const fixture = await releaseFixture(t);
+  const workflow = new ReleaseWorkflow(fixture.config);
+  const options = { cwd: fixture.cwd, run: fixture.run, env: fixture.env, log: () => {} };
+  const commit = (subject) => fixture.git("commit", "--quiet", "--allow-empty", "-m", subject);
+  const publish = () => fixture.git("push", "--quiet", "--force", "--tags", "origin", "HEAD:master");
+  const source = await fixture.commit();
+  const refused = async () => {
+    await fixture.git("reset", "--quiet", "--hard", source);
+    await assert.rejects(preflight(workflow, options), /master has moved past the checked-out commit/u);
+  };
+  // A release made from a later commit.
+  await commit("Add a feature");
+  await commit("Prepare release 0.5.0");
+  await fixture.git("tag", "v0.5.0");
+  await publish();
+  await refused();
+  // A release commit made from HEAD, whose tag names another commit.
+  await commit("Prepare release 0.6.0");
+  await publish();
+  await commit("Elsewhere");
+  await fixture.git("tag", "v0.6.0");
+  await fixture.git("push", "--quiet", "origin", "v0.6.0");
+  await refused();
+  // A build commit that was not made from the release commit.
+  await commit("Prepare release 0.7.0");
+  await publish();
+  await commit("Unrelated");
+  await commit("Build release 0.7.0");
+  await fixture.git("tag", "v0.7.0");
+  await fixture.git("push", "--quiet", "origin", "v0.7.0");
+  await refused();
+  // The tag of this version on HEAD, after the branch was rewritten without HEAD.
+  await fixture.git("tag", "v0.1.0");
+  await fixture.git("push", "--quiet", "origin", "v0.1.0");
+  await fixture.git("checkout", "--quiet", "--orphan", "rewritten");
+  await commit("Rewrite history");
+  await publish();
+  await fixture.git("checkout", "--quiet", "master");
+  await refused();
 });
