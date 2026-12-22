@@ -8,7 +8,7 @@ import test from "node:test";
 import { inspect } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
-  ContainerImage, OciContainerPublisher, RegistryClient, RegistryCredentials, ReleaseAssets, ReleaseWorkflow,
+  ContainerTarget, OciContainerPublisher, RegistryClient, RegistryCredentials, ReleaseAssets, ReleaseWorkflow,
 } from "../dist/index.js";
 import { containerIndex, readContainerArchive, tarFiles } from "../dist/container-archive.js";
 import { containerTags } from "../dist/container.js";
@@ -22,7 +22,7 @@ async function directory(t) {
   return path;
 }
 
-const image = (options = {}) => new ContainerImage({ registry: "ghcr.io", repository: "owner/widget", images: ["*.tar"], ...options });
+const image = (options = {}) => new ContainerTarget({ registry: "ghcr.io", repository: "owner/widget", images: ["*.tar"], ...options });
 
 /** A release whose assets are one image per architecture, written into a fresh directory. */
 async function release(t, { version = "1.2.3", architectures = ["amd64", "arm64"], containers = [image()], ...options } = {}) {
@@ -359,7 +359,7 @@ test("verification fails on a moved tag, tolerates newer releases, and limits lo
   const closed = fakeRegistry({ host: "registry.test", auth: login });
   const lines = [];
   // Without configuration, the GitHub token is not sent to a registry named by release.json.
-  assert.equal(await publisher(closed).verify([{ ...published, registry: "registry.test" }], { version: "1.2.3", env: input.env, log: (line) => lines.push(line) }), "unverified");
+  assert.equal(await publisher(closed).verify([{ ...published, registry: "registry.test" }], { version: "1.2.3", env: input.env, log: (line) => lines.push(line) }), "not-visible");
   assert.ok(closed.requests.every(({ authorization }) => authorization === null));
   assert.deepEqual(lines, ["[npr] could not verify container registry.test/owner/widget without its credentials"]);
   const ghcr = fakeRegistry({ host: "ghcr.io", auth: { ...login, scheme: "basic" } });
@@ -389,18 +389,18 @@ test("the GitHub token login is accepted for ghcr.io only", () => {
   const options = { repository: "owner/name", images: ["*.tar"] };
   for (const registry of ["registry.test", "ghrc.io", "ghcr.io.example.com", "example.ghcr.io", "ghcr.io:443", "containers.github.example.com"]) {
     for (const auth of [undefined, "github-token"]) {
-      assert.throws(() => new ContainerImage({ ...options, registry, auth }),
-        { message: `ContainerImage registry ${registry} can't use auth: "github-token", which sends the GitHub token to ghcr.io only; use auth: "variables".` });
+      assert.throws(() => new ContainerTarget({ ...options, registry, auth }),
+        { message: `ContainerTarget registry ${registry} can't use auth: "github-token", which sends the GitHub token to ghcr.io only; use auth: "variables".` });
     }
-    assert.ok(new ContainerImage({ ...options, registry, auth: "variables", usernameVariable: "USER_NAME", tokenVariable: "USER_TOKEN" }));
+    assert.ok(new ContainerTarget({ ...options, registry, auth: "variables", usernameVariable: "USER_NAME", tokenVariable: "USER_TOKEN" }));
   }
-  for (const registry of ["ghcr.io", "GHCR.io"]) assert.equal(new ContainerImage({ ...options, registry }).auth, "github-token");
+  for (const registry of ["ghcr.io", "GHCR.io"]) assert.equal(new ContainerTarget({ ...options, registry }).auth, "github-token");
 });
 
 test("container configuration is validated", () => {
   const options = { registry: "ghcr.io", repository: "owner/name", images: ["*.tar"] };
   for (const [change, error] of [
-    [{ extra: 1 }, /Unsupported ContainerImage option: extra\./u],
+    [{ extra: 1 }, /Unsupported ContainerTarget option: extra\./u],
     [{ registry: "https://ghcr.io" }, /registry must be a host name/u],
     [{ registry: "user@ghcr.io" }, /registry must be a host name/u],
     [{ registry: "ghcr.io:99999" }, /registry must be a host name/u],
@@ -411,15 +411,15 @@ test("container configuration is validated", () => {
     [{ auth: "password" }, /auth must be/u],
     [{ tokenVariable: "TOKEN" }, /require auth: "variables"\./u],
     [{ auth: "variables", tokenVariable: "TOKEN" }, /requires usernameVariable and tokenVariable\./u],
-  ]) assert.throws(() => new ContainerImage({ ...options, ...change }), error);
+  ]) assert.throws(() => new ContainerTarget({ ...options, ...change }), error);
   const assets = new ReleaseAssets({ files: ["dist/*.tar"], packageCommand: ["make"], artifactCheckCommand: ["check"] });
-  const containers = [new ContainerImage(options)];
+  const containers = [new ContainerTarget(options)];
   for (const [config, error] of [
     [{ containers }, /Containers are built from release assets; configure assets\./u],
     [{ containers, assets, host: null }, /omit host: null|host: null/u],
-    [{ containers: [], assets }, /containers must list ContainerImage instances\./u],
-    [{ containers: [options], assets }, /containers must list ContainerImage instances\./u],
-    [{ containers: [...containers, new ContainerImage({ ...options, registry: "GHCR.io" })], assets }, /listed twice\./u],
+    [{ containers: [], assets }, /containers must list ContainerTarget instances\./u],
+    [{ containers: [options], assets }, /containers must list ContainerTarget instances\./u],
+    [{ containers: [...containers, new ContainerTarget({ ...options, registry: "GHCR.io" })], assets }, /listed twice\./u],
   ]) assert.throws(() => new ReleaseWorkflow(config), error);
   assert.ok(new ReleaseWorkflow({ containers, assets }));
 });

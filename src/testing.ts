@@ -74,7 +74,7 @@ async function retain(path: string, bytes: Buffer, failure?: string): Promise<vo
   }
 }
 
-export class TestPublisher implements PackagePublisher {
+export class SimulatedRegistry implements PackagePublisher {
   private readonly failure?: string;
   constructor(readonly directory: string, { failure }: { readonly failure?: string } = {}) { this.failure = failure; }
 
@@ -97,14 +97,14 @@ export class TestPublisher implements PackagePublisher {
 }
 
 /** A `GitHubDownloader` that also allows plain HTTP to loopback addresses, for a local test server. */
-export class TestGitHubDownloader extends GitHubDownloader {
+export class SimulatedGitHubDownloader extends GitHubDownloader {
   constructor(options: GitHubDownloaderOptions = {}) {
     super(options, LOOPBACK);
   }
 }
 
 /**
- * A copy of a configuration whose downloads and prepublication check use `downloader`, such as a `TestGitHubDownloader`
+ * A copy of a configuration whose downloads and prepublication check use `downloader`, such as a `SimulatedGitHubDownloader`
  * for a local server, instead of GitHub. There is no configuration key for it; releases always download from GitHub.
  */
 export function withDownloader<Config extends object>(config: Config, downloader: Downloader): Config {
@@ -115,7 +115,7 @@ export function withDownloader<Config extends object>(config: Config, downloader
   return { ...config, [TEST_DOWNLOADER]: downloader };
 }
 
-export class TestReleaseHost implements ReleaseHost {
+export class SimulatedReleaseHost implements ReleaseHost {
   private readonly failure?: string;
   constructor(readonly directory: string, { failure }: { readonly failure?: string } = {}) { this.failure = failure; }
 
@@ -197,43 +197,43 @@ const ownership = Symbol("release-test-project");
 
 export class ReleaseTestProject {
   readonly #directory: string;
-  readonly branch: string;
+  readonly defaultBranch: string;
   readonly environment: Environment;
-  readonly publisher: TestPublisher;
-  readonly host: TestReleaseHost;
+  readonly publisher: SimulatedRegistry;
+  readonly host: SimulatedReleaseHost;
   readonly provider: LocalExecutionProvider;
   readonly options: ReleaseOptions;
-  readonly services: Readonly<{ publisher: TestPublisher; host: TestReleaseHost; provider: LocalExecutionProvider }>;
+  readonly services: Readonly<{ publisher: SimulatedRegistry; host: SimulatedReleaseHost; provider: LocalExecutionProvider }>;
 
-  private constructor(directory: string, token: symbol, branch = "master") {
+  private constructor(directory: string, token: symbol, defaultBranch = "master") {
     if (token !== ownership) throw new Error("Use ReleaseTestProject.create() for an owned temporary project.");
     this.#directory = directory;
-    this.branch = branch;
+    this.defaultBranch = defaultBranch;
     this.environment = isolatedEnvironment(join(directory, "home"));
-    this.publisher = new TestPublisher(join(directory, "registry"));
-    this.host = new TestReleaseHost(join(directory, "hosting"));
+    this.publisher = new SimulatedRegistry(join(directory, "registry"));
+    this.host = new SimulatedReleaseHost(join(directory, "hosting"));
     this.provider = new LocalExecutionProvider(this.environment);
     this.services = Object.freeze({ publisher: this.publisher, host: this.host, provider: this.provider });
     this.options = Object.freeze({
-      cwd: this.cwd, artifacts: this.artifacts, env: this.environment, run: this.run, log: () => {},
+      cwd: this.cwd, artifactDirectory: this.artifactDirectory, env: this.environment, run: this.run, log: () => {},
     });
   }
 
   get directory(): string { return this.#directory; }
   get cwd(): string { return join(this.#directory, "checkout"); }
   get remote(): string { return join(this.#directory, "remote.git"); }
-  get artifacts(): string { return join(this.#directory, "artifacts"); }
+  get artifactDirectory(): string { return join(this.#directory, "artifacts"); }
 
-  static async create({ branch = "master" }: { readonly branch?: string } = {}): Promise<ReleaseTestProject> {
-    if (typeof branch !== "string" || !branch.trim() || branch.startsWith("-")) throw new Error("Invalid test default branch.");
-    const project = new ReleaseTestProject(await mkdtemp(join(tmpdir(), "npr-project-")), ownership, branch);
+  static async create({ defaultBranch = "master" }: { readonly defaultBranch?: string } = {}): Promise<ReleaseTestProject> {
+    if (typeof defaultBranch !== "string" || !defaultBranch.trim() || defaultBranch.startsWith("-")) throw new Error("Invalid test default branch.");
+    const project = new ReleaseTestProject(await mkdtemp(join(tmpdir(), "npr-project-")), ownership, defaultBranch);
     try {
       await mkdir(project.cwd);
       await mkdir(join(project.directory, "home"));
       await writeFile(join(project.directory, "home", "gitconfig"), "");
-      await project.git("check-ref-format", "--branch", branch);
-      await project.run("git", ["init", "--bare", `--initial-branch=${branch}`, project.remote]);
-      await project.git("init", "-b", branch);
+      await project.git("check-ref-format", "--branch", defaultBranch);
+      await project.run("git", ["init", "--bare", `--initial-branch=${defaultBranch}`, project.remote]);
+      await project.git("init", "-b", defaultBranch);
       await project.git("config", "user.name", "Release Fixture");
       await project.git("config", "user.email", "release-fixture@example.test");
       await project.git("config", "commit.gpgsign", "false");
@@ -293,8 +293,8 @@ export class ReleaseTestProject {
   async commit(message = "Prepare release fixture"): Promise<void> {
     await this.git("add", "--all", "--", ".");
     await this.git("commit", "-m", message);
-    await this.git("push", "-u", "origin", this.branch);
-    await this.git("remote", "set-head", "origin", this.branch);
+    await this.git("push", "-u", "origin", this.defaultBranch);
+    await this.git("remote", "set-head", "origin", this.defaultBranch);
   }
 
   async remoteFile(ref: string, path: string): Promise<string> {

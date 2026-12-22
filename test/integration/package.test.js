@@ -105,8 +105,8 @@ test("the actual tarball installs with strict engines and exposes its API and CL
   const typed = join(consumer, "consumer.ts");
   await writeFile(typed, `
 import { Workflow, InitializeRelease, PrepareRelease, PublishArtifact, LocalExecutionProvider, ReleaseWorkflow, prepare, release, SemanticReleaseWorkflow, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, ArtifactDownload, ReleaseAssetDownload, UrlDownload, Download } from "npm-package-release";
-import type { Step, ReleaseOptions, PreparedRelease, ExecutionContext, LifecycleHook, LifecycleContext, DownloadWriter } from "npm-package-release";
-import { ReleaseTestProject, TestPublisher, TestReleaseHost } from "npm-package-release/testing";
+import type { Step, ReleaseOptions, PreparedRelease, ExecutionContext, LifecycleHook, ReleaseHookContext, DownloadWriter } from "npm-package-release";
+import { ReleaseTestProject, SimulatedRegistry, SimulatedReleaseHost } from "npm-package-release/testing";
 export async function commitContract(repository: import("npm-package-release").ReleaseRepository, tree: string) {
   await repository.commitRelease("0.1.2", tree);
   await repository.commitNext("0.1.3", tree);
@@ -129,8 +129,8 @@ export async function testProjectContracts() {
   await project.copyFiles(".", 123);
   // @ts-expect-error Omit the list for recursion rather than passing null.
   await project.copyFiles(".", null);
-  new TestPublisher(".");
-  new TestReleaseHost(".");
+  new SimulatedRegistry(".");
+  new SimulatedReleaseHost(".");
 }
 export const downloads: readonly Download[] = [
   new ArtifactDownload({ name: "binary-*", into: "release" }),
@@ -182,16 +182,16 @@ new MarkdownSection("README.md", "## Stable").replace(/Old/u, () => "New.");
 new KeepAChangelog("CHANGELOG.md", { sections: "Added" });
 class CheckBuild implements LifecycleHook<"build", "after"> {
   readonly id = "check-build";
-  async run({ output }: LifecycleContext<"build", "after">) {
+  async run({ output }: ReleaseHookContext<"build", "after">) {
     output.state.artifacts[0].integrity satisfies string;
   }
 }
 const hooks = new LifecycleHooks().after("build", new CheckBuild());
 new ReleaseWorkflow({ hooks });
 new SemanticReleaseWorkflow({ hooks });
-export function hookPayloads(beforeInitialize: LifecycleContext<"initialize", "before">,
-  preparation: LifecycleContext<"prepare" | "next", "before" | "after">,
-  afterBuild: LifecycleContext<"build", "after">) {
+export function hookPayloads(beforeInitialize: ReleaseHookContext<"capture", "before">,
+  preparation: ReleaseHookContext<"prepare" | "next", "before" | "after">,
+  afterBuild: ReleaseHookContext<"build", "after">) {
   beforeInitialize.input.version satisfies string | undefined;
   preparation.context.version satisfies string;
   // @ts-expect-error Hook payloads no longer expose an ambiguous value property.
@@ -221,7 +221,7 @@ new ReleaseWorkflow({
 new ReleaseWorkflow({ project: new GitHubAction({ output: ["dist"], name: "example-action" }), publisher: null, floatingTags: ["major", "minor"] });
 // @ts-expect-error Floating tags are major or minor version tags only.
 new ReleaseWorkflow({ floatingTags: ["patch"] });
-export async function actionBranch() { return (await ReleaseTestProject.create({ branch: "main" })).branch; }
+export async function actionBranch() { return (await ReleaseTestProject.create({ defaultBranch: "main" })).defaultBranch; }
 // @ts-expect-error GitHub Action builds run an argument array without a shell.
 new GitHubAction({ build: "npm run build" });
 // @ts-expect-error Releases without a registry cannot verify registry visibility.
@@ -243,7 +243,7 @@ String(new ReleaseWorkflow({ publisher: null }).prepare().then((built) => built.
   const zipped = await new installedApi.ZipArchive({ build: [process.execPath, "-e", ""], cwd: extension,
     env: { SOURCE_DATE_EPOCH: "0" } }).pack(extension, { name: "extension", version: "1.0.0" });
   assert.equal(zipped.filename, "extension-v1.0.0.zip");
-  const action = await installedTestingApi.ReleaseTestProject.create({ branch: "main" });
+  const action = await installedTestingApi.ReleaseTestProject.create({ defaultBranch: "main" });
   t.after(() => action.dispose());
   await action.write(".gitignore", "dist\n");
   await action.write("package.json", JSON.stringify({ name: "example-action", version: "1.0.0", private: true }));
@@ -257,7 +257,7 @@ String(new ReleaseWorkflow({ publisher: null }).prepare().then((built) => built.
     `${(await action.git("rev-parse", "HEAD")).trim()} ${installedApi.buildCommitMessage("1.0.0")}`);
   await action.git("tag", "v1.0.0", built.commit);
   await action.git("push", "origin", "v1.0.0");
-  assert.deepEqual(await new installedApi.Git(action.run, { branch: "main" }).floatingTags("1.0.0", built.commit, ["major", "minor"]),
+  assert.deepEqual(await new installedApi.Git(action.run, { defaultBranch: "main" }).floatingTags("1.0.0", built.commit, ["major", "minor"]),
     ["v1", "v1.0"]);
   assert.equal((await action.git("ls-remote", "origin", "refs/tags/v1")).split("\t")[0], built.commit);
   const { NpmPackage } = installedApi;

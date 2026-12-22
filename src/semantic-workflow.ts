@@ -22,10 +22,10 @@ import {
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { SemanticServices } from "./semantic.js";
-import type { Changelog, ReleaseConfig, ReleaseOptions, ReleaseState } from "./contracts.js";
+import type { Changelog, Configuration, ReleaseOptions, ReleaseState } from "./contracts.js";
 import type { BuiltRelease, InitializedRelease, PreparedRelease } from "./steps.js";
 
-export interface SemanticReleaseConfig extends Omit<ReleaseConfig, "changelog">, Partial<SemanticServices> {
+export interface SemanticReleaseConfig extends Omit<Configuration, "changelog">, Partial<SemanticServices> {
   readonly changelog?: Changelog | null;
 }
 export interface AnalyzedReleaseOptions extends ReleaseOptions {
@@ -93,7 +93,7 @@ function defaultBranchOnly(config: SemanticReleaseConfig): void {
 }
 
 export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, InitializedRelease> {
-  readonly id = "initialize";
+  readonly id = "capture";
   constructor(readonly config: SemanticReleaseConfig = {}) {}
   async run(options: AnalyzedReleaseOptions, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<InitializedRelease> {
     defaultBranchOnly(this.config);
@@ -105,7 +105,7 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
     const execute = scopedCommand(cwd, run, this.config.timezone || "UTC", "analyze", env);
     analysis.check(env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim(),
       analysis.version, options.version?.trim() || null);
-    const config: ReleaseConfig = {
+    const config: Configuration = {
       ...this.config, ...developmentOptions(this.config, null), changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
     };
     const input = await new InitializeRelease(config).run({ ...options, version: analysis.version! }, execution, provider);

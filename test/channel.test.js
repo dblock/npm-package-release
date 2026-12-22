@@ -180,7 +180,7 @@ test("a channel release tags a detached build, hosts a GitHub prerelease, and co
   assert.ok(fixture.events.includes("[npr] floating tags not moved for prerelease v0.1.0-next.1"));
   // Notes list the commits since the last stable release, and the annotated tag keeps them for reruns.
   const notes = `Pre-release 0.1.0-next.1 built from ${source}.\n\nChanges since v0.0.9:\n\n- Add a feature`;
-  assert.equal(await readFile(join(fixture.artifacts, "release-notes.md"), "utf8"), `${notes}\n`);
+  assert.equal(await readFile(join(fixture.artifactDirectory, "release-notes.md"), "utf8"), `${notes}\n`);
   assert.equal(await fixture.git("cat-file", "-t", "v0.1.0-next.1"), "tag\n");
   assert.match(await fixture.git("cat-file", "tag", "v0.1.0-next.1"), new RegExp(`\\n\\nRelease 0\\.1\\.0-next\\.1\\.\\n\\n${notes.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\\n$`, "u"));
 });
@@ -204,7 +204,7 @@ test("a channel release rerun reuses its build, and the next commit gets the nex
   await addCommit(fixture, "Fix a bug");
   const next = await release(workflow, fixture);
   assert.equal(next.version, "0.1.0-next.2");
-  assert.match(await readFile(join(fixture.artifacts, "release-notes.md"), "utf8"), /Changes since v0\.0\.9:\n\n- Fix a bug\n- Add a feature\n$/u);
+  assert.match(await readFile(join(fixture.artifactDirectory, "release-notes.md"), "utf8"), /Changes since v0\.0\.9:\n\n- Fix a bug\n- Add a feature\n$/u);
   assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9", "refs/tags/v0.1.0-next.1", "refs/tags/v0.1.0-next.2"]);
 });
 
@@ -267,7 +267,7 @@ test("a version names the channel, an explicit version still releases, and GitHu
   assert.deepEqual(requests[0].filter((arg, index) => requests[0][index - 1] === "-f"), [
     "tag_name=v0.1.0-next.1", `target_commitish=${generated.initialCommit}`, "previous_tag_name=v0.0.9",
   ]);
-  assert.equal(await readFile(join(notes.artifacts, "release-notes.md"), "utf8"), "## What's Changed\n\n* Add a feature\n");
+  assert.equal(await readFile(join(notes.artifactDirectory, "release-notes.md"), "utf8"), "## What's Changed\n\n* Add a feature\n");
 });
 
 test("a channel release refuses a source the remote branch doesn't have, an unlisted branch, and runs other than pushes", async (t) => {

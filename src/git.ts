@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compare } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion } from "./command.js";
-import type { Command, FloatingTag, ReleaseConfig, ReleaseRepository } from "./contracts.js";
+import type { Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
 export function buildCommitMessage(version: string): string {
@@ -23,7 +23,7 @@ export function floatingTagNames(version: string, kinds: readonly FloatingTag[])
 }
 
 /** The validated `gitUserName` and `gitUserEmail`. */
-export function gitUserOptions(config: ReleaseConfig) {
+export function gitUserOptions(config: Configuration) {
   const options: { gitUserName?: string; gitUserEmail?: string } = {};
   for (const option of ["gitUserName", "gitUserEmail"] as const) {
     const value = config[option];
@@ -48,16 +48,16 @@ export class Git implements ReleaseRepository {
   initialCommit = "";
 
   /**
-   * With `branches`, the checked-out branch is released when listed, and `branch` names the default branch. With
+   * With `branches`, the checked-out branch is released when listed, and `defaultBranch` names the default branch. With
    * `channel`, the checkout may also be a detached commit that the remote release branch contains.
    */
-  constructor(run: Command, { branch = "", branches, remote = "origin", channel, userName, userEmail }:
-    { branch?: string; branches?: readonly string[]; remote?: string; channel?: string; userName?: string; userEmail?: string } = {}) {
+  constructor(run: Command, { defaultBranch = "", branches, remote = "origin", channel, userName, userEmail }:
+    { defaultBranch?: string; branches?: readonly string[]; remote?: string; channel?: string; userName?: string; userEmail?: string } = {}) {
     // Without an identity, commits and tags use the one from the Git configuration.
     const identity = [["user.name", userName], ["user.email", userEmail]]
       .flatMap(([key, value]) => value === undefined ? [] : ["-c", `${key}=${value}`]);
     this.run = (...args) => run("git", [...identity, ...args]);
-    this.branch = branch;
+    this.branch = defaultBranch;
     this.branches = branches;
     this.remote = remote;
     this.channel = channel === undefined ? undefined : channelName(channel);

@@ -1,7 +1,7 @@
 import console from "node:console";
 import process from "node:process";
 import { command } from "./command.js";
-import type { ReleaseConfig, ReleaseOptions, ReleaseState } from "./contracts.js";
+import type { Configuration, ReleaseOptions, ReleaseState } from "./contracts.js";
 import { lifecycleFor, lifecycleOptions } from "./lifecycle.js";
 import { DirectoryReleaseStore } from "./services.js";
 import { artifactDirectory } from "./steps.js";
@@ -9,7 +9,7 @@ import { artifactDirectory } from "./steps.js";
 type Callback = "successCommand" | "failureCommand";
 
 /** The validated `successCommand` and `failureCommand`, as frozen program and argument lists. */
-export function callbackOptions(config: ReleaseConfig): Pick<ReleaseConfig, Callback> {
+export function callbackOptions(config: Configuration): Pick<Configuration, Callback> {
   const options: { successCommand?: readonly string[]; failureCommand?: readonly string[] } = {};
   for (const option of ["successCommand", "failureCommand"] as const) {
     const value: unknown = config[option];
@@ -45,7 +45,7 @@ async function invoke(argv: readonly string[], options: ReleaseOptions, variable
   if (output.trim()) log(output.trimEnd());
 }
 
-function identity(state: ReleaseState | undefined, config: ReleaseConfig, options: ReleaseOptions): Record<string, string> {
+function identity(state: ReleaseState | undefined, config: Configuration, options: ReleaseOptions): Record<string, string> {
   return {
     NPR_RELEASE_VERSION: state?.version ?? "",
     NPR_NEXT_VERSION: state?.nextVersion ?? "",
@@ -55,7 +55,7 @@ function identity(state: ReleaseState | undefined, config: ReleaseConfig, option
 }
 
 /** Runs a whole release, then `successCommand` once, or `failureCommand` once without replacing the release's error. */
-export async function releaseWithCallbacks(config: ReleaseConfig, options: ReleaseOptions,
+export async function releaseWithCallbacks(config: Configuration, options: ReleaseOptions,
   release: (options: ReleaseOptions) => Promise<ReleaseState>): Promise<ReleaseState> {
   const tracked = lifecycleOptions(config, options);
   let state: ReleaseState;
@@ -82,7 +82,7 @@ export async function releaseWithCallbacks(config: ReleaseConfig, options: Relea
   return state;
 }
 
-async function failed(config: ReleaseConfig, options: ReleaseOptions, state: ReleaseState | undefined, error: string): Promise<void> {
+async function failed(config: Configuration, options: ReleaseOptions, state: ReleaseState | undefined, error: string): Promise<void> {
   if (!config.failureCommand) return;
   try {
     await invoke(config.failureCommand, options, { ...identity(state, config, options), NPR_STATUS: "failure", NPR_ERROR: errorVariable(error) });
@@ -95,12 +95,12 @@ async function failed(config: ReleaseConfig, options: ReleaseOptions, state: Rel
  * Runs `failureCommand` for a release that failed outside `npr release`, such as during `npr prepare` or the upload of
  * the prepared artifacts, with the version and error that preparation retained.
  */
-export async function notifyReleaseFailure(config: ReleaseConfig, options: ReleaseOptions): Promise<void> {
+export async function notifyReleaseFailure(config: Configuration, options: ReleaseOptions): Promise<void> {
   if (!config.failureCommand) return;
   const { cwd = process.cwd(), env = process.env, run = command } = options;
   let state: ReleaseState | undefined;
   try {
-    const directory = await artifactDirectory(cwd, (program, args) => run(program, args, { cwd, env }), options.artifacts);
+    const directory = await artifactDirectory(cwd, (program, args) => run(program, args, { cwd, env }), options.artifactDirectory);
     const retained = await new DirectoryReleaseStore(directory).read();
     // A release that reached verification finished earlier, so it is not the one that just failed.
     if (retained.verification === undefined) state = retained;

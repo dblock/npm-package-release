@@ -14,9 +14,9 @@ After a failure, rerun from the same checkout with the same configuration, versi
 `npr prepare` commits, builds and tests the archive, tags locally, and retains notes and a Git bundle, without publishing or pushing. `npr release` repeats preparation, then publishes:
 
 ```sh
-npm exec --offline -- npr prepare --config npr.config.js --version 1.2.3 --artifacts /path/to/artifacts
+npm exec --offline -- npr prepare --config npr.config.js --release-version 1.2.3 --artifact-directory /path/to/artifacts
 # Preserve this directory durably before authorizing publication.
-npm exec --offline -- npr release --config npr.config.js --version 1.2.3 --artifacts /path/to/artifacts
+npm exec --offline -- npr release --config npr.config.js --release-version 1.2.3 --artifact-directory /path/to/artifacts
 ```
 
 Builds must be reproducible: a rebuild with different bytes fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless you supply it. Local callers must preserve the artifacts directory themselves.
@@ -44,7 +44,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 
-A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. If npm visibility times out, the release still completes and records `verification: "unverified"`; run `npr verify` later. It never permits republishing. Authentication, network, metadata, identity, and integrity failures are errors. A visible package does not prove that OIDC trusted publishing is configured. Actions artifacts expire after 30 days, so preserve them first.
+A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. If npm visibility times out, the release still completes and records `verification: "not-visible"`; run `npr verify` later. It never permits republishing. Authentication, network, metadata, identity, and integrity failures are errors. A visible package does not prove that OIDC trusted publishing is configured. Actions artifacts expire after 30 days, so preserve them first.
 
 `GitHubReleaseHost` uses GitHub's `sha256:` asset digest, or downloads and hashes the asset through the authenticated API when the digest is missing or malformed. Custom `Command` adapters must support `options.output`: write binary stdout to that path (relative to `cwd`), return an empty string, and reject failed commands.
 
@@ -60,7 +60,7 @@ A new dispatch does not resume an old release. It uses a fresh checkout and sema
 
 ## Verify
 
-`npr verify --artifacts PATH` checks the retained archives against the recorded release identity without publishing or changing Git history, even after the manifest advances:
+`npr verify --artifact-directory PATH` checks the retained archives against the recorded release identity without publishing or changing Git history, even after the manifest advances:
 
 - With `registry: false` in `release.json`, it checks the archives and remote tag without a registry lookup.
 - When an archive records a build `commit`, the remote tag must point at that commit.

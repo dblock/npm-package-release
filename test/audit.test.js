@@ -58,7 +58,7 @@ test("packed files must match Git unless they are generated or downloaded", asyn
   await audit({ generated: ["dist/*.js"], downloads: ["vendor/"] });
   await assert.rejects(audit({}), {
     message: `npm package files are not in Git at ${commit.slice(0, 12)}: dist/index.js, vendor/tool/binary. ` +
-      'Commit source files, or list build output in generated, such as generated: ["dist/**"].',
+      'Commit source files, or list build output in generatedFiles, such as generatedFiles: ["dist/**"].',
   });
   await assert.rejects(audit({ generated: ["dist/**"] }), /not in Git at [0-9a-f]{12}: vendor\/tool\/binary\./u);
 });
@@ -70,7 +70,7 @@ test("packed bytes must match the blob at the release commit", async (t) => {
   });
   await assert.rejects(audit({ generated: ["dist/**"], downloads: ["vendor"] }), {
     message: `npm package files differ from Git at ${commit.slice(0, 12)}: index.js, lib/binary.bin. ` +
-      "Commit them before the release, or list build output in generated.",
+      "Commit them before the release, or list build output in generatedFiles.",
   });
   const manifest = await packed(t, async (cwd) => {
     await writeFile(join(cwd, "package.json"), JSON.stringify({
@@ -109,14 +109,14 @@ test("tarballs must hold a package directory of regular files", async (t) => {
   }
 });
 
-test("generated must be relative globs with / separators", () => {
+test("generatedFiles must be relative globs with / separators", () => {
   assert.equal(generatedPatterns(undefined), undefined);
   const patterns = generatedPatterns(["dist/**", "types/*.d.ts"]);
   assert.deepEqual(patterns, ["dist/**", "types/*.d.ts"]);
   assert.ok(Object.isFrozen(patterns));
   for (const generated of ["dist/**", [""], [" "], ["/dist/**"], ["dist\\**"], ["../dist/**"], ["./dist/**"], ["dist/"], ["dist//*"], [1]]) {
-    assert.throws(() => generatedPatterns(generated), /generated must be a list of relative glob patterns with \/ separators, such as dist\/\*\*\./u);
-    assert.throws(() => new ReleaseWorkflow({ generated }), /generated must be a list of relative glob patterns/u);
+    assert.throws(() => generatedPatterns(generated), /generatedFiles must be a list of relative glob patterns with \/ separators, such as dist\/\*\*\./u);
+    assert.throws(() => new ReleaseWorkflow({ generatedFiles: generated }), /generatedFiles must be a list of relative glob patterns/u);
   }
 });
 
@@ -138,5 +138,5 @@ test("a release fails before tagging or publishing when the package holds files 
   assert.equal(fixture.published.length, 0);
   assert.equal((await fixture.git("tag", "--list")).trim(), "");
   const generated = await buildOutputFixture(t);
-  await generated.assertReleased(await release(new ReleaseWorkflow({ ...generated.config, generated: ["dist/**"] }), generated));
+  await generated.assertReleased(await release(new ReleaseWorkflow({ ...generated.config, generatedFiles: ["dist/**"] }), generated));
 });

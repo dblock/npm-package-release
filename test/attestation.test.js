@@ -101,7 +101,7 @@ test("a release whose files differ from the attested ones publishes nothing", as
   const prepared = await workflow.prepare({ ...fixture, version: "0.1.0" });
   const subjects = join(prepared.runtime.services.store.directory, ATTESTATION_SUBJECTS);
   const [archive] = prepared.state.artifacts;
-  assert.equal(await readFile(subjects, "utf8"), `${sha256(await readFile(join(fixture.artifacts, archive.filename)))}  ${archive.filename}\n`);
+  assert.equal(await readFile(subjects, "utf8"), `${sha256(await readFile(join(fixture.artifactDirectory, archive.filename)))}  ${archive.filename}\n`);
   // As if the attest step had signed other bytes than the ones the release rebuilds and publishes.
   await writeFile(subjects, `${"0".repeat(64)}  ${archive.filename}\n`);
   await assert.rejects(release(workflow, { ...fixture, version: "0.1.0", env: { ...fixture.env, NPR_ATTESTATION_ID: "77" } }),

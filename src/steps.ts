@@ -30,7 +30,7 @@ import {
   packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseOptions, ReleaseRepository,
+  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, Configuration, ReleaseOptions, ReleaseRepository,
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
@@ -49,7 +49,7 @@ export async function artifactDirectory(cwd: string, run: Command, path?: string
 
 export class ReleaseRuntime {
   constructor(
-    readonly config: ReleaseConfig,
+    readonly config: Configuration,
     readonly cwd: string,
     readonly run: Command,
     readonly log: Log,
@@ -144,7 +144,7 @@ function isReleaseContext(value: unknown): value is ReleaseContext<string> {
   return typeof value === "object" && value !== null && "runtime" in value && value.runtime instanceof ReleaseRuntime;
 }
 
-function validateConfig(config: ReleaseConfig): void {
+function validateConfig(config: Configuration): void {
   if (!config || typeof config !== "object") throw new Error("Expected a release configuration object.");
   for (const option of ["github", "verification", "validate", "validateArtifact"]) {
     if (Object.hasOwn(config, option)) throw new Error(`Unsupported release option: ${option}; configure a service instance instead.`);
@@ -170,17 +170,14 @@ function validateConfig(config: ReleaseConfig): void {
 }
 
 /** The validated `prereleaseDistTag`: a plain dist-tag other than `latest`. */
-export function prereleaseOptions(config: ReleaseConfig): Pick<ReleaseConfig, "prereleaseDistTag"> {
+export function prereleaseOptions(config: Configuration): Pick<Configuration, "prereleaseDistTag"> {
   if (!config || typeof config !== "object" || config.prereleaseDistTag === undefined) return {};
   if (distTag(config.prereleaseDistTag) === "latest") throw new Error("prereleaseDistTag must not be latest.");
   return { prereleaseDistTag: config.prereleaseDistTag };
 }
 
-export function developmentOptions(config: ReleaseConfig,
+export function developmentOptions(config: Configuration,
   fallback: DevelopmentPolicy | null = new PatchDevelopment()): { readonly development: DevelopmentPolicy | null } {
-  if (config && typeof config === "object" && Object.hasOwn(config, "nextDevelopment")) {
-    throw new Error("nextDevelopment was replaced by development: pass new PatchDevelopment(), or null.");
-  }
   const development = config?.development === undefined ? fallback : config.development;
   if (development !== null && (typeof development !== "object" || typeof development.next !== "function")) {
     throw new Error("development must implement next, or be null.");
@@ -192,7 +189,7 @@ export function developmentOptions(config: ReleaseConfig,
 }
 
 /** The validated `branches` list as a frozen copy, with `distTag` checked against it. */
-export function branchOptions(config: ReleaseConfig): Pick<ReleaseConfig, "branches"> {
+export function branchOptions(config: Configuration): Pick<Configuration, "branches"> {
   if (!config || typeof config !== "object") return {};
   const { branches } = config;
   if (branches === undefined) {
@@ -203,12 +200,12 @@ export function branchOptions(config: ReleaseConfig): Pick<ReleaseConfig, "branc
     branches.some((branch) => typeof branch !== "string" || !branch.trim())) {
     throw new Error("branches must be a nonempty list of distinct branch names.");
   }
-  if (config.branch !== undefined) throw new Error("Configure branch or branches, not both.");
+  if (config.defaultBranch !== undefined) throw new Error("Configure defaultBranch or branches, not both.");
   if (config.distTag !== undefined) distTag(config.distTag);
   return { branches: Object.freeze([...branches]) };
 }
 
-export function floatingTagOptions(config: ReleaseConfig): Pick<ReleaseConfig, "floatingTags"> {
+export function floatingTagOptions(config: Configuration): Pick<Configuration, "floatingTags"> {
   if (!config || typeof config !== "object" || config.floatingTags === undefined) return {};
   const tags = config.floatingTags;
   if (!Array.isArray(tags) || !tags.length || tags.some((tag) => tag !== "major" && tag !== "minor") ||
@@ -218,9 +215,9 @@ export function floatingTagOptions(config: ReleaseConfig): Pick<ReleaseConfig, "
   return { floatingTags: Object.freeze([...tags]) };
 }
 
-export function referenceOptions(config: ReleaseConfig): Pick<ReleaseConfig, "versionReferences" | "releaseReferences"> {
+export function referenceOptions(config: Configuration): Pick<Configuration, "versionReferences" | "releaseReferences"> {
   if (!config || typeof config !== "object") return {};
-  const options: { versionReferences?: ReleaseConfig["versionReferences"]; releaseReferences?: ReleaseConfig["releaseReferences"] } = {};
+  const options: { versionReferences?: Configuration["versionReferences"]; releaseReferences?: Configuration["releaseReferences"] } = {};
   for (const option of ["versionReferences", "releaseReferences"] as const) {
     const references = versionReferences(config[option], option);
     if (references) options[option] = references;
@@ -241,7 +238,7 @@ function updateVersionReferences(runtime: ReleaseRuntime, phase: string, version
 }
 
 /** The validated `download` list as a frozen copy. */
-export function downloadOptions(config: ReleaseConfig): Pick<ReleaseConfig, "download"> {
+export function downloadOptions(config: Configuration): Pick<Configuration, "download"> {
   if (!config || typeof config !== "object") return {};
   const { download } = config;
   if (download === undefined) return {};
@@ -251,14 +248,14 @@ export function downloadOptions(config: ReleaseConfig): Pick<ReleaseConfig, "dow
   return { download: Object.freeze([...download]) };
 }
 
-/** The validated `generated` globs as a frozen copy. */
-export function generatedOptions(config: ReleaseConfig): Pick<ReleaseConfig, "generated"> {
-  const generated = config && typeof config === "object" ? generatedPatterns(config.generated) : undefined;
-  return generated ? { generated } : {};
+/** The validated `generatedFiles` globs as a frozen copy. */
+export function generatedOptions(config: Configuration): Pick<Configuration, "generatedFiles"> {
+  const generatedFiles = config && typeof config === "object" ? generatedPatterns(config.generatedFiles) : undefined;
+  return generatedFiles ? { generatedFiles } : {};
 }
 
 /** The projects a configuration releases, in build order; empty for the default npm package. */
-export function configuredProjects(config: ReleaseConfig): readonly PackageProject[] {
+export function configuredProjects(config: Configuration): readonly PackageProject[] {
   if (config.projects === undefined) return config.project ? [config.project] : [];
   if (config.project !== undefined) throw new Error("Configure project or projects, not both.");
   if (!Array.isArray(config.projects) || !config.projects.length ||
@@ -271,7 +268,7 @@ export function configuredProjects(config: ReleaseConfig): readonly PackageProje
   return config.projects;
 }
 
-export function validateDestinations(config: ReleaseConfig): void {
+export function validateDestinations(config: Configuration): void {
   if (!config || typeof config !== "object") return;
   const projects = configuredProjects(config);
   const zip = (project: PackageProject) => project instanceof GitHubAction || project instanceof ZipArchive;
@@ -305,13 +302,13 @@ export function validateDestinations(config: ReleaseConfig): void {
   }
 }
 
-export function bindProjects(config: ReleaseConfig, context: ProjectContext, npm: PackageProject): readonly PackageProject[] {
+export function bindProjects(config: Configuration, context: ProjectContext, npm: PackageProject): readonly PackageProject[] {
   const projects = configuredProjects(config);
   return projects.length ? projects.map((project) => project.bind ? project.bind(Object.freeze(context)) : project) : [npm];
 }
 
 /** The packages or projects a release builds, in order. */
-export async function configuredReleaseProjects(config: ReleaseConfig, context: ProjectContext,
+export async function configuredReleaseProjects(config: Configuration, context: ProjectContext,
   npm: PackageProject): Promise<readonly PackageProject[]> {
   return config.workspaces ? workspacePackages(context, config.workspaces) : bindProjects(config, context, npm);
 }
@@ -324,7 +321,7 @@ export async function sharedManifest(projects: readonly PackageProject[]): Promi
   return manifest;
 }
 
-function releaseHost(config: ReleaseConfig, run: Command, manifest: PackageManifest, maintenance: boolean) {
+function releaseHost(config: Configuration, run: Command, manifest: PackageManifest, maintenance: boolean) {
   // A release from a maintenance branch never replaces the latest GitHub Release.
   return config.host !== undefined ? config.host :
     new GitHubReleaseHost(run, githubRepository(manifest) || "", maintenance ? { latest: false } : {});
@@ -362,7 +359,7 @@ async function generatedNotes(changelog: Changelog | null, saved: Readonly<Recor
   return notes;
 }
 
-function releaseServices(config: ReleaseConfig,
+function releaseServices(config: Configuration,
   core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host" | "changelog"> &
     { readonly projects: readonly PackageProject[] }): ReleaseServices {
   return Object.freeze({
@@ -376,8 +373,8 @@ function releaseServices(config: ReleaseConfig,
 }
 
 export class InitializeRelease implements Step<ReleaseOptions, InitializedRelease> {
-  readonly id = "initialize";
-  constructor(readonly config: ReleaseConfig = {}) {}
+  readonly id = "capture";
+  constructor(readonly config: Configuration = {}) {}
 
   private date(timezone: string, env: Environment): string {
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -396,7 +393,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     }
     const repository = this.config.repository ||
       new Git(execute, {
-        branch: this.config.branch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
+        defaultBranch: this.config.defaultBranch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
         userName: this.config.gitUserName, userEmail: this.config.gitUserEmail,
       });
     if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
@@ -475,7 +472,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
         throw new Error("Published archive integrity is unavailable.");
       }
     }
-    const store = config.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, options.artifacts));
+    const store = config.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, options.artifactDirectory));
     const state = snapshot({
       name: manifest.name, version, previousVersion, ...(nextVersion === undefined ? {} : { nextVersion }),
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
@@ -643,7 +640,7 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
           await auditPackage(join(store.directory, artifact.filename), {
             run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
             commit: buildCommit(artifacts) ?? state.releaseCommit, prefix: build ? "" : packagePrefix(runtime.cwd, project),
-            generated: runtime.config.generated, downloads: runtime.config.download?.map(({ into }) => into),
+            generated: runtime.config.generatedFiles, downloads: runtime.config.download?.map(({ into }) => into),
           });
         }
         artifacts.push(artifact);
@@ -911,7 +908,7 @@ export class VerifyRelease implements Step<NextRelease | HostedRelease | PushedR
 
 export async function verifyRetained(
   log: Log, provider: ExecutionProvider, services: ReleaseServices,
-  registries: { readonly containers?: ReleaseConfig["containers"]; readonly env?: Environment } = {},
+  registries: { readonly containers?: Configuration["containers"]; readonly env?: Environment } = {},
 ): Promise<ReleaseState> {
   let state = await services.store.read();
   try {
@@ -941,7 +938,7 @@ export async function verifyRetained(
     let verification: Verification = "verified";
     for (const artifact of registry ? packages : []) {
       if (await services.verifier!.verify({ ...state, name: artifact.name ?? state.name, artifact }, state.verificationOptions, log) !== "verified") {
-        verification = "unverified";
+        verification = "not-visible";
       }
     }
     if (state.containers?.length) {
@@ -949,7 +946,7 @@ export async function verifyRetained(
       const images = await publisher.verify(state.containers, {
         containers: registries.containers, version: state.version, env: registries.env ?? {}, log,
       });
-      if (images !== "verified") verification = "unverified";
+      if (images !== "verified") verification = "not-visible";
     }
     state = snapshot({ ...state, verification, activeStep: undefined });
     await services.store.save(state);

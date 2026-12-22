@@ -11,7 +11,7 @@ import { Git, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { NumericPatchVersions } from "./services.js";
 import { configuredReleaseProjects, scopedCommand, sharedManifest } from "./steps.js";
-import type { Command, Environment, ReleaseConfig, ReleaseOptions } from "./contracts.js";
+import type { Command, Environment, Configuration, ReleaseOptions } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
 export interface PreflightOptions extends Pick<ReleaseOptions, "provider" | "cwd" | "version" | "run" | "log" | "env"> {
@@ -49,7 +49,7 @@ interface Ruleset {
  * Trusted Publishing through the same OIDC exchange as publication, push access with `git push --dry-run`, and GitHub
  * repository rules that would reject the release push.
  */
-export async function preflight(config: ReleaseConfig, options: PreflightOptions = {}, { semantic = false } = {}): Promise<PreflightReport> {
+export async function preflight(config: Configuration, options: PreflightOptions = {}, { semantic = false } = {}): Promise<PreflightReport> {
   const { cwd = process.cwd(), run = command, log = console.log } = options;
   const env: Environment = Object.freeze({ ...(options.env || process.env) });
   const provider = options.provider || config.provider || currentExecutionProvider(env);
@@ -62,7 +62,7 @@ export async function preflight(config: ReleaseConfig, options: PreflightOptions
   const selection = semantic ? undefined : selectedChannel(config, options.version);
   const channel = selection?.name;
   const repository = config.repository || new Git(execute, {
-    branch: config.branch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
+    defaultBranch: config.defaultBranch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
   });
   if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
     throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");

@@ -29,7 +29,7 @@ The baseline is the highest `vX.Y.Z` tag, annotated or not, reachable from the r
 | --- | --- |
 | No prior release tag | The first release is `1.0.0`; [replace the selector](#replace-services) to change it. |
 | No eligible commits | Fails before editing files or publishing. |
-| `--version X.Y.Z` | Overrides selection, even for ineligible history, but must exceed the baseline. |
+| `--release-version X.Y.Z` | Overrides selection, even for ineligible history, but must exceed the baseline. |
 | Next-development commit | Off by default; enable with `development: new PatchDevelopment()`. |
 
 Headers use `type(scope): subject` or `type(scope)!: subject`; the scope is optional. Breaking-change footers may span several lines and are included in the notes.
@@ -38,7 +38,7 @@ A revert with `This reverts commit SHA.` cancels its original when both are in t
 
 ## Release Notes
 
-Generated notes group changes under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, with escaped Markdown and short commit SHAs. Cancelled revert pairs are omitted. An explicit `--version` with no remaining changes gets a short fallback note. Replacing the analyzer does not change how notes are grouped.
+Generated notes group changes under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, with escaped Markdown and short commit SHAs. Cancelled revert pairs are omitted. An explicit `--release-version` with no remaining changes gets a short fallback note. Replacing the analyzer does not change how notes are grouped.
 
 ## Generated Changelog Files
 

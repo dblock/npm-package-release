@@ -108,7 +108,7 @@ test("notify-failure runs the configured command from the command line", async (
   const path = join(fixture.directory, "npr.config.mjs");
   await writeFile(path, `import { ReleaseWorkflow } from ${JSON.stringify(index)};\n` +
     `export default new ReleaseWorkflow({ failureCommand: ${JSON.stringify(recorder(log))} });\n`);
-  await fixture.run(process.execPath, [cli, "notify-failure", "--config", path, "--artifacts", fixture.artifacts], {
+  await fixture.run(process.execPath, [cli, "notify-failure", "--config", path, "--artifact-directory", fixture.artifactDirectory], {
     cwd: fixture.cwd, env: fixture.env,
   });
   assert.equal((await calls(log))[0].variables.NPR_STATUS, "failure");

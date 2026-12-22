@@ -67,7 +67,7 @@ async function assetProject(t) {
   });
   // Return the checkout to the source commit after a failed preparation.
   const reset = async () => {
-    await project.git("reset", "--hard", `origin/${project.branch}`);
+    await project.git("reset", "--hard", `origin/${project.defaultBranch}`);
     await project.git("clean", "-fdq");
     for (const tag of (await project.git("tag", "--list")).split("\n").filter(Boolean)) await project.git("tag", "-d", tag);
   };
@@ -80,7 +80,7 @@ test("release assets are packaged on the release commit, checked when retained, 
   // Without a next-development commit, the same checkout can retry the whole release.
   const released = workflow({ development: null });
   const built = await prepare(released, project.options);
-  const directory = join(project.artifacts, "assets");
+  const directory = join(project.artifactDirectory, "assets");
   const inventory = "npr-test-widget-1.2.0.assets.json";
   assert.deepEqual((await readdir(directory)).sort(), ["SHA256SUMS", inventory, "widget-linux.tar.gz"]);
   const commit = built.state.releaseCommit;
@@ -111,7 +111,7 @@ test("release assets are packaged on the release commit, checked when retained, 
   assert.deepEqual([...hosted.assets.keys()], ["npr-test-widget-1.2.0.tgz", "SHA256SUMS", "widget-linux.tar.gz", inventory]);
   assert.deepEqual(hosted.assets.get(inventory), inventoryBytes);
   assert.equal(hosted.assets.get("widget-linux.tar.gz").toString(), "linux 1.2.0");
-  assert.equal(JSON.parse(await readFile(join(project.artifacts, "release.json"), "utf8")).assets.length, 3);
+  assert.equal(JSON.parse(await readFile(join(project.artifactDirectory, "release.json"), "utf8")).assets.length, 3);
 
   // A retry reuses the hosted assets whose SHA-256 matches.
   const uploads = hosted.release.assets.length;
@@ -121,8 +121,8 @@ test("release assets are packaged on the release commit, checked when retained, 
 
   const services = { publisher: project.publisher };
   assert.equal((await verify({ ...project.options, provider: project.provider, services })).verification, "verified");
-  const state = JSON.parse(await readFile(join(project.artifacts, "release.json"), "utf8"));
-  const saveState = (assets) => writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, assets }));
+  const state = JSON.parse(await readFile(join(project.artifactDirectory, "release.json"), "utf8"));
+  const saveState = (assets) => writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, assets }));
   const other = Buffer.from(JSON.stringify({ ...JSON.parse(inventoryBytes), commit: "1".repeat(40) }));
   await writeFile(join(directory, inventory), other);
   await saveState([...state.assets.slice(0, -1), { name: inventory, size: other.length, sha256: sha256(other) }]);
@@ -150,7 +150,7 @@ test("release assets never replace a differing hosted asset", unix, async (t) =>
   const released = workflow();
   const built = await prepare(released, project.options);
   hosted.release = {
-    tag_name: "v1.2.0", name: "1.2.0", body: await readFile(join(project.artifacts, "release-notes.md"), "utf8"),
+    tag_name: "v1.2.0", name: "1.2.0", body: await readFile(join(project.artifactDirectory, "release-notes.md"), "utf8"),
     draft: false, prerelease: false, assets: [{ name: "SHA256SUMS", digest: `sha256:${sha256("other")}` }],
   };
   hosted.releases.set("v1.2.0", hosted.release);
@@ -164,7 +164,7 @@ test("release asset commands must leave the source unchanged and the retained co
   await assert.rejects(prepare(workflow(), { ...project.options, env: { ...project.environment, LEAVE_CHANGES: "1" } }),
     /Expected a clean checkout/u);
   await reset();
-  await rm(join(project.artifacts, "assets"), { recursive: true, force: true });
+  await rm(join(project.artifactDirectory, "assets"), { recursive: true, force: true });
   await assert.rejects(prepare(workflow(), { ...project.options, env: { ...project.environment, MUTATE_ASSET: "1" } }),
     /Retained release asset SHA256SUMS changed/u);
   assert.equal((await checks()).length, 1);
@@ -173,7 +173,7 @@ test("release asset commands must leave the source unchanged and the retained co
 
 test("retained release assets are reused only for the same release", unix, async (t) => {
   const { project, workflow, reset, packages } = await assetProject(t);
-  const directory = join(project.artifacts, "assets");
+  const directory = join(project.artifactDirectory, "assets");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, "leftover"), "partial");
   await assert.rejects(prepare(workflow(), project.options), /are incomplete; remove the directory/u);
@@ -200,7 +200,7 @@ test("release assets fail before tagging when globs match nothing or names colli
   const assets = (files) => new ReleaseAssets({ files, packageCommand: [process.execPath, "package.mjs", join(project.directory, "p.log")],
     artifactCheckCommand: [process.execPath, "-e", ""] });
   const rejects = async (files, error) => {
-    await rm(join(project.artifacts, "assets"), { recursive: true, force: true });
+    await rm(join(project.artifactDirectory, "assets"), { recursive: true, force: true });
     await assert.rejects(prepare(workflow({ assets: assets(files) }), project.options), error);
     assert.equal(await project.git("tag", "--list"), "");
     await reset();

@@ -5,7 +5,7 @@ import { join, sep } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import { NpmPackage } from "../dist/index.js";
-import { ReleaseTestProject, TestPublisher, TestReleaseHost } from "../dist/testing.js";
+import { ReleaseTestProject, SimulatedRegistry, SimulatedReleaseHost } from "../dist/testing.js";
 import { checkRecursiveCopying, checkGitMetadataCopying, checkGlobCopying } from "./helpers/testing.js";
 import "../examples/lifecycle-hooks/release.test.js";
 
@@ -141,10 +141,10 @@ test("local publication adapters retain exact bytes, fail explicitly and reject 
   const name = "@npr-test/local";
   await project.write("package.json", JSON.stringify({ name, version: "0.1.0", files: ["index.js"] }));
   await project.write("index.js", "module.exports = 1;\n");
-  await mkdir(project.artifacts);
+  await mkdir(project.artifactDirectory);
   const npm = new NpmPackage(project.cwd, project.run);
-  const first = await npm.pack(project.artifacts, { name, version: "0.1.0" });
-  const archive = join(project.artifacts, first.filename);
+  const first = await npm.pack(project.artifactDirectory, { name, version: "0.1.0" });
+  const archive = join(project.artifactDirectory, first.filename);
   const original = join(project.directory, "original.tgz");
   await copyFile(archive, original);
   const notes = join(project.directory, "notes.md");
@@ -159,8 +159,8 @@ test("local publication adapters retain exact bytes, fail explicitly and reject 
   const renamed = join(project.directory, "npr-test-local-0.2.0.tgz");
   await copyFile(archive, renamed);
   await assert.rejects(project.host.create({ name, version: "0.2.0" }, { archive: renamed, notes }), /identity/u);
-  await assert.rejects(new TestPublisher(join(project.directory, "failure"), { failure: "Rejected" }).publish(archive), /Rejected/u);
-  await assert.rejects(new TestReleaseHost(join(project.directory, "failure-host"), { failure: "Rejected" })
+  await assert.rejects(new SimulatedRegistry(join(project.directory, "failure"), { failure: "Rejected" }).publish(archive), /Rejected/u);
+  await assert.rejects(new SimulatedReleaseHost(join(project.directory, "failure-host"), { failure: "Rejected" })
     .create({ name, version: "0.1.0" }, { archive, notes }), /Rejected/u);
   const tarball = join(project.directory, "widget-linux.tgz");
   await copyFile(archive, tarball);
@@ -193,14 +193,14 @@ test("local publication adapters retain exact bytes, fail explicitly and reject 
 
 test("test projects can use another default branch", async (t) => {
   for (const branch of ["", "-main", 1, "bad..name"]) {
-    await assert.rejects(ReleaseTestProject.create({ branch }), /Invalid test default branch|check-ref-format/u);
+    await assert.rejects(ReleaseTestProject.create({ defaultBranch: branch }), /Invalid test default branch|check-ref-format/u);
   }
-  const project = await ReleaseTestProject.create({ branch: "main" });
+  const project = await ReleaseTestProject.create({ defaultBranch: "main" });
   t.after(() => project.dispose());
-  assert.equal(project.branch, "main");
+  assert.equal(project.defaultBranch, "main");
   await project.write("README.md", "Main.\n");
   await project.commit();
   assert.equal(await project.remoteFile("main", "README.md"), "Main.\n");
   assert.equal((await project.git("symbolic-ref", "refs/remotes/origin/HEAD")).trim(), "refs/remotes/origin/main");
-  assert.equal((await ReleaseTestProject.create().then(async (other) => { await other.dispose(); return other.branch; })), "master");
+  assert.equal((await ReleaseTestProject.create().then(async (other) => { await other.dispose(); return other.defaultBranch; })), "master");
 });

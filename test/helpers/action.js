@@ -34,8 +34,8 @@ writeFileSync("dist/cleanup.js", "console.log('cleanup');\\n");
 writeFileSync("dist/chunks/1.js", "export default 1;\\n");
 `;
 
-export async function actionProject(t, { branch = "main", files = {} } = {}) {
-  const project = await ReleaseTestProject.create({ branch });
+export async function actionProject(t, { defaultBranch = "main", files = {} } = {}) {
+  const project = await ReleaseTestProject.create({ defaultBranch });
   t.after(() => project.dispose());
   const lock = { name: "example-action", version: "1.0.0", lockfileVersion: 3, requires: true,
     packages: { "": { name: "example-action", version: "1.0.0", license: "MIT" } } };

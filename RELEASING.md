@@ -84,7 +84,7 @@ To recover a failed self-release:
 
 1. Download `npm-release-prepared-<run-id>-<run-attempt>` and keep the separate `npm-release-<run-id>-<run-attempt>` diagnostics.
 2. Inspect registry state, remote commits and tags, GitHub Releases, and the retained archives, checksums, and recovery metadata. A fresh dispatch is not an automatic resumption.
-3. Verify without publishing or changing Git with `node bin/npr.js verify --artifacts /absolute/path/to/downloaded-artifacts`.
+3. Verify without publishing or changing Git with `node bin/npr.js verify --artifact-directory /absolute/path/to/downloaded-artifacts`.
 4. With explicit recovery authorization, reconstruct the intended checkout and inputs, run `npm ci` and `npm run build`, and rerun only the affected operations.
 
 See [Recovery and Reconciliation](docs/recovery.md) for what a rerun reuses and what fails.

@@ -96,7 +96,7 @@ export async function checkSelfRelease(t, packageRoot, configuredWorkflow) {
   await fixture.git("commit", "-m", "Exercise a broken installed CLI");
   await fixture.git("push", "origin", "master");
   await assert.rejects(workflow.prepare({
-    ...fixture, version: "3.3.0", artifacts: join(fixture.directory, "broken-cli"),
+    ...fixture, version: "3.3.0", artifactDirectory: join(fixture.directory, "broken-cli"),
   }), { code: "ERR_ASSERTION" });
   assert.equal(fixture.published.length, 1);
   assert.equal(await fixture.git("tag", "--list", "v3.3.0"), "");

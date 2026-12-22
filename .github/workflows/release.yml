@@ -153,13 +153,13 @@ jobs:
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
-        run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
+        run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --release-version "$NPR_VERSION"
       - name: Prepare Release
         id: prepare
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
-        run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
+        run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$RUNNER_TEMP/npr-release"
       - name: Preserve Prepared Release Artifacts
         id: preserve
         uses: actions/upload-artifact@v7.0.2
@@ -184,7 +184,7 @@ jobs:
           NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
-        run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
+        run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$RUNNER_TEMP/npr-release"
       - name: Run Failure Command
         # npr release runs the command itself; this covers preparation and the steps between it and publication.
         if: >-
@@ -193,7 +193,7 @@ jobs:
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
-        run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
+        run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$RUNNER_TEMP/npr-release"
       - name: Preserve Release Artifacts
         if: ${{ always() && !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2

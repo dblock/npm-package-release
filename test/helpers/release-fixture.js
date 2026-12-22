@@ -131,7 +131,7 @@ export async function releaseFixture(t, settings = {}) {
       ], { cwd: consumer });
     } }),
   };
-  const options = { cwd, artifacts, run, log: (message) => events.push(message), env };
+  const options = { cwd, artifactDirectory: artifacts, run, log: (message) => events.push(message), env };
   const state = async () => JSON.parse(await readFile(join(artifacts, "release.json"), "utf8"));
   const commit = async () => (await git("rev-parse", "HEAD")).trim();
   const assertReleased = async (result) => {

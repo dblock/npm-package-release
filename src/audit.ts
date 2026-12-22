@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { minimatch } from "minimatch";
 import type { Command } from "./contracts.js";
 
-/** Validate `generated` globs: relative, `/`-separated patterns of packed files that the build writes instead of Git. */
+/** Validate `generatedFiles` globs: relative, `/`-separated patterns of packed files that the build writes instead of Git. */
 export function generatedPatterns(generated: unknown): readonly string[] | undefined {
   if (generated === undefined) return undefined;
   if (!Array.isArray(generated) || generated.some((pattern) => typeof pattern !== "string" || pattern.includes("\\") ||
     pattern.split("/").some((part) => ["", ".", ".."].includes(part.trim())))) {
-    throw new Error("generated must be a list of relative glob patterns with / separators, such as dist/**.");
+    throw new Error("generatedFiles must be a list of relative glob patterns with / separators, such as dist/**.");
   }
   return Object.freeze([...generated]);
 }
@@ -28,7 +28,7 @@ async function packedFiles(root: string, prefix = ""): Promise<string[]> {
 
 /**
  * Checks that every file in an npm tarball is a regular file whose bytes match its blob in Git at `commit`, like
- * ruby-gem-release's `Package::ContentAudit`. Files that match `generated`, or lie under a download directory, are
+ * ruby-gem-release's `Package::ContentAudit`. Files that match `generatedFiles`, or lie under a download directory, are
  * build output and need not be in Git. `prefix` is the package directory inside the repository, if not its root.
  * A file whose raw bytes differ is hashed again by Git with its attributes, so line endings that Git converts on
  * checkout, as with `core.autocrlf`, still match.
@@ -68,9 +68,9 @@ export async function auditPackage(archive: string, { run, commit, generated = [
     const at = commit.slice(0, 12);
     const problems = [
       ...(missing.length ? [`npm package files are not in Git at ${at}: ${missing.join(", ")}. ` +
-        "Commit source files, or list build output in generated, such as generated: [\"dist/**\"]."] : []),
+        "Commit source files, or list build output in generatedFiles, such as generatedFiles: [\"dist/**\"]."] : []),
       ...(differing.length ? [`npm package files differ from Git at ${at}: ${differing.join(", ")}. ` +
-        "Commit them before the release, or list build output in generated."] : []),
+        "Commit them before the release, or list build output in generatedFiles."] : []),
     ];
     if (problems.length) throw new Error(problems.join(" "));
   } finally {

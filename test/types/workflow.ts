@@ -4,16 +4,16 @@ import {
   LocalExecutionProvider, notifyFailure, prepare, preflight,
   SemanticReleaseWorkflow, PatchDevelopment, AnalyzeSemanticRelease, InitializeSemanticRelease, KeepAChangelog, IntrideaChangelog, HookValidator,
   GitHubReleaseNotes, LifecycleHooks, MarkdownSection, GeneratedChangelog, ZipArchive, GitHubAction, NpmPackage, actionEntryPoints, buildCommitMessage,
-  Channel, ContainerImage, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
+  Channel, ContainerTarget, ReleaseAssets, BuildAssets, ArtifactDownload, Download, DownloadFiles, ReleaseAssetDownload, UrlDownload,
 } from "../../src/index.js";
 import type {
   Step, BuiltRelease, ReleaseOptions, Changelog, PackagePublisher, ReleaseValidator, VersionPolicy, DevelopmentPolicy,
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
   ExecutionContext, ExecutionProvider, ReleaseNotesSource, ReleaseState, ReleaseAssetFile, CommittedRelease, Downloader,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
-  LifecycleHook, LifecycleContext,
+  LifecycleHook, ReleaseHookContext,
 } from "../../src/index.js";
-import { TestGitHubDownloader, withDownloader } from "../../src/testing.js";
+import { SimulatedGitHubDownloader, withDownloader } from "../../src/testing.js";
 
 export async function commitContract(repository: ReleaseRepository, tree: string) {
   await repository.commitRelease("0.1.2", tree);
@@ -86,7 +86,7 @@ new ReleaseWorkflow({ changelog: new Notes(), versions: new Versions(), provider
 new ReleaseWorkflow({ development: new Development() });
 new ReleaseWorkflow({ development: null });
 new SemanticReleaseWorkflow({ development: new PatchDevelopment() });
-// @ts-expect-error nextDevelopment was replaced by development.
+// @ts-expect-error nextDevelopment is not an option; development sets the policy.
 new SemanticReleaseWorkflow({ nextDevelopment: true });
 // @ts-expect-error A development policy implements next.
 new ReleaseWorkflow({ development: true });
@@ -103,7 +103,7 @@ new Channel({ keep: "10" });
 new ReleaseWorkflow({ channels: { next: true } });
 void release(new ReleaseWorkflow(), { version: "next" });
 void preflight(new ReleaseWorkflow(), { version: "next" });
-void notifyFailure(new ReleaseWorkflow({ successCommand: ["notify"], failureCommand: ["notify"] }), { artifacts: "retained" });
+void notifyFailure(new ReleaseWorkflow({ successCommand: ["notify"], failureCommand: ["notify"] }), { artifactDirectory: "retained" });
 new ReleaseWorkflow({ workspaces: ["@example/core"], gitUserName: "Robot", gitUserEmail: "robot@example.com" });
 // @ts-expect-error Commands are program and argument lists, not shell strings.
 new ReleaseWorkflow({ successCommand: "notify" });
@@ -145,7 +145,7 @@ new KeepAChangelog("CHANGELOG.md", { sections: "Added" });
 new IntrideaChangelog("CHANGELOG.md", { placeholder: null });
 class CheckBuiltArchive implements LifecycleHook<"build", "after"> {
   readonly id = "check-built-archive";
-  async run(hookContext: LifecycleContext<"build", "after">): Promise<void> {
+  async run(hookContext: ReleaseHookContext<"build", "after">): Promise<void> {
     hookContext.output.state.artifacts[0].integrity satisfies string;
     hookContext.execution.release?.version satisfies string | undefined;
     // @ts-expect-error Hook metadata is immutable.
@@ -170,8 +170,8 @@ hooks.before("anything", new CheckBuiltArchive());
 // @ts-expect-error Hooks are class-based registries, not selector objects.
 new ReleaseWorkflow({ hooks: { build: async () => {} } });
 export function lifecyclePayloads(
-  beforeInitialize: LifecycleContext<"initialize", "before">,
-  preparation: LifecycleContext<"prepare" | "next", "before" | "after">,
+  beforeInitialize: ReleaseHookContext<"capture", "before">,
+  preparation: ReleaseHookContext<"prepare" | "next", "before" | "after">,
 ) {
   beforeInitialize.input.version satisfies string | undefined;
   preparation.context.version satisfies string;
@@ -269,10 +269,10 @@ new ReleaseWorkflow({
   ],
   assets: new ReleaseAssets({ files: ["release/*"], artifactCheckCommand: ["node", "check.js"] }),
 });
-new TestGitHubDownloader().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Downloader;
-void new ReleaseWorkflow(withDownloader({ download: [new ArtifactDownload({ name: "binary-*", into: "release" })] }, new TestGitHubDownloader()));
+new SimulatedGitHubDownloader().bind({ cwd: ".", run: async () => "", env: {} }) satisfies Downloader;
+void new ReleaseWorkflow(withDownloader({ download: [new ArtifactDownload({ name: "binary-*", into: "release" })] }, new SimulatedGitHubDownloader()));
 // @ts-expect-error The downloader is not a configuration option.
-new ReleaseWorkflow({ downloader: new TestGitHubDownloader() });
+new ReleaseWorkflow({ downloader: new SimulatedGitHubDownloader() });
 // @ts-expect-error Downloads are Download instances, not plain objects.
 new ReleaseWorkflow({ download: [{ name: "binary-*", into: "release" }] });
 // @ts-expect-error Each download needs a directory.
@@ -307,9 +307,9 @@ export async function actionContracts(action: GitHubAction, artifact: BuiltRelea
 }
 new ReleaseWorkflow({ floatingTags: ["major", "minor"] });
 new SemanticReleaseWorkflow({ floatingTags: ["major"] });
-new ReleaseWorkflow({ containers: [new ContainerImage({ registry: "ghcr.io", repository: "example/tool", images: ["*.tar.gz"] })] });
+new ReleaseWorkflow({ containers: [new ContainerTarget({ registry: "ghcr.io", repository: "example/tool", images: ["*.tar.gz"] })] });
 // @ts-expect-error A container image names its archives.
-new ContainerImage({ registry: "ghcr.io", repository: "example/tool" });
+new ContainerTarget({ registry: "ghcr.io", repository: "example/tool" });
 // @ts-expect-error Floating tags are major or minor version tags only.
 new ReleaseWorkflow({ floatingTags: ["patch"] });
 // @ts-expect-error Floating tags are a list.

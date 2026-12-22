@@ -21,11 +21,11 @@ test("CLI flags and configuration errors fail without publishing", async (t) => 
   await writeFile(join(cwd, "package.json"), '{"type":"module"}\n');
   for (const args of [
     ["release"], ["release", "--config", "missing.js"],
-    ["release", "--unknown"], ["release", "--version"],
+    ["release", "--unknown"], ["release", "--release-version"],
     ["release", "extra"], ["verify", "--config", "npr.config.js"],
-    ["verify", "--artifacts", cwd], ["verify", "--repo", "owner/example"], ["verify", "--repo", "", "--artifacts", cwd],
-    ["verify", "--attestations", "provenance", "--artifacts", cwd], ["verify", "--attestations"],
-    ["complete", "--version", "1.0.0"], ["complete"],
+    ["verify", "--artifact-directory", cwd], ["verify", "--repo", "owner/example"], ["verify", "--repo", "", "--artifact-directory", cwd],
+    ["verify", "--attestations", "provenance", "--artifact-directory", cwd], ["verify", "--attestations"],
+    ["complete", "--release-version", "1.0.0"], ["complete"],
   ]) {
     const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: "utf8" });
     assert.equal(result.status, 1, JSON.stringify(args));
@@ -47,7 +47,7 @@ class ProjectRelease {
 }
 export default Workflow.start().then(new ProjectRelease());
 `);
-  const result = spawnSync(process.execPath, [entry, "release", "--config", "npr.config.mjs", "--version", "1.2.3"], {
+  const result = spawnSync(process.execPath, [entry, "release", "--config", "npr.config.mjs", "--release-version", "1.2.3"], {
     cwd, encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);

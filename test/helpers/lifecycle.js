@@ -16,7 +16,7 @@ export async function checkLifecycle(t, api) {
     }
   }
   let hooks = new api.LifecycleHooks();
-  for (const stage of ["initialize", "validate", "commit", "build", "publish", "push", "host", "verify", "success"]) {
+  for (const stage of ["capture", "validate", "commit", "build", "publish", "push", "host", "verify", "success"]) {
     hooks = hooks.before(stage, new Record(stage)).after(stage, new Record(stage));
   }
   hooks = hooks
@@ -57,7 +57,7 @@ export async function checkLifecycle(t, api) {
   const state = await workflow.run({ ...fixture, version: "0.2.0" });
   assert.equal(await fixture.git("show", `${state.releaseCommit}:LIFECYCLE.txt`), "Release 0.2.0\n");
   assert.deepEqual(events, [
-    "initialize:before:1:initialize", "initialize:after:1:initialize",
+    "capture:before:1:capture", "capture:after:1:capture",
     "prepare:before:1:first", "prepare:before:2:second", "prepare:after:1:release-edit",
     "validate:before:1:validate", "validate:after:1:validate",
     "commit:before:1:commit", "commit:after:1:commit",

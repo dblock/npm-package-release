@@ -90,10 +90,10 @@ test("invalid inputs fail safely and repeated artifact directories preserve unre
   const subdirectory = join(fixture.cwd, "subdirectory");
   await mkdir(subdirectory);
   await assert.rejects(release(new ReleaseWorkflow(fixture.config), { ...fixture, cwd: subdirectory }), /repository root/u);
-  await mkdir(fixture.artifacts);
-  await writeFile(join(fixture.artifacts, "preserve.txt"), "Do not overwrite.");
+  await mkdir(fixture.artifactDirectory);
+  await writeFile(join(fixture.artifactDirectory, "preserve.txt"), "Do not overwrite.");
   await release(new ReleaseWorkflow(fixture.config), fixture);
-  assert.equal(await readFile(join(fixture.artifacts, "preserve.txt"), "utf8"), "Do not overwrite.");
+  assert.equal(await readFile(join(fixture.artifactDirectory, "preserve.txt"), "utf8"), "Do not overwrite.");
 });
 
 test("remote tag lookup failures are not interpreted as tag absence", async (t) => {

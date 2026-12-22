@@ -10,11 +10,11 @@ export type * from "./contracts.js";
 export { Workflow } from "./workflow.js";
 export { LifecycleHooks } from "./lifecycle.js";
 export type {
-  LifecycleHook, LifecycleContext, LifecycleStages, LifecycleStage, HookTiming, LifecycleHookFailure, LifecycleFailure,
+  LifecycleHook, ReleaseHookContext, ReleaseSteps, ReleaseStep, HookTiming, LifecycleHookFailure, LifecycleFailure,
 } from "./lifecycle.js";
 export type { Step, StepEvent, WorkflowObserver, WorkflowRunOptions } from "./workflow.js";
-export { ContainerImage, OciContainerPublisher } from "./container.js";
-export type { ContainerAuth, ContainerImageOptions, ContainerPublisher, ContainerRelease, RegistryClientFactory } from "./container.js";
+export { ContainerTarget, OciContainerPublisher } from "./container.js";
+export type { ContainerAuth, ContainerTargetOptions, ContainerPublisher, ContainerRelease, RegistryClientFactory } from "./container.js";
 export { RegistryClient, RegistryCredentials, RegistryError } from "./container-registry.js";
 export type { ContainerRepositoryClient } from "./container-registry.js";
 export { Release } from "./release-description.js";
@@ -33,8 +33,8 @@ export { ArtifactDownload, Download, ReleaseAssetDownload, UrlDownload } from ".
 export type {
   DownloadedFile, Downloader, DownloadRecordFile, DownloadWriter,
 } from "./download.js";
-export { CHANNEL_DESTINATIONS, Channel } from "./channel.js";
-export type { ChannelDestination } from "./channel.js";
+export { DESTINATIONS, Channel } from "./channel.js";
+export type { Destination } from "./channel.js";
 export { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds } from "./attestation.js";
 export type { AttestationKind, AttestationSubject, ReleaseAttestation } from "./attestation.js";
 export { ZipArchive } from "./zip.js";

@@ -2,13 +2,14 @@
 
 ## 0.8.0 (Next)
 
-- [#100](https://github.com/dblock/npm-package-release/pull/100): Publish the `docker save` or OCI layout release assets as multi-architecture container images to `ghcr.io` and other registries with `containers: [new ContainerImage({ registry, repository, images })]`, without a container runtime. The workflow's GitHub token logs in to `ghcr.io` only; other registries take a login from variables. - [@dblock](https://github.com/dblock).
+- [#100](https://github.com/dblock/npm-package-release/pull/100): Publish the `docker save` or OCI layout release assets as multi-architecture container images to `ghcr.io` and other registries with `containers: [new ContainerTarget({ registry, repository, images })]`, without a container runtime. The workflow's GitHub token logs in to `ghcr.io` only; other registries take a login from variables. - [@dblock](https://github.com/dblock).
 - [#101](https://github.com/dblock/npm-package-release/pull/101): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
 - [#103](https://github.com/dblock/npm-package-release/pull/103): The reusable workflow's `dry-run` also prepares the release and uploads its artifacts, so build and packaging errors show up without releasing. It still pushes and publishes nothing - [@dblock](https://github.com/dblock).
 - [#104](https://github.com/dblock/npm-package-release/pull/104): Run a program after a release succeeds or fails with the `successCommand` and `failureCommand` options. It gets the version, tag, and error in `NPR_` variables. The new `npr notify-failure` command lets the Actions interfaces report failures before publication - [@dblock](https://github.com/dblock).
 - [#105](https://github.com/dblock/npm-package-release/pull/105): Choose who authors release commits and tags with the `git-user-name` and `git-user-email` workflow inputs, or the `gitUserName` and `gitUserEmail` options - [@dblock](https://github.com/dblock).
 - [#106](https://github.com/dblock/npm-package-release/pull/106): Release several npm workspaces with one version, tag, and GitHub Release with the `workspaces` option - [@dblock](https://github.com/dblock).
 - [#108](https://github.com/dblock/npm-package-release/pull/108): Simplified the documentation and linked the shared releases-as-code design for common behavior - [@dblock](https://github.com/dblock).
+- [#109](https://github.com/dblock/npm-package-release/pull/109): **Breaking:** renamed CLI flags, configuration keys, hook steps, and SDK types to the names shared by the Releases as Code libraries; see [UPGRADING](UPGRADING.md#070-to-080) - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)

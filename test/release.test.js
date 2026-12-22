@@ -16,17 +16,17 @@ test("release uses actual Git pushes, npm tests/lint, and exact archive consumer
   await fixture.assertReleased(result);
   assert.equal(result.version, "0.2.0");
   assert.equal(result.nextVersion, "0.2.1");
-  assert.ok((await fixture.git("bundle", "list-heads", join(fixture.artifacts, "next.bundle"))).includes(result.nextCommit));
+  assert.ok((await fixture.git("bundle", "list-heads", join(fixture.artifactDirectory, "next.bundle"))).includes(result.nextCommit));
   assert.equal(fixture.lookups.every((lookup) => lookup.endsWith("@0.2.0")), true);
   assert.ok(fixture.events.lastIndexOf("npm view") > fixture.events.indexOf("next"));
   const again = await verify(fixture);
   assert.equal(again.version, "0.2.0");
   assert.equal(fixture.published.length, 1);
-  await writeFile(join(fixture.artifacts, "release.json"), JSON.stringify({
+  await writeFile(join(fixture.artifactDirectory, "release.json"), JSON.stringify({
     ...again, name: "--registry=invalid",
   }));
   await assert.rejects(verify(fixture), /Invalid retained package name/u);
-  await writeFile(join(fixture.artifacts, "release.json"), JSON.stringify({
+  await writeFile(join(fixture.artifactDirectory, "release.json"), JSON.stringify({
     ...again, artifacts: [{ ...again.artifacts[0], integrity: "corrupted metadata" }],
   }));
   await assert.rejects(verify(fixture), /Retained archive integrity mismatch/u);
@@ -35,7 +35,7 @@ test("release uses actual Git pushes, npm tests/lint, and exact archive consumer
 test("missing registry visibility times out after hosting and next preparation without republishing", async (t) => {
   const fixture = await releaseFixture(t, { missingLookups: 100 });
   const result = await release(new ReleaseWorkflow(fixture.config), fixture);
-  assert.equal(result.verification, "unverified");
+  assert.equal(result.verification, "not-visible");
   assert.equal(fixture.published.length, 1);
   assert.equal(result.phase, "next");
   assert.ok(fixture.events.some((event) => event.includes("release could not be verified")));
@@ -80,9 +80,6 @@ test("development is a policy with next, or null without a next hook", () => {
   assert.equal(new PatchDevelopment().next("1.2.3"), "1.2.4");
   assert.throws(() => new PatchDevelopment().next("latest"), /Cannot increment the selected version\./u);
   for (const Workflow of [ReleaseWorkflow, SemanticReleaseWorkflow]) {
-    for (const nextDevelopment of [true, false]) {
-      assert.throws(() => new Workflow({ nextDevelopment }), /nextDevelopment was replaced by development/u);
-    }
     for (const development of [true, {}, { next: "1.0.0" }]) {
       assert.throws(() => new Workflow({ development }), /development must implement next, or be null\./u);
     }

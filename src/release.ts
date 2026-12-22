@@ -17,7 +17,7 @@ import { channelOptions } from "./channel.js";
 import { containerOptions } from "./container.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
-import type { ReleaseConfig, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
+import type { Configuration, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
 import {
   DirectoryReleaseStore, HookValidator, NumericPatchVersions, RegistryVisibility, releaseArtifacts,
 } from "./services.js";
@@ -29,7 +29,7 @@ import {
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
 export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedRelease>,
-  config: Pick<ReleaseConfig, "assets" | "download" | "containers"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
+  config: Pick<Configuration, "assets" | "download" | "containers"> = {}): Workflow<ReleaseOptions, BuiltRelease> {
   const committed = workflow.then(new ValidateRelease()).then(new CommitRelease());
   const downloaded = config.download?.length ? committed.then(new DownloadFiles()) : committed;
   const built = config.assets !== undefined ? downloaded.then(new BuildAssets()) : downloaded;
@@ -37,7 +37,7 @@ export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedReleas
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
-  config: Pick<ReleaseConfig, "development" | "floatingTags" | "channels" | "containers">): Workflow<ReleaseOptions, ReleaseState> {
+  config: Pick<Configuration, "development" | "floatingTags" | "channels" | "containers">): Workflow<ReleaseOptions, ReleaseState> {
   const created = workflow.then(new VerifyPreservedRelease()).then(new RecordAttestation()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
   const published = config.containers !== undefined ? created.then(new PublishContainers()) : created;
   const moved = config.floatingTags !== undefined ? published.then(new MoveFloatingTags()) : published;
@@ -50,7 +50,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
   readonly workflow: Workflow<ReleaseOptions, ReleaseState>;
   readonly preparation: Workflow<ReleaseOptions, BuiltRelease>;
 
-  constructor(private readonly config: ReleaseConfig = {}) {
+  constructor(private readonly config: Configuration = {}) {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
@@ -123,13 +123,13 @@ export async function release<Output>(workflow: Step<ReleaseOptions, Output>, op
 }
 
 export async function verify({
-  cwd = process.cwd(), artifacts, run = command, log = console.log, env = process.env, services = {}, provider = currentExecutionProvider(env),
+  cwd = process.cwd(), artifactDirectory: directory, run = command, log = console.log, env = process.env, services = {}, provider = currentExecutionProvider(env),
   attestations, repository,
 }: VerifyOptions = {}): Promise<ReleaseState> {
   const kinds = attestationKinds(attestations);
   if (repository !== undefined && !kinds.length) throw new Error("repository applies to attestations.");
   const execute = scopedCommand(cwd, run, "UTC", "verify", env);
-  const store = services.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, artifacts));
+  const store = services.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, directory));
   const state = await store.read();
   if (kinds.includes("build-provenance")) {
     await verifyAttestations({ directory: store.directory, state, repository, run: execute, log });
@@ -140,7 +140,7 @@ export async function verify({
     artifact?.commit !== undefined ? new GitHubAction({ cwd, run: execute, env })
       : artifact?.filename?.endsWith(".zip") ? new ZipArchive({ cwd, run: execute, env }) : npm));
   return verifyRetained(log, provider, {
-    repository: services.repository || new Git(execute, { branch: state.branch, remote: state.remote }),
+    repository: services.repository || new Git(execute, { defaultBranch: state.branch, remote: state.remote }),
     project: projects[0] ?? npm, projects, publisher, store,
     verifier: publisher ? services.verifier || new RegistryVisibility(publisher) : null,
     changelog: services.changelog || null, host: services.host || null,

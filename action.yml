@@ -24,7 +24,7 @@ runs:
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         NPR_ATTESTATIONS: ${{ inputs.attestations }}
         GH_TOKEN: ${{ github.token }}
-      run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
+      run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --release-version "$NPR_VERSION"
     - name: Prepare Release
       id: prepare
       shell: bash
@@ -35,7 +35,7 @@ runs:
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         GH_TOKEN: ${{ github.token }}
-      run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
+      run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Preserve Prepared Release Artifacts
       id: preserve
       uses: actions/upload-artifact@v7.0.2
@@ -65,7 +65,7 @@ runs:
         NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
         NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         GH_TOKEN: ${{ github.token }}
-      run: npm exec --offline -- npr release --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
+      run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Run Failure Command
       # npr release runs the command itself; this covers preparation and the steps between it and publication.
       if: >-
@@ -78,7 +78,7 @@ runs:
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         GH_TOKEN: ${{ github.token }}
-      run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$NPR_ARTIFACTS"
+      run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Preserve Release Artifacts
       if: ${{ always() }}
       uses: actions/upload-artifact@v7.0.2

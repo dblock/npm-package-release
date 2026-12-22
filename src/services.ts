@@ -334,6 +334,6 @@ export class RegistryVisibility implements RegistryVerifier {
         await setTimeout(delay);
       }
     }
-    return "unverified";
+    return "not-visible";
   }
 }
