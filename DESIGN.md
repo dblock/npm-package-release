@@ -36,7 +36,9 @@ This repository's `self-release.yml` calls the local `release.yml` with `build-c
 
 ### Preflight
 
-Like ruby-gem-release, both interfaces run `npr preflight` before preparation, and the reusable workflow's `dry-run` runs only that. Preflight never edits, commits, tags, pushes, packs, or publishes. It reuses the release's checkout and branch checks, exchanges the job's OIDC token at npm as `npm publish` does, runs `git push --dry-run`, reads the tags of each configured container repository, and reads the GitHub rulesets that would reject the branch, release tag, or floating tag pushes. The exchanged npm credential is masked and never used. Classic branch protection is unreadable without admin access, so it only warns. Tests inject the HTTP client and `gh`, and never reach npm or GitHub.
+Like ruby-gem-release, both interfaces run `npr preflight` before preparation. Preflight never edits, commits, tags, pushes, packs, or publishes. It reuses the release's checkout and branch checks, exchanges the job's OIDC token at npm as `npm publish` does, runs `git push --dry-run`, reads the tags of each configured container repository, and reads the GitHub rulesets that would reject the branch, release tag, or floating tag pushes. The exchanged npm credential is masked and never used. Classic branch protection is unreadable without admin access, so it only warns. Tests inject the HTTP client and `gh`, and never reach npm or GitHub.
+
+Like rust-crate-release, the reusable workflow's `dry-run` also runs `npr prepare` and uploads its artifacts, so a build or packaging error shows up before a real release. Preparation is local: it commits and tags only in the job's checkout and pushes and publishes nothing. Project commands and hooks run as in a release, so they must not push or publish either. The job then skips attestation, publication, and the final upload.
 
 ### Registry Bootstrap
 

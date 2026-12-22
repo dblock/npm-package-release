@@ -507,7 +507,7 @@ Containers are published only when `containers` lists them. They need `assets` a
 - **Prereleases and channel builds.** They take no tags and publish no image. Their assets must still be readable images.
 - **Order.** Before the release tag exists, npr builds the index and fails on a conflicting version tag. After the GitHub Release is created, it publishes each registry in turn, then reads every tag back. A failed registry does not stop the others, and the error names each one that failed. A retry with the same release assets uploads only what a registry lacks. `npr verify` fails for a registry that does not hold the image the release meant to publish.
 
-`npr preflight`, and so a [dry run](#dry-run), only reads each repository's tags. It builds no assets, so it cannot compare digests. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
+`npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare digests. A [dry run](#dry-run) builds them, and for a stable version also compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
 
 The digest of a layer that npr compresses depends on the zlib in Node.js, so retry a failed release with the same Node.js version. A new build of an image usually has another digest, which a registry that already holds the version refuses. So a retry that builds the images again, such as a new Actions attempt, completes only if the build is reproducible. Otherwise, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
@@ -832,7 +832,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
 | `container` | None |
 | `system-setup-command` | None |
-| `dry-run` | `false`; `true` only checks [release prerequisites](#release-prerequisites) |
+| `dry-run` | `false`; `true` builds and uploads the release without pushing or publishing it; see [Dry Run](#dry-run) |
 | `attestations` | None; `build-provenance` creates [build provenance attestations](#build-provenance-attestations) before publication |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
@@ -856,14 +856,14 @@ The check cannot confirm that npm will accept the package. It does not check rul
 
 ### Dry Run
 
-Set `dry-run: true` to run only the prerequisite checks. The job still installs dependencies, runs `build-command`, and runs in the `release` environment, so its required reviewers still approve it. It never edits, commits, tags, pushes, packs, or publishes, and uploads no artifacts. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
+Set `dry-run: true` to rehearse a release. The job runs the [prerequisite checks](#release-prerequisites), prepares the release with `npr prepare`, and uploads the prepared artifacts. It runs validation, hooks, and asset builds, and writes the version, changelog, commit, and tag in the job's checkout only, which the runner discards. It never pushes, publishes, attests, or creates a GitHub Release, and `success` hooks don't run. A preparation that fails runs `failure` hooks, as a local `npr prepare` does. Your own validators, hooks, and asset commands run with the job's permissions, including `GH_TOKEN`, so they must not push or publish. It still runs in the `release` environment, so its required reviewers still approve it. It also catches setup output, such as `node_modules/`, that `.gitignore` is missing. To dispatch dry runs, add a boolean input to your caller:
 
 ```yaml
 on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Check release prerequisites without releasing.
+        description: Build the release without publishing it.
         type: boolean
         default: false
 

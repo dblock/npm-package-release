@@ -39,7 +39,7 @@ on:
         type: string
         default: UTC
       dry-run:
-        description: Only check release prerequisites; edit, push, and publish nothing.
+        description: Check, build, validate, and upload the release, then push and publish nothing.
         type: boolean
         default: false
       attestations:
@@ -144,14 +144,12 @@ jobs:
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"
       - name: Prepare Release
-        if: ${{ !inputs.dry-run }}
         env:
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --version "$NPR_VERSION" --artifacts "$RUNNER_TEMP/npr-release"
       - name: Preserve Prepared Release Artifacts
         id: preserve
-        if: ${{ !inputs.dry-run }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-release-prepared-${{ github.run_id }}-${{ github.run_attempt }}
