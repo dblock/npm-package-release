@@ -77,6 +77,14 @@ export async function checkActions(t, archive, files = [
       assert.deepEqual(steps.filter((step) => step.if?.includes("dry-run")).map((step) => step.name),
         ["Attest Release Files", "Publish Release", "Run Failure Command", "Preserve Release Artifacts"]);
     }
+    if (file !== "action.yml") {
+      const identity = steps.find((step) => step.name === "Configure Git Identity");
+      assert.deepEqual(identity.env, { NPR_GIT_USER_NAME: "${{ inputs.git-user-name }}", NPR_GIT_USER_EMAIL: "${{ inputs.git-user-email }}" });
+      assert.equal(identity.run.trim(), 'git config --local user.name "$NPR_GIT_USER_NAME"\ngit config --local user.email "$NPR_GIT_USER_EMAIL"');
+      const inputs = releaseDefinition.on.workflow_call.inputs;
+      assert.equal(inputs["git-user-name"].default, "github-actions[bot]");
+      assert.equal(inputs["git-user-email"].default, "41898282+github-actions[bot]@users.noreply.github.com");
+    }
     // A failure that npr release cannot see, in preparation or before publication, runs the failure command.
     const notify = steps.find((step) => step.name === "Run Failure Command");
     assert.equal(notify.if.replaceAll(/\s+/gu, " "), "${{ failure() && " + (file === "action.yml" ? "" : "!inputs.dry-run && ") +

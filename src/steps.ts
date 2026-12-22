@@ -389,6 +389,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const repository = this.config.repository ||
       new Git(execute, {
         branch: this.config.branch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
+        userName: this.config.gitUserName, userEmail: this.config.gitUserEmail,
       });
     if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
       throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
