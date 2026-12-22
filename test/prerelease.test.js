@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers";
 import test from "node:test";
 import {
   release, releaseChangelog, nextChangelog, GitHubReleaseHost, NumericPatchVersions, PatchDevelopment, ReleaseWorkflow,
@@ -216,4 +217,46 @@ test("the GitHub release host marks prereleases and refuses an existing release 
   // An explicit latest: true never makes a prerelease the latest release.
   const create = calls.find((args) => args[0] === "release");
   assert.deepEqual(create.slice(-2), ["--prerelease", "--latest=false"]);
+});
+
+test("the GitHub release host creates the release again while GitHub does not see the pushed tag", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "npr-unseen-tag-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const archive = join(directory, "example-1.0.0.tgz");
+  const notes = join(directory, "release-notes.md");
+  await writeFile(archive, "archive");
+  await writeFile(notes, "- Notes.\n");
+  const identity = { name: "example", version: "1.0.0" };
+  const metadata = { tag_name: "v1.0.0", name: "1.0.0", body: "- Notes.", draft: false, prerelease: false,
+    assets: [{ name: "example-1.0.0.tgz", digest: `sha256:${createHash("sha256").update("archive").digest("hex")}` }] };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // Each case runs the fake clock until the host settles.
+  async function create(failures, message) {
+    let attempts = 0, done = false;
+    const host = new GitHubReleaseHost(async (program, args) => {
+      if (args[0] === "release") {
+        if (++attempts <= failures) throw new Error(`Command failed: gh release create\n${message}`);
+        return "";
+      }
+      if (attempts <= failures) throw Object.assign(new Error("Not Found"), { stdout: "HTTP/2.0 404 Not Found\n\n{}" });
+      return `HTTP/2.0 200 OK\n\n${JSON.stringify(metadata)}`;
+    }, "owner/example");
+    const result = host.create(identity, { archive, notes }).then(() => undefined, (error) => error).finally(() => { done = true; });
+    let waited = 0;
+    while (!done) {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(100);
+      waited += 100;
+      assert.ok(waited < 10_000_000, "the host never settled");
+    }
+    return { attempts, error: await result };
+  }
+  const unseen = "tag v1.0.0 doesn't exist in the repo owner/example, aborting due to --verify-tag flag";
+  assert.deepEqual(await create(5, unseen), { attempts: 6, error: undefined });
+  const exhausted = await create(6, unseen);
+  assert.equal(exhausted.attempts, 6);
+  assert.match(exhausted.error.message, /aborting due to --verify-tag flag/u);
+  const other = await create(1, "HTTP 403: Resource not accessible by integration");
+  assert.equal(other.attempts, 1);
+  assert.match(other.error.message, /HTTP 403/u);
 });

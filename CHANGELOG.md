@@ -16,6 +16,7 @@
 - [#113](https://github.com/dblock/npm-package-release/pull/113): Fix open Dependabot alerts in development dependencies by updating `katex`, `glob` and `minimatch` - [@dblock](https://github.com/dblock).
 - [#115](https://github.com/dblock/npm-package-release/pull/115): Faster pull request checks, with one test shard on each Ubuntu environment, package validations that run at once, and earlier runs cancelled by a new push - [@dblock](https://github.com/dblock).
 - [#116](https://github.com/dblock/npm-package-release/pull/116): **Breaking:** channel builds no longer come from the default branch when `branches` leaves it out, as the list replaces the default - [@dblock](https://github.com/dblock).
+- [#117](https://github.com/dblock/npm-package-release/pull/117): Retry GitHub Release creation while GitHub does not see the pushed tag, and let a rerun from the source commit pass the push access check once the release is pushed - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.7.0 (2026/12/19)
