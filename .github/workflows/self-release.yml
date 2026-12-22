@@ -11,7 +11,7 @@ on:
         type: string
         default: UTC
       dry-run:
-        description: Only check release prerequisites; edit, push, and publish nothing.
+        description: Check, build, validate, and upload the release, then push and publish nothing.
         type: boolean
         default: false
 

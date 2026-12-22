@@ -70,9 +70,13 @@ export async function checkActions(t, archive, files = [
     assert.equal(steps[publicationStep].env.NPR_ARTIFACT_ID, "${{ steps.preserve.outputs.artifact-id }}");
     assert.equal(upload.with["if-no-files-found"], "error");
     assert.equal(upload.with["include-hidden-files"], true);
-    // A dry run of the reusable workflow stops after preflight; nothing else changes when a step runs.
-    const gate = file === "action.yml" ? undefined : "${{ !inputs.dry-run }}";
-    for (const index of [preparation, preparation + 1, publicationStep]) assert.equal(steps[index].if, gate);
+    // A dry run of the reusable workflow prepares and uploads, then skips attestation, publication, and the final upload.
+    for (const index of [preparation, preparation + 1]) assert.equal(steps[index].if, undefined);
+    assert.equal(steps[publicationStep].if, file === "action.yml" ? undefined : "${{ !inputs.dry-run }}");
+    if (file !== "action.yml") {
+      assert.deepEqual(steps.filter((step) => step.if?.includes("dry-run")).map((step) => step.name),
+        ["Attest Release Files", "Publish Release", "Preserve Release Artifacts"]);
+    }
     const prerequisites = steps[preparation - 1];
     assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"`);
     assert.equal(prerequisites.if, undefined);
@@ -214,8 +218,12 @@ if (args[0] === "attestation") {
     // The reusable workflow checks out the commit a workflow run tested for a channel release, detached.
     const changelog = await readFile(join(fixture.cwd, "CHANGELOG.md"), "utf8").catch(() => null);
     if (channel) await fixture.git("switch", "--quiet", "--detach");
+    const remoteRefs = await fixture.git("ls-remote", "origin");
     await command("bash", ["-euo", "pipefail", "-c", steps[preparation].run], { cwd: fixture.cwd, env });
+    // Preparation, the last thing a dry run does before uploading, pushes and publishes nothing.
+    assert.equal(await fixture.git("ls-remote", "origin"), remoteRefs);
     await assert.rejects(readFile(publication), { code: "ENOENT" });
+    await assert.rejects(readFile(hosted), { code: "ENOENT" });
     const durable = join(fixture.directory, "uploaded-artifacts");
     await cp(artifacts, durable, { recursive: true });
     const prepared = JSON.parse(await readFile(join(durable, "release.json"), "utf8"));
