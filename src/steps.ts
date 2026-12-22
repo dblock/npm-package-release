@@ -129,6 +129,8 @@ export class ReleaseObserver implements WorkflowObserver {
     const context = isReleaseContext(input) ? input : output;
     if (!isReleaseContext(context)) return;
     const { runtime } = context;
+    // Restoring comes first, so a state file that cannot be saved does not prevent it.
+    if (!context.state.releaseCommit) await restore(runtime);
     const state = await runtime.services.store.read();
     const failedHook = runtime.lifecycle?.details(error);
     await runtime.services.store.save({
@@ -137,6 +139,19 @@ export class ReleaseObserver implements WorkflowObserver {
       ...(id === "next" && state.verification !== "verified" ? { verification: "failed" } : {}),
     });
     runtime.log(`[npr] failed step ${id}; last phase ${state.phase}; recovery artifacts: ${runtime.services.store.directory}`);
+  }
+}
+
+/** Puts back the edits of a release that failed before its commit. */
+async function restore(runtime: ReleaseRuntime): Promise<void> {
+  try {
+    const left = await runtime.services.repository.restore?.();
+    if (!left) return;
+    runtime.log(left.length ? `[npr] Restored the release files. These other changes are left in the checkout:\n${left.join("\n")}`
+      : "[npr] Restored the release files.");
+  } catch (error) {
+    // The error that stopped the release is the one to report.
+    runtime.log(`[npr] Restoring the release files failed. ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

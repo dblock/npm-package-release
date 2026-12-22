@@ -20,7 +20,7 @@ Pass service instances to `ReleaseWorkflow(options)` or `InitializeRelease(optio
 
 | Service | Interface | Default and Alternatives |
 | --- | --- | --- |
-| `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, optional [floating tag](usage.md#floating-tags) methods, and an optional `releaseNotes(version)` that reads [generated notes](changelogs.md#github-release-notes) from a release tag. |
+| `repository` | `ReleaseRepository` | `Git`, with trusted staging, atomic release pushes, ref verification, optional [floating tag](usage.md#floating-tags) methods, an optional `restore()` that [restores the release files](usage.md#failures-before-the-release-commit) after a failure, and an optional `releaseNotes(version)` that reads [generated notes](changelogs.md#github-release-notes) from a release tag. |
 | `project` | `PackageProject` | `NpmPackage`; [`ZipArchive`](usage.md#zip-archives) for a reproducible zip of a build directory; [`GitHubAction`](usage.md#github-actions-releases) for a build commit tagged on top of the release commit. |
 | `publisher` | `PackagePublisher` | `NpmPackage`, with checksum reconciliation and exact-archive publication, under `latest` or the [patch branch](usage.md#patch-branches) dist-tag; `null` for [releases without a registry](usage.md#releases-without-a-registry). |
 | `changelog` | `Changelog` | `KeepAChangelog`; `IntrideaChangelog`, [`GitHubReleaseNotes`](changelogs.md#github-release-notes), a custom class, or `null` to skip built-in notes. A changelog with `generate` produces notes once before edits; see [Changelog Templates](changelogs.md#github-release-notes). |
@@ -124,6 +124,6 @@ Types describe data dependencies only; a custom workflow owns any safety guarant
 
 ### Observers and Diagnostics
 
-Start compositions with `ReleaseObserver`, which logs steps and records the active and failing step in `release.json`. The runner stops on the first failure without retrying. Custom observers supplement it; see [Class-based Notifications](execution.md#class-based-notifications).
+Start compositions with `ReleaseObserver`, which logs steps and records the active and failing step in `release.json`. When a step fails before the release commit, it also [restores the release files](usage.md#failures-before-the-release-commit). The runner stops on the first failure without retrying. Custom observers supplement it; see [Class-based Notifications](execution.md#class-based-notifications).
 
 Custom steps save diagnostics with `runtime.services.store.save(state)`, or `runtime.report(state, phase)` to also log. `verify({ services })` accepts replacement services; `npr verify` uses the defaults. See [Recovery and Reconciliation](recovery.md).

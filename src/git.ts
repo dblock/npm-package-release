@@ -36,6 +36,16 @@ export function gitUserOptions(config: Configuration) {
   return options;
 }
 
+function describeChange([status, path, source]: [string, string, string?]): string {
+  return `  ${status} ${JSON.stringify(path)}${source === undefined ? "" : ` (from ${JSON.stringify(source)})`}`;
+}
+
+interface PreparedEdits {
+  /** The tree of the checkout as preparation left it. */
+  readonly tree: string;
+  readonly files: readonly { readonly path: string; readonly added: boolean }[];
+}
+
 export class Git implements ReleaseRepository {
   readonly run: (...args: string[]) => Promise<string>;
   branch: string;
@@ -45,6 +55,8 @@ export class Git implements ReleaseRepository {
   readonly remote: string;
   /** The channel this repository builds, such as `next`: tagged on a detached commit, never pushed to a branch. */
   readonly channel: string | undefined;
+  /** The files the last `stage` edited, until they are committed or restored. */
+  private edits?: PreparedEdits;
   /** The branch a detached channel checkout was built from, when the execution provider knows it. */
   readonly sourceBranch: string | undefined;
   initialCommit = "";
@@ -117,7 +129,7 @@ export class Git implements ReleaseRepository {
     return (await this.run("rev-parse", "FETCH_HEAD")).trim();
   }
 
-  async clean() {
+  private async changes(): Promise<[string, string, string?][]> {
     // Git folds untracked directories, such as node_modules/ written by setup, into one entry each.
     const fields = (await this.run("status", "--porcelain=v1", "-z", "--untracked-files=normal")).split("\0");
     const entries: [string, string, string?][] = [];
@@ -127,9 +139,13 @@ export class Git implements ReleaseRepository {
       const status = field.slice(0, 2);
       entries.push([status, field.slice(3), /[RC]/u.test(status) ? fields.shift() : undefined]);
     }
+    return entries;
+  }
+
+  async clean() {
+    const entries = await this.changes();
     if (!entries.length) return;
-    const details = entries.slice(0, 20).map(([status, path, source]) =>
-      `  ${status} ${JSON.stringify(path)}${source === undefined ? "" : ` (from ${JSON.stringify(source)})`}`);
+    const details = entries.slice(0, 20).map(describeChange);
     if (entries.length > 20) details.push(`  ... ${entries.length - 20} more paths`);
     // Escape glob characters and trailing spaces; a name with control characters gets no line.
     const ignores = entries.filter(([status, path]) => status === "??" && !/[\x00-\x1f\x7f]/u.test(path))
@@ -203,10 +219,49 @@ export class Git implements ReleaseRepository {
   }
 
   async stage(edits: () => Promise<void>) {
+    // Edits kept from an earlier release must not be restored if this one cannot start.
+    this.edits = undefined;
     await this.clean();
-    await edits();
+    try {
+      await edits();
+      await this.run("add", "--all", "--", ".");
+      return (await this.run("write-tree")).trim();
+    } finally {
+      // Kept for `restore`; an error here must not replace one of the edits.
+      this.edits = await this.preparedEdits().catch(() => undefined);
+    }
+  }
+
+  private async preparedEdits(): Promise<PreparedEdits> {
     await this.run("add", "--all", "--", ".");
-    return (await this.run("write-tree")).trim();
+    const tree = (await this.run("write-tree")).trim();
+    const fields = (await this.run("diff", "--cached", "--name-status", "--no-renames", "-z", "HEAD")).split("\0");
+    const files = [];
+    for (let index = 0; index + 1 < fields.length; index += 2) {
+      files.push({ path: fields[index + 1]!, added: fields[index] === "A" });
+    }
+    return { tree, files };
+  }
+
+  async restore(): Promise<readonly string[] | undefined> {
+    const edits = this.edits;
+    this.edits = undefined;
+    if (!edits) return undefined;
+    const names = async (...args: string[]) => (await this.run(...args)).split("\0").filter(Boolean);
+    // A file that changed after preparation is left as it is.
+    const changed = new Set(await names("diff", "--name-only", "--no-renames", "-z", edits.tree, "--"));
+    // So is one that could only be put back by deleting a new file, such as a directory that became a file.
+    const added = edits.files.filter((file) => file.added).map(({ path }) => path);
+    // An untracked directory ends with a slash. A release file can be put back into it, but not in place of it.
+    const created = [...added, ...await names("ls-files", "--others", "--directory", "-z")];
+    const overlaps = (path: string) => created.some((other) =>
+      other === path || other.startsWith(`${path}/`) || (!other.endsWith("/") && path.startsWith(`${other}/`)));
+    const literal = (path: string) => `:(top,literal)${path}`;
+    const restored = edits.files.filter(({ path, added }) => !added && !changed.has(path) && !overlaps(path));
+    if (edits.files.length) await this.run("reset", "--quiet", "HEAD", "--", ...edits.files.map(({ path }) => literal(path)));
+    if (restored.length) await this.run("checkout", "--quiet", "HEAD", "--", ...restored.map(({ path }) => literal(path)));
+    const left = (await this.changes()).map(describeChange);
+    return edits.files.length || left.length ? left : undefined;
   }
 
   async unchanged(tree: string) {
@@ -220,6 +275,7 @@ export class Git implements ReleaseRepository {
   async commit(message: string, tree: string) {
     await this.unchanged(tree);
     if ((await this.run("diff", "--cached", "--name-only")).trim()) await this.run("commit", "-m", message);
+    this.edits = undefined;
     await this.clean();
     return (await this.run("rev-parse", "HEAD")).trim();
   }
@@ -316,6 +372,7 @@ export class Git implements ReleaseRepository {
       throw new Error("Existing release or development tree differs from the intended changes.");
     }
     await this.run("update-ref", "HEAD", commit, head);
+    this.edits = undefined;
     await this.clean();
     return commit;
   }

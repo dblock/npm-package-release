@@ -777,6 +777,10 @@ gh workflow run release.yml --ref 1-stable
 
 The workflow file and `npr.config.js` are read from the dispatched branch, so both must exist there with `branches` listing it. The branch needs the same [rules](#4-configure-github) as the default branch, and a [restricted release environment](#restrict-the-release-environment) must allow it. Install a version from its tag with `npm install example@release-1-stable`.
 
+## Failures Before the Release Commit
+
+When preparation, validation or the release commit fails, `npr` restores the files that the release edited, including those `prepare` hooks changed. New files stay, as do other changes, including a release file that changed after preparation, and `npr` lists them. Remove or commit them before running again. A failure after the release commit keeps it; see [Recovery](recovery.md).
+
 ## Release Versions
 
 A new version must be higher than every release tagged on the current branch's history, so a [maintenance branch](#patch-branches) can still release an older line. This covers explicit versions and [prereleases](#prerelease-versions), and fails before anything changes. A rerun of the same release is allowed. A [channel build](#pre-release-channels) keeps its numbering and is compared with stable releases only. The check needs the full history, so check out with `fetch-depth: 0`.

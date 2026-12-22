@@ -78,6 +78,6 @@ Useful values by stage:
 
 Only `prepare` and `next` hooks may edit files. They run in the same trusted staging as the version and changelog updates, around those edits, and are captured in the same commit after version and lockfile checks. Other hooks' file or index edits are rejected.
 
-A failed hook stops the release, leaving partial edits for inspection and preserving the original error. Failure observers receive `event.hook` (stage, timing, ID, and index), also saved as `failedHook` in `release.json`.
+A failed hook stops the release and preserves the original error. Before the release commit, the release files are [restored](usage.md#failures-before-the-release-commit). Failure observers receive `event.hook` (stage, timing, ID, and index), also saved as `failedHook` in `release.json`.
 
 Hooks run again on reruns, including around an already published artifact, so make external effects idempotent and load the same configuration in every process. Hooks are trusted code; they cannot authorize duplicate publication, moving tags, or bypassing [output reconciliation](recovery.md).

@@ -175,6 +175,12 @@ export interface ReleaseRepository {
   /** Fails for a version that is not higher than the releases on the branch's history; reruns of a release pass. */
   checkVersion?(version: string): Promise<void>;
   stage(edits: () => Promise<void>): Promise<string>;
+  /**
+   * Puts back the files that the last `stage` edited and that are not committed, leaving new files and other changes.
+   * Returns a line for each change left, or `undefined` when there was nothing to restore. Optional; without it, a
+   * release that fails before its commit leaves its edits.
+   */
+  restore?(): Promise<readonly string[] | undefined>;
   unchanged(tree: string): Promise<void>;
   commit(message: string, tree: string): Promise<string>;
   commitRelease(version: string, tree: string): Promise<string>;
