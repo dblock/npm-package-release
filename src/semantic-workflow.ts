@@ -1,3 +1,4 @@
+import { gitUserOptions } from "./git.js";
 import { namesChannel } from "./channel.js";
 import process from "node:process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -148,7 +149,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...containerOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

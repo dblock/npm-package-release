@@ -127,6 +127,10 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
    * match Git at the release commit byte for byte; files under `download` directories are always allowed.
    */
   readonly generated?: readonly string[];
+  /** The author and committer name of release commits and tags, instead of the one in the Git configuration. */
+  readonly gitUserName?: string;
+  /** The author and committer email of release commits and tags, instead of the one in the Git configuration. */
+  readonly gitUserEmail?: string;
   /** A program and its arguments to run in the repository root after a release succeeds. */
   readonly successCommand?: readonly string[];
   /** A program and its arguments to run in the repository root after a release fails. */

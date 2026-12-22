@@ -1,7 +1,7 @@
 import console from "node:console";
 import process from "node:process";
 import { command } from "./command.js";
-import { Git } from "./git.js";
+import { Git, gitUserOptions } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { GitHubAction } from "./action.js";
@@ -53,7 +53,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config),
+      ...branchOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

@@ -237,6 +237,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `repository` | `Git` | A `ReleaseRepository`. |
 | `host` | `GitHubReleaseHost` | A `ReleaseHost`, or `null` for no hosted release. Owner/repository come from the HTTPS `repository` URL. `new GitHubReleaseHost(run, "owner/repository", { latest: false })` keeps the current latest release. |
 | `timezone` | `NPR_TIMEZONE` or `UTC` | Named timezone for dates and timestamps. |
+| `gitUserName`, `gitUserEmail` | Git configuration | Author and committer of release commits and annotated tags. They override Git configuration, including the Actions inputs `git-user-name` and `git-user-email`, but not Git's `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables or `author.*` and `committer.*` settings. A custom `repository` ignores them. |
 | `versionReferences` | None | Files kept at the package version; see [Version References](#version-references). |
 | `releaseReferences` | None | Files kept at the released version; see [Version References](#version-references). |
 | `floatingTags` | None | `["major", "minor"]` or `["major"]`; see [Floating Tags](#floating-tags). |
@@ -859,6 +860,8 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `config` | `npr.config.js` |
 | `version` | Checked-in version; a declared channel name, such as `next`, releases a [channel build](#pre-release-channels) |
 | `timezone` | `UTC` |
+| `git-user-name` | `github-actions[bot]`; author and committer name of release commits and tags |
+| `git-user-email` | `41898282+github-actions[bot]@users.noreply.github.com` |
 | `build-command` | None; a shell command, such as `npm run build`, that builds the checkout after `npm ci` and before the CLI, as this repository's [self-release](../.github/workflows/self-release.yml) does. It runs in the default shell of the runner, `sh` in a container without bash, without `pipefail`, and with the job environment, like any other step |
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
 | `container` | None |
