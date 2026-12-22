@@ -22,6 +22,10 @@ export async function releaseFixture(t, settings = {}) {
   await git("config", "commit.gpgsign", "false");
   await git("config", "tag.gpgsign", "false");
   await git("config", "core.autocrlf", "false");
+  // Git's background cleanup would still be writing to these repositories while the test removes them.
+  await git("config", "maintenance.auto", "false");
+  await git("config", "gc.auto", "0");
+  await command("git", ["-C", remote, "config", "receive.autogc", "false"]);
   const manifest = {
     name: "@npr-test/example", version: "0.1.0", type: "module", exports: "./index.js",
     files: ["index.js", "test.js"],
