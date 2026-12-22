@@ -107,7 +107,54 @@ test("the prepublication upload of this run attempt must hold the retained files
   assert.equal(preservedArtifactName("1", "3"), "npm-release-prepared-1-3");
 });
 
+// The five second waits between tries, which are recorded instead of slept.
+function waits(t) {
+  const real = globalThis.setTimeout;
+  const delays = [];
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay !== 5_000) return real(callback, delay, ...args);
+    delays.push(delay);
+    return real(callback, 0, ...args);
+  });
+  return delays;
+}
+
+// A downloader that lists the upload only from the given try on.
+function late(tries, artifacts) {
+  const github = downloader(artifacts);
+  const state = { listings: 0 };
+  return {
+    state,
+    downloader: { ...github, async *artifacts(matches) { if (++state.listings >= tries) yield* github.artifacts(matches); } },
+  };
+}
+
+test("an upload that GitHub does not list yet is tried up to six times, five seconds apart", async (t) => {
+  const directory = await retained(t);
+  const delays = waits(t);
+  const last = late(6, { [name]: uploadZip(files) });
+  assert.match(await verifyPreservation({ downloader: last.downloader, env, directory, required }), /^verified prepublication upload/u);
+  assert.equal(last.state.listings, 6);
+  assert.deepEqual(delays, Array(5).fill(5_000));
+  delays.length = 0;
+  const never = late(7, { [name]: uploadZip(files) });
+  await assert.rejects(verifyPreservation({ downloader: never.downloader, env, directory, required }),
+    /^Error: This run has no prepublication upload npm-release-prepared-1234-2\.$/u);
+  assert.equal(never.state.listings, 6);
+  assert.equal(delays.length, 5);
+});
+
+test("wrong contents fail without another try", async (t) => {
+  const directory = await retained(t);
+  const delays = waits(t);
+  const altered = late(1, { [name]: uploadZip({ ...files, "release-notes.md": "- Other notes.\n" }) });
+  await assert.rejects(verifyPreservation({ downloader: altered.downloader, env, directory, required }), /differs from the retained/u);
+  assert.equal(altered.state.listings, 1);
+  assert.deepEqual(delays, []);
+});
+
 test("a missing or altered upload fails before publication", async (t) => {
+  waits(t);
   const directory = await retained(t);
   const check = (artifacts) => verifyPreservation({ downloader: downloader(artifacts), env, directory, required });
   await assert.rejects(check({ "npm-release-prepared-1234-1": uploadZip(files) }),
@@ -141,11 +188,16 @@ test("verification needs the artifact id and the run identity of GitHub Actions"
 });
 
 // The GitHub REST API for one run: its artifact listing, and each ZIP through a redirect to storage.
-async function api(t, artifacts) {
+async function api(t, artifacts, respond = () => undefined) {
   const requests = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
     requests.push({ path: url.pathname, authorization: request.headers.authorization });
+    const status = respond(url.pathname);
+    if (status) {
+      response.writeHead(status);
+      return response.end();
+    }
     let match;
     if (url.pathname === "/repos/owner/example/actions/runs/1234/artifacts") {
       response.writeHead(200, { "content-type": "application/json" });
@@ -208,6 +260,42 @@ test("the step downloads the upload from the GitHub REST API before publication"
   const unset = { ...input, runtime: { ...input.runtime, env: {}, log: (line) => log.push(line) } };
   assert.equal(await new VerifyPreservedRelease().run(unset), unset);
   assert.equal(log.at(-1), "[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set");
+});
+
+test("a download of the upload that returns 404 is tried again, but other failures are not", async (t) => {
+  const directory = await retained(t);
+  const delays = waits(t);
+  const bytes = uploadZip(files);
+  const environment = { ...env, GH_TOKEN: "test-token" };
+  async function verify(failing, status, times, overrides = {}) {
+    let failures = 0;
+    const { requests, github } = await api(t, [listed(bytes, overrides)],
+      (path) => failing.test(path) && failures++ < times ? status : undefined);
+    const bound = github.bind({ cwd: directory, run: command, env: environment });
+    const error = await verifyPreservation({ downloader: bound, env: environment, directory, required }).then(() => null, (reason) => reason);
+    return { error, listings: requests.filter(({ path }) => path.endsWith("/runs/1234/artifacts")).length };
+  }
+  for (const path of [/\/zip$/u, /^\/storage\//u]) {
+    delays.length = 0;
+    assert.deepEqual(await verify(path, 404, 5), { error: null, listings: 6 });
+    assert.equal(delays.length, 5);
+  }
+  const exhausted = await verify(/\/zip$/u, 404, 6);
+  assert.equal(exhausted.listings, 6);
+  assert.match(exhausted.error.message, /failed with HTTP 404\./u);
+  delays.length = 0;
+  // A listing that returns 404 means the run or the access to it is wrong, not that the upload is late.
+  for (const [path, status] of [[/\/artifacts$/u, 401], [/\/artifacts$/u, 404], [/\/zip$/u, 403]]) {
+    const refused = await verify(path, status, 1);
+    assert.equal(refused.listings, 1);
+    assert.match(refused.error.message, new RegExp(`failed with HTTP ${status}\\.`, "u"));
+  }
+  for (const overrides of [{ digest: `sha256:${"0".repeat(64)}` }, { size_in_bytes: bytes.length + 1 }]) {
+    const wrong = await verify(/^$/u, 0, 0, overrides);
+    assert.equal(wrong.listings, 1);
+    assert.match(wrong.error.message, /differs from its (?:digest|listed size)\./u);
+  }
+  assert.deepEqual(delays, []);
 });
 
 test("Actions releases check the upload and record the attestation right before publication", async () => {
