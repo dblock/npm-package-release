@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (Next)
+
+- Your contribution here.
+
 ## 0.8.0 (2026/12/22)
 
 - [#100](https://github.com/dblock/npm-package-release/pull/100): Publish the `docker save` or OCI layout release assets as multi-architecture container images to `ghcr.io` and other registries with `containers: [new ContainerTarget({ registry, repository, images })]`, without a container runtime. The workflow's GitHub token logs in to `ghcr.io` only; other registries take a login from variables. - [@dblock](https://github.com/dblock).
