@@ -38,7 +38,7 @@ TypeScript stays at 6.0.3, the newest release the typescript-eslint peer range (
    | Workflow | Check ID | Complete Local Check |
    | --- | --- | --- |
    | `.github/workflows/lint.yml` | `lint-ubuntu-latest-X64-node-26` | `npm run lint` with the workflow's Node 26 setup. |
-   | `.github/workflows/package.yml` | `package-ubuntu-latest-X64-node-22.14.0-npm-11` or `package-ubuntu-latest-X64-node-26-npm-12` | The entire Package job: dependency setup, selected Node/npm, unset and empty `PACKAGE_ARCHIVE` runs, `npm pack`, then validation of that retained archive. |
+   | `.github/workflows/package.yml` | `package-ubuntu-latest-X64-node-22.14.0-npm-11` or `package-ubuntu-latest-X64-node-26-npm-12` | The entire Package job: dependency setup, selected Node/npm, unset and empty `PACKAGE_ARCHIVE` runs, and `npm pack` with validation of that retained archive. |
 
 3. Commit all tested inputs, leaving the tracked tree clean, and generate the claim. For example, after reproducing the Lint job on Ubuntu X64 with Node 26:
 
@@ -81,7 +81,7 @@ When adding tests:
 
 Aim for near-full line and branch coverage of runtime code through meaningful behavior tests, including subprocesses and error paths, and report gaps rather than hiding code. Coverage includes the root release configuration and maps compiled code back to TypeScript. It excludes only `dist/contracts.js`, which has no executable code.
 
-The `Test`, `Lint`, and `Package` workflows stay separate. Test runs through [testlanes](https://github.com/dblock/testlanes): Node 22.14.0, 24, and 26 on Ubuntu and Node 26 on Windows and macOS, each split into four shards that install with Node 26 and test with the environment's Node. The Ubuntu Node 26 shards collect c8 coverage, which the Upload Coverage job sends to Coveralls. Update the testlanes development dependency and reusable workflow tag together. Use explicit `matrix.entry` lists of compact inline objects, not `include`/`exclude` or Cartesian axes. JavaScript Danger checks are not configured.
+The `Test`, `Lint`, and `Package` workflows stay separate. Test runs through [testlanes](https://github.com/dblock/testlanes): Node 22.14.0, 24, and 26 on Ubuntu and Node 26 on Windows and macOS, in one shard on each Ubuntu environment and four on Windows and macOS. Shards install with Node 26 and test with the environment's Node. The Ubuntu Node 26 shard collects c8 coverage, which the Upload Coverage job sends to Coveralls. A new push to a pull request cancels its earlier Test, Lint, and Package runs, and editing its description does the same for Lint and Package; `master` pushes and release workflows are never cancelled. The Package job runs its three validations at once, each in a copy of the checkout. Update the testlanes development dependency and reusable workflow tag together. Use explicit `matrix.entry` lists of compact inline objects, not `include`/`exclude` or Cartesian axes. JavaScript Danger checks are not configured.
 
 ## Pull Requests
 

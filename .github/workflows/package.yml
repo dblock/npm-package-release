@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push to or edit of a pull request cancels its earlier run. Every other run has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   package:
     name: Package with npm ${{ matrix.entry.npm }} on Node ${{ matrix.entry.node }}
@@ -49,22 +54,29 @@ jobs:
       - name: Select npm Version
         if: steps.tested.outputs.skip != 'true'
         run: npm install --global npm@${{ matrix.entry.npm }}
-      - name: Validate Packed Consumer
+      - name: Validate Packed Consumer, Empty Archive Override, and Retained Archive
         if: steps.tested.outputs.skip != 'true'
-        run: npm run test:package
-      - name: Validate Empty Archive Override
-        if: steps.tested.outputs.skip != 'true'
-        env:
-          PACKAGE_ARCHIVE: ''
-        run: npm run test:package
-      - name: Build Retained Archive
-        if: steps.tested.outputs.skip != 'true'
-        id: archive
+        # Each run builds and packs, so each gets its own copy of the checkout.
         run: |
-          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
-          node --input-type=module -e 'import { readFileSync } from "node:fs"; const output = JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/pack.json", "utf8")); const [pack] = Array.isArray(output) ? output : Object.values(output); console.log("filename=" + pack.filename);' >> "$GITHUB_OUTPUT"
-      - name: Validate Retained Archive
-        if: steps.tested.outputs.skip != 'true'
-        env:
-          PACKAGE_ARCHIVE: ${{ runner.temp }}/${{ steps.archive.outputs.filename }}
-        run: npm run test:package
+          variants=(unset empty retained)
+          for variant in "${variants[@]}"; do cp -a . "$RUNNER_TEMP/$variant"; done
+          (cd "$RUNNER_TEMP/unset" && env -u PACKAGE_ARCHIVE npm run test:package) > "$RUNNER_TEMP/unset.log" 2>&1 &
+          runs=("$!")
+          (cd "$RUNNER_TEMP/empty" && PACKAGE_ARCHIVE='' npm run test:package) > "$RUNNER_TEMP/empty.log" 2>&1 &
+          runs+=("$!")
+          (
+            cd "$RUNNER_TEMP/retained" &&
+            mkdir "$RUNNER_TEMP/archive-output" &&
+            npm pack --pack-destination "$RUNNER_TEMP/archive-output" &&
+            PACKAGE_ARCHIVE="$(echo "$RUNNER_TEMP"/archive-output/*.tgz)" npm run test:package
+          ) > "$RUNNER_TEMP/retained.log" 2>&1 &
+          runs+=("$!")
+          status=0
+          for index in "${!variants[@]}"; do
+            result=passed
+            wait "${runs[$index]}" || { result=failed; status=1; }
+            echo "::group::${variants[$index]} ${result}"
+            cat "$RUNNER_TEMP/${variants[$index]}.log"
+            echo "::endgroup::"
+          done
+          exit "$status"
