@@ -106,7 +106,7 @@ test("branch options are validated when the workflow is constructed", () => {
   for (const invalid of [[], "master", ["master", "master"], [""], [" "], [1]]) {
     assert.throws(() => new ReleaseWorkflow({ branches: invalid }), /branches must be a nonempty list of distinct branch names/u);
   }
-  assert.throws(() => new ReleaseWorkflow({ branch: "master", branches }), /branch or branches, not both/u);
+  assert.throws(() => new ReleaseWorkflow({ defaultBranch: "master", branches }), /defaultBranch or branches, not both/u);
   assert.throws(() => new ReleaseWorkflow({ distTag: "latest-0" }), /configure branches/u);
   for (const distTag of ["1.x", "v1", "1.2.3", ">=1", "", "release/1", 1]) {
     assert.throws(() => new ReleaseWorkflow({ branches, distTag }), /npm dist-tag/u);

@@ -15,7 +15,7 @@ test("ordered lifecycle classes preserve staging, exact consumers and release or
 });
 
 test("hook failures retain original errors, stop later hooks and report precise immutable metadata", async (t) => {
-  for (const [stage, timing] of [["initialize", "after"], ["publish", "before"], ["publish", "after"], ["success", "after"]]) {
+  for (const [stage, timing] of [["capture", "after"], ["publish", "before"], ["publish", "after"], ["success", "after"]]) {
     const fixture = await releaseFixture(t);
     const original = Object.freeze(new RangeError(`Failed ${stage} hook`));
     const failures = [];
@@ -39,7 +39,7 @@ test("hook failures retain original errors, stop later hooks and report precise 
     assert.deepEqual(failures[0].hook, details);
     assert.deepEqual((await fixture.state()).failedHook, details);
     assert.equal((await fixture.state()).error, original.message);
-    if (stage === "initialize") {
+    if (stage === "capture") {
       assert.equal(fixture.published.length, 0);
     } else {
       if (timing === "before") assert.equal(fixture.published.length, 0);
@@ -74,7 +74,7 @@ test("failure hooks identify initialization failures before capture without manu
   const original = new Error("Before capture");
   let observed;
   const hooks = new api.LifecycleHooks()
-    .before("initialize", new Hook("early-check", async ({ execution }) => {
+    .before("capture", new Hook("early-check", async ({ execution }) => {
       assert.equal(execution.release, null);
       throw original;
     }))
@@ -125,13 +125,13 @@ test("reusing a workflow keeps concurrent hook failure identities isolated", asy
   const original = Object.freeze(new Error("Shared project failure"));
   const failures = [];
   const hooks = new api.LifecycleHooks()
-    .before("initialize", new Hook("first", async ({ input }) => {
+    .before("capture", new Hook("first", async ({ input }) => {
       if (input.version === "1.0.0") {
         await Promise.resolve();
         throw original;
       }
     }))
-    .before("initialize", new Hook("second", async () => { throw original; }));
+    .before("capture", new Hook("second", async () => { throw original; }));
   const workflow = new api.ReleaseWorkflow({ hooks });
   await Promise.all(["1.0.0", "2.0.0"].map((version) => assert.rejects(workflow.run({
     version,

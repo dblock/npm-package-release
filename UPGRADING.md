@@ -1,5 +1,41 @@
 # Upgrading
 
+## 0.7.0 to 0.8.0
+
+### Shared Names
+
+Public names now match the [shared names](https://github.com/dblock/releases-as-code/blob/master/design/names.md) of the Releases as Code libraries. The old names are removed and have no aliases. What a release does is unchanged.
+
+| Where | Old | New |
+| --- | --- | --- |
+| CLI | `--version X.Y.Z` | `--release-version X.Y.Z` |
+| CLI | `--artifacts DIR` | `--artifact-directory DIR` |
+| Run options | `artifacts` | `artifactDirectory` |
+| Configuration and `Git` options | `branch` | `defaultBranch` |
+| Configuration | `generated` | `generatedFiles` |
+| Hook step and state step | `initialize` | `capture` |
+| `verification` value and `NPR_VERIFICATION` | `unverified` | `not-visible` |
+| Type | `ReleaseConfig` | `Configuration` |
+| Types | `LifecycleStages`, `LifecycleStage`, `LifecycleContext` | `ReleaseSteps`, `ReleaseStep`, `ReleaseHookContext` |
+| Channels | `ChannelDestination`, `CHANNEL_DESTINATIONS` | `Destination`, `DESTINATIONS` |
+| Testing | `TestPublisher`, `TestReleaseHost`, `TestGitHubDownloader` | `SimulatedRegistry`, `SimulatedReleaseHost`, `SimulatedGitHubDownloader` |
+| `ReleaseTestProject` | `create({ branch })`, `.branch`, `.artifacts` | `create({ defaultBranch })`, `.defaultBranch`, `.artifactDirectory` |
+
+`npr --version` still prints the installed version. The `version` input of the reusable workflow and the Action is unchanged.
+
+**Old configuration keys and options are ignored without an error.** Search your release configuration and scripts for them before you upgrade:
+
+- `branch` is ignored, so the release uses the GitHub default branch or the remote HEAD.
+- `generated` is ignored, so build output that Git does not track fails the package check before tagging.
+- `artifacts` in run options is ignored, so the release uses the default artifact directory.
+- `new Git(run, { branch })` ignores `branch` and uses the remote HEAD.
+- `ReleaseTestProject.create({ branch })` creates a `master` project, and `project.branch` and `project.artifacts` are `undefined`.
+- `nextDevelopment` is now ignored too. It was rejected with a message before, so `nextDevelopment: false` no longer stops the next-version commit. Use `development: null`.
+
+Old CLI flags, type imports, and hook step names fail with an error. Code that compares `verification` with `unverified` no longer matches.
+
+The reusable workflow passes the new flags to the installed package. Update the workflow tag and the `npm-package-release` version in your lockfile together.
+
 ## 0.6.0 to 0.7.0
 
 ### GitHub Release Notes

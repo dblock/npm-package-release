@@ -171,25 +171,25 @@ npm exec --offline -- npr reserve [--name NAME] [--license SPDX] [--dry-run]
 npm exec --offline -- npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
 npm exec --offline -- npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
 npm exec --offline -- npr release
-npm exec --offline -- npr release --version 1.2.3 --config npr.config.js
-npm exec --offline -- npr prepare --artifacts /path/to/artifacts
-npm exec --offline -- npr preflight --version 1.2.3
-npm exec --offline -- npr notify-failure --artifacts /path/to/artifacts
-npm exec --offline -- npr release --version next
-npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts
-npm exec --offline -- npr verify --artifacts /path/to/retained-artifacts --attestations build-provenance --repo owner/example
+npm exec --offline -- npr release --release-version 1.2.3 --config npr.config.js
+npm exec --offline -- npr prepare --artifact-directory /path/to/artifacts
+npm exec --offline -- npr preflight --release-version 1.2.3
+npm exec --offline -- npr notify-failure --artifact-directory /path/to/artifacts
+npm exec --offline -- npr release --release-version next
+npm exec --offline -- npr verify --artifact-directory /path/to/retained-artifacts
+npm exec --offline -- npr verify --artifact-directory /path/to/retained-artifacts --attestations build-provenance --repo owner/example
 ```
 
 | Command | What It Does |
 | --- | --- |
 | `reserve`, `trust`, `bootstrap` | Set up a [new package](#new-project-setup). They change npm and prompt for authentication; `--dry-run` prints the placeholder and npm commands without contacting the registry. Also exported from `npm-package-release`. |
-| `release` | Releases the checked-in version (or `--version`), publishes, pushes, then prepares the next patch version. A `--version` that names a declared channel, such as `next`, releases a [channel build](#pre-release-channels) instead. Get authorization and configure authentication first. |
+| `release` | Releases the checked-in version (or `--release-version`), publishes, pushes, then prepares the next patch version. A `--release-version` that names a declared channel, such as `next`, releases a [channel build](#pre-release-channels) instead. Get authorization and configure authentication first. |
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `notify-failure` | Runs [`failureCommand`](#success-and-failure-commands) for a release that failed outside `release`. The Actions interfaces run it for you. |
 | `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifacts` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--version`. `notify-failure` accepts `--config`, `--version`, and `--artifacts`. `verify` accepts `--artifacts`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--release-version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifact-directory` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--release-version`. `notify-failure` accepts `--config`, `--release-version`, and `--artifact-directory`. `verify` accepts `--artifact-directory`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -197,7 +197,7 @@ To split a release, run `prepare`, preserve the artifacts directory durably, the
 
 [`SemanticReleaseWorkflow`](semantic.md) uses the same commands and Actions inputs, but picks versions from Conventional Commits and skips next-version preparation unless configured.
 
-Progress goes to standard output. Errors, including a failed command's output, go to standard error with exit status 1. Success, even an [unverified](#recovery) one, exits 0. Read state from `release.json`, not the log:
+Progress goes to standard output. Errors, including a failed command's output, go to standard error with exit status 1. Success, even a [`not-visible`](#recovery) one, exits 0. Read state from `release.json`, not the log:
 
 ```text
 [npr] prepared: example@0.1.0
@@ -240,8 +240,8 @@ Replace `example` with your package's public API and check its real behavior. `v
 | --- | --- | --- |
 | `hooks` | None | A `LifecycleHooks` instance; see [Lifecycle Hooks](hooks.md). |
 | `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, [`GitHubReleaseNotes()`](changelogs.md#github-release-notes) for GitHub's generated notes without a file, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. |
-| `branch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
-| `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `branch` or `branches`, not both. |
+| `defaultBranch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
+| `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `defaultBranch` or `branches`, not both. |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
 | `channels` | None | [Pre-release channels](#pre-release-channels) by name, such as `{ next: new Channel() }`. A `version` that names one releases a build of it. |
@@ -263,9 +263,9 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
-| `containers` | None | A list of `ContainerImage` instances that publish the images among the release assets; see [Container Images](#container-images). |
+| `containers` | None | A list of `ContainerTarget` instances that publish the images among the release assets; see [Container Images](#container-images). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
-| `generated` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
+| `generatedFiles` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 
 Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds). See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
@@ -335,12 +335,12 @@ Each package needs its own [trusted publisher](#5-configure-trusted-publishing),
 
 ## Package Contents
 
-Every file in the npm tarball must match Git at the release commit, byte for byte, or the release fails before tagging. List build output that is not in Git, such as an ignored `dist/`, in `generated`:
+Every file in the npm tarball must match Git at the release commit, byte for byte, or the release fails before tagging. List build output that is not in Git, such as an ignored `dist/`, in `generatedFiles`:
 
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
 
-export default new ReleaseWorkflow({ generated: ["dist/**"] });
+export default new ReleaseWorkflow({ generatedFiles: ["dist/**"] });
 ```
 
 Patterns use `/` separators and match paths inside the package, such as `dist/**` or `types/*.d.ts`. Files under a [`download`](#download-files-built-elsewhere) directory are always allowed. Line endings that Git converts on checkout, such as with `core.autocrlf`, still match.
@@ -553,7 +553,7 @@ On a retry:
 Publish the images that your build saved as release assets to one or more container registries:
 
 ```js
-import { ContainerImage, ReleaseAssets, ReleaseWorkflow } from "npm-package-release";
+import { ContainerTarget, ReleaseAssets, ReleaseWorkflow } from "npm-package-release";
 
 export default new ReleaseWorkflow({
   assets: new ReleaseAssets({
@@ -562,7 +562,7 @@ export default new ReleaseWorkflow({
     files: ["release/*.tar"],
   }),
   containers: [
-    new ContainerImage({ registry: "ghcr.io", repository: "owner/widget", images: ["widget-*.tar"] }),
+    new ContainerTarget({ registry: "ghcr.io", repository: "owner/widget", images: ["widget-*.tar"] }),
   ],
 });
 ```
@@ -586,7 +586,7 @@ The [shared container rules](https://github.com/dblock/releases-as-code/blob/mas
 - **Tags.** A stable release is tagged `X.Y.Z`, `X.Y` and `latest`. A published `X.Y.Z` is never replaced. Prereleases and channel builds publish no image, but their assets must still be readable images.
 - **Failures.** A failed registry does not stop the others, and the error names each one that failed. A retry uploads only what a registry lacks. `npr verify` fails for a registry that does not hold the image the release meant to publish.
 
-`npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare images. A [dry run](#dry-run) builds them, and for a stable version compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `unverified`.
+`npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare images. A [dry run](#dry-run) builds them, and for a stable version compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `not-visible`.
 
 A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
@@ -797,7 +797,7 @@ For the final release, dispatch with `version: 1.2.0`, or set `package.json` to 
 
 A pre-release channel, such as `next`, releases a build after each passing CI run on the default branch, through the same release workflow. Each build is a new prerelease of the next stable version. With `0.2.0` in `package.json`, the builds are `0.2.0-next.1`, `0.2.0-next.2`, and so on, tagged `v0.2.0-next.1`.
 
-Declare each channel in `channels`, then select it with its name as the version: the `version` input or `--version next`.
+Declare each channel in `channels`, then select it with its name as the version: the `version` input or `--release-version next`.
 
 ```js
 import { Channel, ReleaseWorkflow } from "npm-package-release";
@@ -911,7 +911,7 @@ await release(workflow, { version: "1.2.3" });
 await verify();
 ```
 
-`notifyFailure(workflow, { artifacts })` does what `npr notify-failure` does. `release` requires a workflow instance; `release` and `verify` return the retained state (a custom workflow returns its final step's output). Options include `cwd`, `artifacts`, `log`, scoped `env`, and an argument-based async `run` executor, which is trusted code. `releaseChangelog(source, { format, version, date })` returns `{ source, notes }`, and `nextChangelog(source, { format, version, releasedVersion })` returns the next source text. TypeScript declarations are included.
+`notifyFailure(workflow, { artifactDirectory })` does what `npr notify-failure` does. `release` requires a workflow instance; `release` and `verify` return the retained state (a custom workflow returns its final step's output). Options include `cwd`, `artifactDirectory`, `log`, scoped `env`, and an argument-based async `run` executor, which is trusted code. `releaseChangelog(source, { format, version, date })` returns `{ source, notes }`, and `nextChangelog(source, { format, version, releasedVersion })` returns the next source text. TypeScript declarations are included.
 
 ## GitHub Actions
 
@@ -1014,7 +1014,7 @@ The job gets the permissions your caller grants, so always declare them. Without
 To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify FILE --repo OWNER/REPO` for each attested file, with the repository from `release.json` or `--repo`:
 
 ```sh
-npm exec --offline -- npr verify --artifacts ./npm-release-123-1 --attestations build-provenance --repo owner/example
+npm exec --offline -- npr verify --artifact-directory ./npm-release-123-1 --attestations build-provenance --repo owner/example
 ```
 
 Anyone can also check a downloaded file with `gh attestation verify example-1.0.0.tgz --repo owner/example`. `--repo` accepts an attestation from any workflow in that repository; add `--signer-workflow` to `gh attestation verify` to require a specific one.

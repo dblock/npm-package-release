@@ -116,7 +116,7 @@ test("a private extension releases a reproducible zip as its only GitHub Release
     },
   });
   const built = await prepare(workflow, project.options);
-  const archive = join(project.artifacts, "example-extension-v1.0.0.zip");
+  const archive = join(project.artifactDirectory, "example-extension-v1.0.0.zip");
   const prepared = await readFile(archive);
   assert.equal(built.state.artifacts[0].filename, "example-extension-v1.0.0.zip");
   assert.equal(built.state.registry, false);
@@ -160,7 +160,7 @@ test("a private extension releases a reproducible zip as its only GitHub Release
 
   const verified = await verify({ ...project.options, provider: project.provider });
   assert.equal(verified.verification, "verified");
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...verified, artifacts: [{ ...verified.artifacts[0], shasum: "0" }] }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...verified, artifacts: [{ ...verified.artifacts[0], shasum: "0" }] }));
   await assert.rejects(verify(project.options), /Retained archive integrity mismatch/u);
 });
 

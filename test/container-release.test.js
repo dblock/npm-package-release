@@ -6,7 +6,7 @@ import process from "node:process";
 import test from "node:test";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import {
-  Channel, ContainerImage, GitHubReleaseHost, IntrideaChangelog, OciContainerPublisher, ReleaseAssets, ReleaseWorkflow,
+  Channel, ContainerTarget, GitHubReleaseHost, IntrideaChangelog, OciContainerPublisher, ReleaseAssets, ReleaseWorkflow,
   preflight, prepare, release, verify,
 } from "../dist/index.js";
 import { ReleaseTestProject } from "../dist/testing.js";
@@ -46,7 +46,7 @@ async function containerProject(t) {
   const workflow = (options = {}) => new ReleaseWorkflow({
     changelog: new IntrideaChangelog(), publisher: null, host: new GitHubReleaseHost(run, "npr-test/widget"),
     assets: new ReleaseAssets({ files: ["dist/*.tar"], packageCommand: [process.execPath, "package.mjs"], artifactCheckCommand: [process.execPath, "--version"] }),
-    containers: [new ContainerImage({ registry: "ghcr.io", repository: "npr-test/widget", images: ["*.tar"] })],
+    containers: [new ContainerTarget({ registry: "ghcr.io", repository: "npr-test/widget", images: ["*.tar"] })],
     containerPublisher: new OciContainerPublisher({ fetch: registry.fetch }),
     ...options,
   });
@@ -159,18 +159,18 @@ test("the command line publishes the images of a configured source-only release"
   await chmod(join(outside, "gh"), 0o755);
   await writeFile(join(outside, "registry.mjs"), registryShim);
   await project.write("npr.config.js", `import { command } from ${JSON.stringify(url("../dist/command.js"))};
-import { ContainerImage, GitHubReleaseHost, IntrideaChangelog, ReleaseAssets, ReleaseWorkflow } from ${JSON.stringify(url("../dist/index.js"))};
+import { ContainerTarget, GitHubReleaseHost, IntrideaChangelog, ReleaseAssets, ReleaseWorkflow } from ${JSON.stringify(url("../dist/index.js"))};
 
 export default new ReleaseWorkflow({
   changelog: new IntrideaChangelog(), publisher: null, host: new GitHubReleaseHost(command, "npr-test/widget"),
   assets: new ReleaseAssets({ files: ["dist/*.tar"], packageCommand: [process.execPath, "package.mjs"], artifactCheckCommand: [process.execPath, "--version"] }),
-  containers: [new ContainerImage({ registry: "ghcr.io", repository: "npr-test/widget", images: ["*.tar"] })],
+  containers: [new ContainerTarget({ registry: "ghcr.io", repository: "npr-test/widget", images: ["*.tar"] })],
 });
 `);
   await project.commit("Configure containers");
   const log = join(outside, "registry.log");
   const npr = (...args) => spawnSync(process.execPath,
-    ["--import", pathToFileURL(join(outside, "registry.mjs")).href, fileURLToPath(url("../bin/npr.js")), ...args, "--artifacts", project.artifacts], {
+    ["--import", pathToFileURL(join(outside, "registry.mjs")).href, fileURLToPath(url("../bin/npr.js")), ...args, "--artifact-directory", project.artifactDirectory], {
       cwd: project.cwd, encoding: "utf8",
       env: { ...options.env, PATH: `${outside}${delimiter}${process.env.PATH}`, FAKE_HOSTED: join(outside, "hosted.json"), FAKE_REGISTRY: log },
     });

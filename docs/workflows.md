@@ -12,7 +12,7 @@ Export `new ReleaseWorkflow(options)` for the standard sequence. Options take se
 
 `SemanticReleaseWorkflow` adds commit analysis and generated notes, with no next-development commit by default; see [Semantic Releases](semantic.md).
 
-Run a workflow with `npr release`, `await release(workflow, options)`, or `await workflow.run(options)`; the result is the final step's output. Run options include `cwd`, `version`, `artifacts`, `run`, `log`, scoped `env`, `provider`, and `observer`. See [Execution Providers and Contexts](execution.md) for providers, run metadata, and notifications.
+Run a workflow with `npr release`, `await release(workflow, options)`, or `await workflow.run(options)`; the result is the final step's output. Run options include `cwd`, `version`, `artifactDirectory`, `run`, `log`, scoped `env`, `provider`, and `observer`. See [Execution Providers and Contexts](execution.md) for providers, run metadata, and notifications.
 
 ## Replace Services
 

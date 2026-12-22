@@ -64,7 +64,7 @@ export default new ReleaseWorkflow({
 | `started` | Before a step. |
 | `completed` | After a step, with its output and observation. |
 | `failed` | On failure, with the original thrown value. Initialization failures arrive with `execution.release === null`. |
-| `succeeded` | Once after the workflow completes, including after an unverified registry-visibility timeout. |
+| `succeeded` | Once after the workflow completes, including after a `not-visible` registry-visibility timeout. |
 
 The built-in failure reporter always runs too; if a reporter throws, the others still run and the original error wins. A throwing `succeeded` is reported as `workflow:success` and fails the invocation without republishing. Notifications are not retried and may repeat on reruns, so give receivers a stable release key.
 

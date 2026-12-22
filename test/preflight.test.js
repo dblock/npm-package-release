@@ -53,7 +53,7 @@ async function unchanged(fixture, check) {
   const before = await refs();
   const result = await check();
   assert.deepEqual(await refs(), before);
-  await assert.rejects(stat(fixture.artifacts), { code: "ENOENT" });
+  await assert.rejects(stat(fixture.artifactDirectory), { code: "ENOENT" });
   return result;
 }
 

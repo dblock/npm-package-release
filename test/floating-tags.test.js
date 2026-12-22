@@ -13,7 +13,7 @@ async function addNote(project, note) {
   const path = join(project.cwd, "CHANGELOG.md");
   await writeFile(path, (await readFile(path, "utf8")).replace("* Your contribution here.", `* ${note}\n* Your contribution here.`));
   await project.git("commit", "--quiet", "-am", note);
-  await project.git("push", "--quiet", "origin", project.branch);
+  await project.git("push", "--quiet", "origin", project.defaultBranch);
 }
 
 test("a GitHub Action release moves its major and minor floating tags to the build commit", async (t) => {
@@ -29,7 +29,7 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   assert.equal((await verify(project.options)).verification, "verified");
 
   await addNote(project, "Fix an output");
-  const second = await release(workflow, { ...project.options, artifacts: join(project.directory, "second") });
+  const second = await release(workflow, { ...project.options, artifactDirectory: join(project.directory, "second") });
   assert.equal(second.version, "1.0.1");
   assert.notEqual(second.artifacts[0].commit, first.artifacts[0].commit);
   for (const tag of ["refs/tags/v1", "refs/tags/v1.0", "refs/tags/v1.0.1"]) assert.equal(await remoteRef(project, tag), second.artifacts[0].commit);
@@ -39,7 +39,7 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   // Switching to major-only moves vX and leaves vX.Y frozen.
   await addNote(project, "Add an input");
   const major = actionWorkflow(project, { config: { floatingTags: ["major"] } }).workflow;
-  const third = await release(major, { ...project.options, version: "1.1.0", artifacts: join(project.directory, "third") });
+  const third = await release(major, { ...project.options, version: "1.1.0", artifactDirectory: join(project.directory, "third") });
   assert.deepEqual(third.floatingTags, ["v1"]);
   assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifacts[0].commit);
   assert.equal(await remoteRef(project, "refs/tags/v1.0"), second.artifacts[0].commit);
@@ -49,7 +49,7 @@ test("a GitHub Action release moves its major and minor floating tags to the bui
   await addNote(project, "Document the action");
   const plain = actionWorkflow(project).workflow;
   assert.equal(plain.workflow.steps.includes("floating-tags"), false);
-  const fourth = await release(plain, { ...project.options, artifacts: join(project.directory, "fourth") });
+  const fourth = await release(plain, { ...project.options, artifactDirectory: join(project.directory, "fourth") });
   assert.equal(fourth.floatingTags, undefined);
   assert.equal(await remoteRef(project, "refs/tags/v1"), third.artifacts[0].commit);
 });
@@ -63,7 +63,7 @@ async function tagged(project, version, file = version) {
 }
 
 test("floating tags are created, reconciled, moved forward, and never moved backwards", async (t) => {
-  const project = await ReleaseTestProject.create({ branch: "main" });
+  const project = await ReleaseTestProject.create({ defaultBranch: "main" });
   t.after(() => project.dispose());
   let pushes = 0;
   let race = null;
@@ -76,7 +76,7 @@ test("floating tags are created, reconciled, moved forward, and never moved back
       }
     }
     return project.run(program, args, options);
-  }, { branch: "main" });
+  }, { defaultBranch: "main" });
   const first = await tagged(project, "1.0.0");
   assert.deepEqual(await repository.floatingTags("1.0.0", first, ["major", "minor"]), ["v1", "v1.0"]);
   assert.equal(await remoteRef(project, "refs/tags/v1"), first);

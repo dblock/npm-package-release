@@ -1,16 +1,16 @@
 import { compare, valid } from "semver";
 import { releaseVersion } from "./command.js";
 import { distTag } from "./package.js";
-import type { ReleaseConfig, ReleaseNotesSource } from "./contracts.js";
+import type { Configuration, ReleaseNotesSource } from "./contracts.js";
 
 /** The commits listed in channel release notes before the rest are summarized. */
 const NOTES_LIMIT = 100;
 
 /** Where a channel build goes: `github` is the GitHub Release of the configured host, `npm` the configured publisher. */
-export type ChannelDestination = "github" | "npm";
+export type Destination = "github" | "npm";
 
 /** The destinations there are, in order. */
-export const CHANNEL_DESTINATIONS: readonly ChannelDestination[] = Object.freeze(["github", "npm"]);
+export const DESTINATIONS: readonly Destination[] = Object.freeze(["github", "npm"]);
 
 /** Words a channel can't be named, because they read as a dist-tag or a version bump. */
 const RESERVED = ["latest", "major", "minor", "patch", "premajor", "preminor", "prepatch", "prerelease"];
@@ -18,17 +18,17 @@ const RESERVED = ["latest", "major", "minor", "patch", "premajor", "preminor", "
 /** Settings of a pre-release channel, declared in `channels` by name and selected with that name as the version. */
 export class Channel {
   /** Where builds go; `["github"]` when omitted. Adding `npm` publishes with the channel name as the dist-tag. */
-  readonly destinations: readonly ChannelDestination[];
+  readonly destinations: readonly Destination[];
   /** How many GitHub Releases of the channel to keep, newest first; all of them when omitted. */
   readonly keep?: number;
 
   constructor({ destinations = ["github"], keep }: {
-    readonly destinations?: readonly ChannelDestination[];
+    readonly destinations?: readonly Destination[];
     readonly keep?: number;
   } = {}) {
     if (!Array.isArray(destinations) || !destinations.length || new Set(destinations).size !== destinations.length ||
-      destinations.some((destination) => !CHANNEL_DESTINATIONS.includes(destination))) {
-      throw new Error(`Channel destinations must be a nonempty list of distinct ${CHANNEL_DESTINATIONS.join(" and ")} entries.`);
+      destinations.some((destination) => !DESTINATIONS.includes(destination))) {
+      throw new Error(`Channel destinations must be a nonempty list of distinct ${DESTINATIONS.join(" and ")} entries.`);
     }
     if (keep !== undefined && (!Number.isSafeInteger(keep) || keep < 1)) throw new Error("Channel keep must be a positive integer.");
     if (keep !== undefined && !destinations.includes("github")) {
@@ -57,7 +57,7 @@ export function channelName(value: unknown): string {
 }
 
 /** The validated `channels` of a configuration as a frozen copy, checked against its publisher and host. */
-export function channelOptions(config: ReleaseConfig): Pick<ReleaseConfig, "channels"> {
+export function channelOptions(config: Configuration): Pick<Configuration, "channels"> {
   if (!config || typeof config !== "object" || config.channels === undefined) return {};
   const { channels } = config;
   if (!channels || typeof channels !== "object" || Array.isArray(channels) || Object.getPrototypeOf(channels) !== Object.prototype) {
@@ -91,7 +91,7 @@ export function namesChannel(version: string | undefined): version is string {
  * The declared channel a requested version names, such as `next`, or `undefined` for a version such as `1.2.0` or an
  * empty one. A name that isn't declared fails with the declared names.
  */
-export function selectedChannel(config: ReleaseConfig, version?: string): { readonly name: string; readonly channel: Channel } | undefined {
+export function selectedChannel(config: Configuration, version?: string): { readonly name: string; readonly channel: Channel } | undefined {
   const name = version?.trim();
   if (!namesChannel(name)) return undefined;
   const channels = config.channels ?? {};

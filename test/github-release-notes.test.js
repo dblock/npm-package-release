@@ -157,7 +157,7 @@ test("GitHub release notes are generated once and reused by publication and retr
   assert.equal(result.nextVersion, "0.2.1");
   assert.equal(fixture.published.length, 1);
   assert.equal(api.hosted, notes + "\n");
-  assert.equal(await readFile(join(fixture.artifacts, "release-notes.md"), "utf8"), notes + "\n");
+  assert.equal(await readFile(join(fixture.artifactDirectory, "release-notes.md"), "utf8"), notes + "\n");
   assert.equal(await readFile(join(fixture.cwd, "CHANGELOG.md"), "utf8"), changelog);
   assert.equal((await fixture.git("diff", "--name-only", source, "HEAD")).trim().split("\n").sort().join(" "),
     "package-lock.json package.json");

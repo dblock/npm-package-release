@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { releaseVersion } from "./command.js";
-import type { Artifact, PackageManifest, PackageProject, ProjectContext, ReleaseConfig, ReleaseIdentity } from "./contracts.js";
+import type { Artifact, PackageManifest, PackageProject, ProjectContext, Configuration, ReleaseIdentity } from "./contracts.js";
 import { manifestLockfile, npmName, NpmPackage, readManifest } from "./package.js";
 import { githubRepository } from "./services.js";
 
@@ -19,7 +19,7 @@ interface Member {
 }
 
 /** The validated `workspaces`, as a frozen list of package names. */
-export function workspaceOptions(config: ReleaseConfig) {
+export function workspaceOptions(config: Configuration) {
   const { workspaces } = config;
   if (workspaces === undefined) return {};
   if (!Array.isArray(workspaces) || !workspaces.length || workspaces.some((name) => typeof name !== "string" || !npmName.test(name)) ||

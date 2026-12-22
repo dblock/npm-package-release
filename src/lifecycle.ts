@@ -1,4 +1,4 @@
-import type { HookContext, ReleaseConfig, ReleaseOptions, ReleaseState } from "./contracts.js";
+import type { HookContext, Configuration, ReleaseOptions, ReleaseState } from "./contracts.js";
 import type { ExecutionContext } from "./execution.js";
 import type {
   InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,
@@ -12,9 +12,9 @@ export interface LifecycleFailure extends StepEvent {
   readonly hook?: LifecycleHookFailure;
   readonly output?: unknown;
 }
-export interface LifecycleStages {
+export interface ReleaseSteps {
   readonly analyze: { before: ReleaseOptions; after: AnalyzedReleaseOptions };
-  readonly initialize: { before: ReleaseOptions; after: InitializedRelease };
+  readonly capture: { before: ReleaseOptions; after: InitializedRelease };
   readonly prepare: { before: HookContext; after: HookContext };
   readonly "semantic-decision": { before: PreparedRelease; after: PreparedRelease };
   readonly validate: { before: PreparedRelease; after: ValidatedRelease };
@@ -28,38 +28,38 @@ export interface LifecycleStages {
   readonly success: { before: ReleaseState; after: ReleaseState };
   readonly failure: { before: LifecycleFailure; after: LifecycleFailure };
 }
-export type LifecycleStage = keyof LifecycleStages;
+export type ReleaseStep = keyof ReleaseSteps;
 export type HookTiming = "before" | "after";
 export interface LifecycleHookFailure {
-  readonly stage: LifecycleStage;
+  readonly stage: ReleaseStep;
   readonly timing: HookTiming;
   readonly hook: string;
   readonly index: number;
 }
-export type LifecycleContext<S extends LifecycleStage, T extends HookTiming> =
-  S extends LifecycleStage ? T extends HookTiming ? LifecycleHookFailure & {
+export type ReleaseHookContext<S extends ReleaseStep, T extends HookTiming> =
+  S extends ReleaseStep ? T extends HookTiming ? LifecycleHookFailure & {
     readonly stage: S;
     readonly timing: T;
     readonly execution: ExecutionContext;
-  } & (S extends "prepare" | "next" ? { readonly context: LifecycleStages[S][T] } :
-    T extends "before" ? { readonly input: LifecycleStages[S][T] } : { readonly output: LifecycleStages[S][T] }) : never : never;
-export interface LifecycleHook<S extends LifecycleStage, T extends HookTiming> {
+  } & (S extends "prepare" | "next" ? { readonly context: ReleaseSteps[S][T] } :
+    T extends "before" ? { readonly input: ReleaseSteps[S][T] } : { readonly output: ReleaseSteps[S][T] }) : never : never;
+export interface LifecycleHook<S extends ReleaseStep, T extends HookTiming> {
   readonly id: string;
-  readonly run: (context: LifecycleContext<S, T>) => Promise<void>;
+  readonly run: (context: ReleaseHookContext<S, T>) => Promise<void>;
 }
 
-const stages: readonly LifecycleStage[] = [
-  "analyze", "initialize", "prepare", "semantic-decision", "validate", "commit", "build",
+const stages: readonly ReleaseStep[] = [
+  "analyze", "capture", "prepare", "semantic-decision", "validate", "commit", "build",
   "publish", "push", "host", "next", "verify", "success", "failure",
 ];
-function isStage(stageId: string): stageId is LifecycleStage {
+function isStage(stageId: string): stageId is ReleaseStep {
   return stages.some((stage) => stage === stageId);
 }
 interface Registration {
-  readonly stage: LifecycleStage;
+  readonly stage: ReleaseStep;
   readonly timing: HookTiming;
   readonly id: string;
-  readonly run: (context: LifecycleContext<LifecycleStage, HookTiming>) => Promise<void>;
+  readonly run: (context: ReleaseHookContext<ReleaseStep, HookTiming>) => Promise<void>;
 }
 
 export class LifecycleHooks {
@@ -69,30 +69,30 @@ export class LifecycleHooks {
     this.#registrations = [];
   }
 
-  before<S extends LifecycleStage>(stage: S, hook: LifecycleHook<NoInfer<S>, "before">): LifecycleHooks {
+  before<S extends ReleaseStep>(stage: S, hook: LifecycleHook<NoInfer<S>, "before">): LifecycleHooks {
     return this.register(stage, "before", hook);
   }
 
-  after<S extends LifecycleStage>(stage: S, hook: LifecycleHook<NoInfer<S>, "after">): LifecycleHooks {
+  after<S extends ReleaseStep>(stage: S, hook: LifecycleHook<NoInfer<S>, "after">): LifecycleHooks {
     return this.register(stage, "after", hook);
   }
 
-  private register<S extends LifecycleStage, T extends HookTiming>(stage: S, timing: T, hook: LifecycleHook<S, T>): LifecycleHooks {
+  private register<S extends ReleaseStep, T extends HookTiming>(stage: S, timing: T, hook: LifecycleHook<S, T>): LifecycleHooks {
     if (!isStage(stage)) throw new Error(`Unknown lifecycle stage: ${stage}`);
     if (!hook || typeof hook.id !== "string" || !hook.id.trim() || typeof hook.run !== "function") {
       throw new Error("A lifecycle hook requires an id and run method.");
     }
     const registration: Registration = Object.freeze({
       stage, timing, id: hook.id,
-      run: (context: LifecycleContext<LifecycleStage, HookTiming>) => hook.run(context as LifecycleContext<S, T>),
+      run: (context: ReleaseHookContext<ReleaseStep, HookTiming>) => hook.run(context as ReleaseHookContext<S, T>),
     });
     const registeredHooks = new LifecycleHooks();
     registeredHooks.#registrations = Object.freeze([...this.#registrations, registration]);
     return registeredHooks;
   }
 
-  async invoke<S extends LifecycleStage, T extends HookTiming>(
-    stage: S, timing: T, stageData: LifecycleStages[S][T], execution: ExecutionContext,
+  async invoke<S extends ReleaseStep, T extends HookTiming>(
+    stage: S, timing: T, stageData: ReleaseSteps[S][T], execution: ExecutionContext,
     recordFailure: (error: unknown, details: LifecycleHookFailure) => void, releaseRecord?: unknown,
   ): Promise<void> {
     const registrations = this.#registrations.filter((registration) => registration.stage === stage && registration.timing === timing);
@@ -100,7 +100,7 @@ export class LifecycleHooks {
       const details = Object.freeze({ stage, timing, hook: registration.id, index: index + 1 });
       const stageFields = stage === "prepare" || stage === "next" ? { context: stageData } :
         timing === "before" ? { input: stageData } : { output: stageData };
-      const hookContext = Object.freeze({ ...details, ...stageFields, execution }) as LifecycleContext<LifecycleStage, HookTiming>;
+      const hookContext = Object.freeze({ ...details, ...stageFields, execution }) as ReleaseHookContext<ReleaseStep, HookTiming>;
       try {
         await registration.run(hookContext);
         if (stage !== "prepare" && stage !== "next" && stage !== "failure" && isReleaseContext(releaseRecord)) {
@@ -127,7 +127,7 @@ export function lifecycleFor(options: ReleaseOptions): LifecycleInvocation | und
   return (options as LifecycleOptions)[lifecycleInvocation];
 }
 
-export function lifecycleOptions(config: ReleaseConfig, options: ReleaseOptions, notifySuccess = true): ReleaseOptions {
+export function lifecycleOptions(config: Configuration, options: ReleaseOptions, notifySuccess = true): ReleaseOptions {
   const observer = options.observer || config.observer;
   const invocation = new LifecycleInvocation(config.hooks || new LifecycleHooks(), observer, notifySuccess);
   return { ...options, [lifecycleInvocation]: invocation, observer: invocation } as LifecycleOptions;
@@ -149,15 +149,15 @@ export class LifecycleInvocation implements WorkflowObserver {
     return this.hookFailure?.error === error ? this.hookFailure?.details : undefined;
   }
 
-  async invoke<S extends LifecycleStage, T extends HookTiming>(
-    stage: S, timing: T, stageData: LifecycleStages[S][T], execution: ExecutionContext, releaseRecord?: unknown,
+  async invoke<S extends ReleaseStep, T extends HookTiming>(
+    stage: S, timing: T, stageData: ReleaseSteps[S][T], execution: ExecutionContext, releaseRecord?: unknown,
   ): Promise<void> {
     await this.hooks.invoke(stage, timing, stageData, execution, (error, details) => {
       this.hookFailure ||= { error, details };
     }, releaseRecord);
   }
 
-  private enabled(event: StepEvent): event is StepEvent & { id: Exclude<LifecycleStage, "prepare" | "next"> } {
+  private enabled(event: StepEvent): event is StepEvent & { id: Exclude<ReleaseStep, "prepare" | "next"> } {
     return isStage(event.id) && event.id !== "prepare" && event.id !== "next" &&
       !(event.id === "host" && isReleaseContext(event.input) && event.input.runtime.services.host === null) &&
       !(event.id === "publish" && isReleaseContext(event.input) && event.input.runtime.services.publisher === null);
@@ -167,7 +167,7 @@ export class LifecycleInvocation implements WorkflowObserver {
     this.lastStepInput = event.input;
     if (isReleaseContext(event.input)) this.lastRecord = event.input;
     if (this.enabled(event)) {
-      await this.invoke(event.id, "before", event.input as LifecycleStages[typeof event.id]["before"], event.execution, event.input);
+      await this.invoke(event.id, "before", event.input as ReleaseSteps[typeof event.id]["before"], event.execution, event.input);
     }
     await this.observer?.started?.(event);
   }
@@ -175,7 +175,7 @@ export class LifecycleInvocation implements WorkflowObserver {
   async completed(event: StepEvent & { readonly output: unknown }): Promise<void> {
     if (isReleaseContext(event.output)) this.lastRecord = event.output;
     if (this.enabled(event)) {
-      await this.invoke(event.id, "after", event.output as LifecycleStages[typeof event.id]["after"], event.execution,
+      await this.invoke(event.id, "after", event.output as ReleaseSteps[typeof event.id]["after"], event.execution,
         isReleaseContext(event.output) ? event.output : event.input);
     }
     await this.observer?.completed?.(event);

@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { command } from "../dist/command.js";
 import { VerifyPreservedRelease } from "../dist/index.js";
 import { preservedArtifactName, verifyPreservation } from "../dist/preservation.js";
-import { TestGitHubDownloader, withDownloader } from "../dist/testing.js";
+import { SimulatedGitHubDownloader, withDownloader } from "../dist/testing.js";
 
 // A ZIP as actions/upload-artifact streams it: data descriptors, extra fields, directory entries, stored or deflated data.
 function uploadZip(files, { stored = false, directories = ["assets/"] } = {}) {
@@ -165,7 +165,7 @@ async function api(t, artifacts) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const github = new TestGitHubDownloader({ apiUrl: `http://127.0.0.1:${server.address().port}` });
+  const github = new SimulatedGitHubDownloader({ apiUrl: `http://127.0.0.1:${server.address().port}` });
   return { requests, github };
 }
 

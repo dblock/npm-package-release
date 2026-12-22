@@ -136,7 +136,7 @@ test("ineligible, shallow, and stale semantic inputs fail before project edits o
   assert.equal(failures[0].execution.release, null);
   assert.equal(await fixture.commit(), initial);
   assert.equal(await fixture.git("status", "--porcelain"), "");
-  await assert.rejects(readFile(join(fixture.artifacts, "release.json")), { code: "ENOENT" });
+  await assert.rejects(readFile(join(fixture.artifactDirectory, "release.json")), { code: "ENOENT" });
   const shallow = join(fixture.directory, "shallow");
   await command("git", ["clone", "--depth", "1", "--branch", "master", pathToFileURL(fixture.remote).href, shallow]);
   const history = new api.GitHistory((program, args) => command(program, args, { cwd: shallow }));

@@ -30,7 +30,7 @@ class UpdateDocumentationPins {
 export default new ReleaseWorkflow({
   changelog: new IntrideaChangelog(),
   // TypeScript compiles into ignored dist/; every other packed file must match Git at the release commit.
-  generated: ["dist/**"],
+  generatedFiles: ["dist/**"],
   hooks: new LifecycleHooks().after("next", new UpdateDocumentationPins()),
   validator: new HookValidator({ async validateArtifact({ consumer, version, run }) {
     await run(process.execPath, ["--input-type=module", "--eval", `

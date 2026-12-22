@@ -31,13 +31,13 @@ The [complete lifecycle example](../examples/lifecycle-hooks/README.md) and its 
 
 ## Project API
 
-`ReleaseTestProject.create({ branch })` creates a temporary directory with `cwd`, bare `remote`, and `artifacts` paths. Call `dispose()` from your framework's cleanup hook so it runs when a test fails.
+`ReleaseTestProject.create({ defaultBranch })` creates a temporary directory with `cwd`, bare `remote`, and `artifactDirectory` paths. Call `dispose()` from your framework's cleanup hook so it runs when a test fails.
 
 | Member | Behavior |
 | --- | --- |
 | `write(path, content)` | Write a relative text file inside the fixture, creating parent directories. |
 | `copyFiles(root, selection?)` | Copy all files recursively, a glob's matches, or an exact list of relative files, preserving nested paths, bytes, and permission bits. |
-| `commit(message?)` | Commit fixture changes and push them to the local default branch, `master` unless `create({ branch })` selects another, such as `main`. |
+| `commit(message?)` | Commit fixture changes and push them to the local default branch, `master` unless `create({ defaultBranch })` selects another, such as `main`. |
 | `git(...args)` | Run real Git commands in the fixture. |
 | `remoteFile(ref, path)` | Read a file from a tag or branch in the bare remote. |
 | `run(program, args, options?)` | Run an argument-based command with the fixture's isolated environment. |
@@ -67,24 +67,24 @@ Child commands drop inherited credentials, Actions state, npm settings, Git over
 
 ## Local Publication Adapters
 
-`project.publisher` (`TestPublisher`) and `project.host` (`TestReleaseHost`) copy the exact archive into a local directory instead of calling npm or GitHub, with real SHA-512/SHA-1 checksums. Identical repeats are accepted; conflicts fail without overwriting.
+`project.publisher` (`SimulatedRegistry`) and `project.host` (`SimulatedReleaseHost`) copy the exact archive into a local directory instead of calling npm or GitHub, with real SHA-512/SHA-1 checksums. Identical repeats are accepted; conflicts fail without overwriting.
 
 - Inspect retained bytes with `publisher.archive(name, version)` or `host.archive(name, version)`. The host keeps other files, such as zips and [release assets](usage.md#release-assets), at `host.asset(name, version, filename)`.
 - The host checks archive identity and the notes file only, not other GitHub Release metadata.
 - Both read the manifest inside the npm tarball. The host stores every other file, such as a zip, unchanged and without identity checks. To check GitHub Release behavior, pass a `GitHubReleaseHost` with a command runner that simulates `gh`, as in this repository's zip and action tests.
 
-`TestGitHubDownloader` is the GitHub downloader that releases use, but it also allows plain HTTP to loopback addresses, so [downloads](usage.md#download-files-built-elsewhere) can run against a local server that simulates the GitHub API and signed storage. Give it `apiUrl: "http://127.0.0.1:PORT"` and attach it with `withDownloader(config, downloader)`, which returns a copy of the configuration for `ReleaseWorkflow` or `SemanticReleaseWorkflow`. Downloads and the prepublication check then use it instead of GitHub. Releases have no `downloader` option; they always download from GitHub.
+`SimulatedGitHubDownloader` is the GitHub downloader that releases use, but it also allows plain HTTP to loopback addresses, so [downloads](usage.md#download-files-built-elsewhere) can run against a local server that simulates the GitHub API and signed storage. Give it `apiUrl: "http://127.0.0.1:PORT"` and attach it with `withDownloader(config, downloader)`, which returns a copy of the configuration for `ReleaseWorkflow` or `SemanticReleaseWorkflow`. Downloads and the prepublication check then use it instead of GitHub. Releases have no `downloader` option; they always download from GitHub.
 
 To test a failure, pass a failing instance to the same builder:
 
 ```js
-import { TestPublisher } from "npm-package-release/testing";
+import { SimulatedRegistry } from "npm-package-release/testing";
 
 export function rejectedPublisher(directory) {
-  return new TestPublisher(directory, { failure: "Publication rejected" });
+  return new SimulatedRegistry(directory, { failure: "Publication rejected" });
 }
 ```
 
-`TestReleaseHost(directory, { failure })` works the same way; identical existing outputs are still reused.
+`SimulatedReleaseHost(directory, { failure })` works the same way; identical existing outputs are still reused.
 
 These adapters are not a sandbox: custom callbacks and command or environment overrides can still reach external systems. Keep remotes local, replace every publication and hosting service through your builder, and never dispatch a publishing Actions workflow from tests.

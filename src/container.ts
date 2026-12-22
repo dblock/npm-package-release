@@ -9,7 +9,7 @@ import type { Environment, Log, PublishedContainer, Verification } from "./contr
 
 export type ContainerAuth = "github-token" | "variables";
 
-export interface ContainerImageOptions {
+export interface ContainerTargetOptions {
   /** The registry host, with an optional port, such as `ghcr.io`. */
   readonly registry: string;
   /** The image repository, such as `owner/name`. */
@@ -39,7 +39,7 @@ const githubRegistry = (registry: string) => registry.toLowerCase() === "ghcr.io
 const validRepository = (repository: unknown): repository is string => typeof repository === "string" && REPOSITORY.test(repository);
 
 /** A container repository that receives the release's image, built from image archives among the release assets. */
-export class ContainerImage {
+export class ContainerTarget {
   readonly registry: string;
   readonly repository: string;
   readonly images: readonly string[];
@@ -47,27 +47,27 @@ export class ContainerImage {
   readonly usernameVariable?: string;
   readonly tokenVariable?: string;
 
-  constructor(options: ContainerImageOptions) {
+  constructor(options: ContainerTargetOptions) {
     const unknown = Object.keys(options ?? {}).find((key) => !OPTIONS.includes(key));
-    if (unknown !== undefined) throw new Error(`Unsupported ContainerImage option: ${unknown}.`);
+    if (unknown !== undefined) throw new Error(`Unsupported ContainerTarget option: ${unknown}.`);
     const { registry, repository, images, auth = "github-token", usernameVariable, tokenVariable } = options ?? {};
-    if (!validRegistry(registry)) throw new Error("ContainerImage registry must be a host name with an optional port, such as ghcr.io.");
+    if (!validRegistry(registry)) throw new Error("ContainerTarget registry must be a host name with an optional port, such as ghcr.io.");
     if (!validRepository(repository)) {
-      throw new Error("ContainerImage repository must be a lowercase image repository path, such as owner/name.");
+      throw new Error("ContainerTarget repository must be a lowercase image repository path, such as owner/name.");
     }
     if (!Array.isArray(images) || !images.length || images.some((pattern) => typeof pattern !== "string" || !pattern || pattern.includes("/"))) {
-      throw new Error("ContainerImage images must list globs over release asset names.");
+      throw new Error("ContainerTarget images must list globs over release asset names.");
     }
-    if (auth !== "github-token" && auth !== "variables") throw new Error("ContainerImage auth must be github-token or variables.");
+    if (auth !== "github-token" && auth !== "variables") throw new Error("ContainerTarget auth must be github-token or variables.");
     if (auth === "github-token" && !githubRegistry(registry)) {
-      throw new Error(`ContainerImage registry ${registry} can't use auth: "github-token", which sends the GitHub token to ghcr.io only; use auth: "variables".`);
+      throw new Error(`ContainerTarget registry ${registry} can't use auth: "github-token", which sends the GitHub token to ghcr.io only; use auth: "variables".`);
     }
     const variables = [usernameVariable, tokenVariable];
     if (auth === "github-token" && variables.some((name) => name !== undefined)) {
-      throw new Error("ContainerImage usernameVariable and tokenVariable require auth: \"variables\".");
+      throw new Error("ContainerTarget usernameVariable and tokenVariable require auth: \"variables\".");
     }
     if (auth === "variables" && variables.some((name) => typeof name !== "string" || !VARIABLE.test(name))) {
-      throw new Error("ContainerImage auth: \"variables\" requires usernameVariable and tokenVariable.");
+      throw new Error("ContainerTarget auth: \"variables\" requires usernameVariable and tokenVariable.");
     }
     this.registry = registry;
     this.repository = repository;
@@ -84,11 +84,11 @@ export class ContainerImage {
 }
 
 /** Validates the `containers` option and returns a frozen copy. */
-export function containerOptions(config: { readonly containers?: readonly ContainerImage[] }): { containers?: readonly ContainerImage[] } {
+export function containerOptions(config: { readonly containers?: readonly ContainerTarget[] }): { containers?: readonly ContainerTarget[] } {
   const { containers } = config;
   if (containers === undefined) return {};
-  if (!Array.isArray(containers) || !containers.length || containers.some((entry) => !(entry instanceof ContainerImage))) {
-    throw new Error("containers must list ContainerImage instances.");
+  if (!Array.isArray(containers) || !containers.length || containers.some((entry) => !(entry instanceof ContainerTarget))) {
+    throw new Error("containers must list ContainerTarget instances.");
   }
   const seen = new Set<string>();
   for (const { registry, repository, name } of containers) {
@@ -115,7 +115,7 @@ export function containerTags(version: string, existing: readonly string[]): str
 }
 
 export interface ContainerRelease {
-  readonly containers: readonly ContainerImage[];
+  readonly containers: readonly ContainerTarget[];
   readonly version: string;
   /** A channel build takes no tags and publishes no image. */
   readonly channel?: string;
@@ -136,15 +136,15 @@ export interface ContainerPublisher {
   /** Pushes what each registry lacks and returns what every repository now holds. */
   publish(release: ContainerRelease): Promise<readonly PublishedContainer[]>;
   verify(published: readonly PublishedContainer[], options: {
-    readonly containers?: readonly ContainerImage[]; readonly version: string; readonly env: Environment; readonly log: Log;
+    readonly containers?: readonly ContainerTarget[]; readonly version: string; readonly env: Environment; readonly log: Log;
   }): Promise<Verification>;
   /** Read-only preflight: reads each repository with its credentials and reports what it found. */
-  access(containers: readonly ContainerImage[], version: string | undefined, env: Environment): Promise<readonly string[]>;
+  access(containers: readonly ContainerTarget[], version: string | undefined, env: Environment): Promise<readonly string[]>;
 }
 
 export type RegistryClientFactory = (registry: string, repository: string, credentials?: RegistryCredentials) => ContainerRepositoryClient;
 
-function credentials(image: Pick<ContainerImage, "auth" | "usernameVariable" | "tokenVariable">, env: Environment): RegistryCredentials | undefined {
+function credentials(image: Pick<ContainerTarget, "auth" | "usernameVariable" | "tokenVariable">, env: Environment): RegistryCredentials | undefined {
   const [username, token] = image.auth === "variables"
     ? [env[image.usernameVariable!], env[image.tokenVariable!]]
     : [env.GITHUB_ACTOR, env.GH_TOKEN || env.GITHUB_TOKEN];
@@ -152,13 +152,13 @@ function credentials(image: Pick<ContainerImage, "auth" | "usernameVariable" | "
 }
 
 /** A release that publishes needs the login: a public repository can be read without one and still refuse the push. */
-function requireLogin(image: ContainerImage, env: Environment): void {
+function requireLogin(image: ContainerTarget, env: Environment): void {
   if (credentials(image, env)) return;
   const [username, token] = image.auth === "variables" ? [image.usernameVariable, image.tokenVariable] : ["GITHUB_ACTOR", "GH_TOKEN"];
   throw new Error(`Set ${username} and ${token} to log in to ${image.registry}.`);
 }
 
-async function matchingIndex(image: ContainerImage, release: ContainerRelease, cache: Map<string, Promise<ContainerArchive>>): Promise<ContainerIndex> {
+async function matchingIndex(image: ContainerTarget, release: ContainerRelease, cache: Map<string, Promise<ContainerArchive>>): Promise<ContainerIndex> {
   const patterns = image.images.map((pattern) => new Minimatch(pattern, MATCH_OPTIONS));
   const assets = release.assets.filter(({ name }) => patterns.some((pattern) => pattern.match(name)))
     .sort((left, right) => left.name < right.name ? -1 : 1);
@@ -226,7 +226,7 @@ export class OciContainerPublisher implements ContainerPublisher {
       new RegistryClient(registry, repository, { credentials: login, fetch: options.fetch }));
   }
 
-  private open(image: ContainerImage, env: Environment): ContainerRepositoryClient {
+  private open(image: ContainerTarget, env: Environment): ContainerRepositoryClient {
     return this.client(image.registry, image.repository, credentials(image, env));
   }
 
@@ -300,13 +300,13 @@ export class OciContainerPublisher implements ContainerPublisher {
         const refused = error instanceof RegistryError && (error.status === 401 || error.status === 403);
         if (configured || !refused) throw error;
         log(`[npr] could not verify container ${name} without its credentials`);
-        verification = "unverified";
+        verification = "not-visible";
       }
     }
     return verification;
   }
 
-  async access(containers: readonly ContainerImage[], version: string | undefined, env: Environment): Promise<readonly string[]> {
+  async access(containers: readonly ContainerTarget[], version: string | undefined, env: Environment): Promise<readonly string[]> {
     const lines: string[] = [];
     for (const image of containers) {
       if (version !== undefined && !taggedVersion(version)) {

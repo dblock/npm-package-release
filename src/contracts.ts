@@ -6,7 +6,7 @@ import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
 import type { Download } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
 import type { Channel } from "./channel.js";
-import type { ContainerImage, ContainerPublisher } from "./container.js";
+import type { ContainerTarget, ContainerPublisher } from "./container.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -44,7 +44,7 @@ export interface RegistryMetadata extends ReleaseIdentity {
   readonly dist?: { readonly integrity?: string; readonly shasum?: string };
 }
 export interface VerificationOptions { readonly attempts: number; readonly delay: number }
-export type Verification = "verified" | "unverified";
+export type Verification = "verified" | "not-visible";
 export interface ReleaseState extends ReleaseIdentity {
   readonly semantic?: SemanticPlan;
   readonly previousVersion: string;
@@ -97,11 +97,12 @@ export interface ArtifactContext extends HookContext {
 /** A floating tag moved to each release: `major` is `vX`, `minor` is `vX.Y`. */
 export type FloatingTag = "major" | "minor";
 export type ChangelogFormat = "intridea" | "keep-a-changelog";
-export interface ReleaseConfig extends Partial<ReleaseServices> {
+export interface Configuration extends Partial<ReleaseServices> {
   readonly hooks?: LifecycleHooks;
   readonly observer?: WorkflowObserver;
   readonly provider?: ExecutionProvider;
-  readonly branch?: string;
+  /** The branch releases run from; the Actions default branch or the remote HEAD when omitted. */
+  readonly defaultBranch?: string;
   /** Exact names of the branches a release may run from, replacing the default branch. */
   readonly branches?: readonly string[];
   /** The npm dist-tag for a release from a listed branch other than the default; `release-BRANCH` when omitted. */
@@ -121,14 +122,14 @@ export interface ReleaseConfig extends Partial<ReleaseServices> {
   /** Project-built files attached to the GitHub Release next to the project archives. */
   readonly assets?: ReleaseAssets;
   /** Container repositories that receive the images among the release assets; needs `assets` and a release host. */
-  readonly containers?: readonly ContainerImage[];
+  readonly containers?: readonly ContainerTarget[];
   /** Files downloaded after the release commit, before the package command and the project archives. */
   readonly download?: readonly Download[];
   /**
    * Globs of npm package files that the build writes instead of Git, such as `dist/**`. Every other packed file must
    * match Git at the release commit byte for byte; files under `download` directories are always allowed.
    */
-  readonly generated?: readonly string[];
+  readonly generatedFiles?: readonly string[];
   /** The author and committer name of release commits and tags, instead of the one in the Git configuration. */
   readonly gitUserName?: string;
   /** The author and committer email of release commits and tags, instead of the one in the Git configuration. */
@@ -150,7 +151,8 @@ export interface ReleaseOptions {
   readonly cwd?: string;
   /** A release version such as `1.2.0` or `1.2.0-rc.1`, or the name of a declared channel such as `next`. */
   readonly version?: string;
-  readonly artifacts?: string;
+  /** Where the preserved artifacts are. */
+  readonly artifactDirectory?: string;
   readonly run?: Command;
   readonly log?: Log;
   readonly env?: Environment;

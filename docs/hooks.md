@@ -42,12 +42,12 @@ A hook class has a nonempty `id` and an async `run(hookContext)`. The frozen con
 Each is strongly typed:
 
 ```ts
-import type { LifecycleContext, LifecycleHook } from "npm-package-release";
+import type { ReleaseHookContext, LifecycleHook } from "npm-package-release";
 
 class InspectArchive implements LifecycleHook<"build", "after"> {
   readonly id = "inspect-archive";
 
-  async run({ output }: LifecycleContext<"build", "after">): Promise<void> {
+  async run({ output }: ReleaseHookContext<"build", "after">): Promise<void> {
     for (const artifact of output.state.artifacts) output.runtime.log(artifact.integrity);
   }
 }
@@ -63,8 +63,8 @@ Useful values by stage:
 
 | Invocation | Stages |
 | --- | --- |
-| Numeric preparation | `initialize` → `prepare` → `validate` → `commit` → `build`. |
-| Semantic preparation | `analyze` → `initialize` → `prepare` → `semantic-decision` → `validate` → `commit` → `build`. |
+| Numeric preparation | `capture` → `prepare` → `validate` → `commit` → `build`. |
+| Semantic preparation | `analyze` → `capture` → `prepare` → `semantic-decision` → `validate` → `commit` → `build`. |
 | Publication | `publish` → `push` → `host` → `next` → `verify` → `success`. |
 | `run` | Preparation followed by publication through success. |
 | Failure | `failure`, after the built-in diagnostic reporter. |

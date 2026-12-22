@@ -43,7 +43,7 @@ test("current-checkout release operations reconcile failed and repeated publicat
   assert.equal(fixture.published.length, 0);
   assert.equal(notifications, 0);
   assert.equal((await fixture.git("ls-remote", "origin", "refs/heads/master")).split("\t")[0], built.state.initialCommit);
-  await writeFile(join(fixture.artifacts, "release.json"), '{"phase":"next","verification":"verified","artifact":{"filename":"wrong"}}');
+  await writeFile(join(fixture.artifactDirectory, "release.json"), '{"phase":"next","verification":"verified","artifact":{"filename":"wrong"}}');
   const options = { ...fixture, version: built.release.version, env: built.runtime.env };
   failPush = true;
   await assert.rejects(api.release(config, options), /Connection failed/u);
@@ -63,7 +63,7 @@ test("current-checkout release operations reconcile failed and repeated publicat
   assert.equal(fixture.events.filter((event) => event === "git push").length, pushes);
   assert.equal(fixture.events.filter((event) => event === "gh release").length, 1);
   assert.equal(fixture.events.filter((event) => event === "next").length, 1);
-  await assert.rejects(readFile(join(fixture.artifacts, "checkpoint.json")), { code: "ENOENT" });
+  await assert.rejects(readFile(join(fixture.artifactDirectory, "checkpoint.json")), { code: "ENOENT" });
   assert.equal(await fixture.git("status", "--porcelain"), "");
   await fixture.git("commit", "--allow-empty", "-m", "Later local development");
   const later = await fixture.commit();
@@ -94,9 +94,9 @@ test("a nonreproducible rebuild cannot replace the preserved prepublication arch
   await fixture.git("add", ".gitignore", "build.js");
   await fixture.git("commit", "-m", "Ignore generated build output");
   await fixture.git("push", "origin", "master");
-  const workflow = new api.ReleaseWorkflow({ ...fixture.config, generated: ["generated.js"] });
+  const workflow = new api.ReleaseWorkflow({ ...fixture.config, generatedFiles: ["generated.js"] });
   const built = await workflow.prepare({ ...fixture, env: { ...fixture.env, NPR_TEST_BUILD_VALUE: "first" } });
-  const archive = join(fixture.artifacts, built.state.artifacts[0].filename);
+  const archive = join(fixture.artifactDirectory, built.state.artifacts[0].filename);
   const bytes = await readFile(archive);
   await assert.rejects(workflow.run({
     ...fixture, env: { ...built.runtime.env, NPR_TEST_BUILD_VALUE: "different" },
@@ -115,7 +115,7 @@ test("a fresh release checkout rebuilds matching outputs and reuses remote devel
   await command("git", ["switch", "-c", "master"], { cwd });
   await command("git", ["remote", "set-head", "origin", "master"], { cwd });
   const again = await workflow.run({
-    ...fixture, cwd, artifacts: join(fixture.directory, "new-artifacts"), env: built.runtime.env,
+    ...fixture, cwd, artifactDirectory: join(fixture.directory, "new-artifacts"), env: built.runtime.env,
   });
   assert.equal(again.releaseCommit, released.releaseCommit);
   assert.equal(again.nextCommit, released.nextCommit);

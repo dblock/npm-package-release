@@ -88,7 +88,7 @@ export async function checkComposition(t, api) {
       snapshots.push(execution);
       assert.throws(() => { context.state.version = "9.9.9"; }, TypeError);
       assert.throws(() => { context.state.artifacts[0].integrity = "changed"; }, TypeError);
-      assert.ok((await readFile(join(fixture.artifacts, context.state.artifacts[0].filename))).length);
+      assert.ok((await readFile(join(fixture.artifactDirectory, context.state.artifacts[0].filename))).length);
       fixture.events.push("project artifact check");
       return context;
     }

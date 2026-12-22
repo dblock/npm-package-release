@@ -8,11 +8,11 @@ import { version } from "./index.js";
 import { attestationKinds } from "./attestation.js";
 
 export const help = `Usage: npr [--help | --version]
-       npr release [--config npr.config.js] [--version X.Y.Z|CHANNEL] [--artifacts PATH]
-       npr prepare [--config npr.config.js] [--version X.Y.Z|CHANNEL] [--artifacts PATH]
-       npr preflight [--config npr.config.js] [--version X.Y.Z|CHANNEL]
-       npr notify-failure [--config npr.config.js] [--version X.Y.Z|CHANNEL] [--artifacts PATH]
-       npr verify [--artifacts PATH] [--attestations build-provenance [--repo OWNER/REPO]]
+       npr release [--config npr.config.js] [--release-version X.Y.Z|CHANNEL] [--artifact-directory PATH]
+       npr prepare [--config npr.config.js] [--release-version X.Y.Z|CHANNEL] [--artifact-directory PATH]
+       npr preflight [--config npr.config.js] [--release-version X.Y.Z|CHANNEL]
+       npr notify-failure [--config npr.config.js] [--release-version X.Y.Z|CHANNEL] [--artifact-directory PATH]
+       npr verify [--artifact-directory PATH] [--attestations build-provenance [--repo OWNER/REPO]]
        npr reserve [--name NAME] [--license SPDX] [--dry-run]
        npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
        npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
@@ -22,7 +22,7 @@ Verify never publishes. With --attestations build-provenance, it also checks eac
 Preflight checks the checkout, npm Trusted Publishing, push access, and repository rules without changing anything.
 Prepare validates and preserves artifacts without publishing. Release reconciles the current checkout.
 Release runs the configured successCommand or failureCommand; notify-failure runs failureCommand for an earlier failure.
-A --version naming a declared channel, such as next, makes a build such as X.Y.Z-next.N that is tagged but not committed.
+A --release-version naming a declared channel, such as next, makes a build such as X.Y.Z-next.N that is tagged but not committed.
 Reserve publishes an empty, deprecated 0.0.0 placeholder for an unpublished npm name.
 Trust configures GitHub Actions Trusted Publishing for an existing npm package.
 Bootstrap reserves a new name, then configures Trusted Publishing.
@@ -71,9 +71,9 @@ export async function main(args = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({
     args: flags,
     options: {
-      ...(action !== "preflight" ? { artifacts: { type: "string" } } : {}),
+      ...(action !== "preflight" ? { "artifact-directory": { type: "string" } } : {}),
       ...(action !== "verify" ? { config: { type: "string", default: "npr.config.js" } } : {}),
-      ...(["release", "prepare", "preflight", "notify-failure"].includes(action) ? { version: { type: "string" } } : {}),
+      ...(["release", "prepare", "preflight", "notify-failure"].includes(action) ? { "release-version": { type: "string" } } : {}),
       ...(action === "verify" ? { attestations: { type: "string" }, repo: { type: "string" } } : {}),
     },
     allowPositionals: true,
@@ -83,11 +83,11 @@ export async function main(args = process.argv.slice(2)) {
     const repo = (values.repo as string | undefined)?.trim() || undefined;
     const attestations = attestationKinds(values.attestations as string | undefined);
     if (repo !== undefined && !attestations.length) throw new Error("--repo applies to --attestations.");
-    return await verify({ artifacts: values.artifacts as string | undefined, attestations, ...(repo === undefined ? {} : { repository: repo }) });
+    return await verify({ artifactDirectory: values["artifact-directory"] as string | undefined, attestations, ...(repo === undefined ? {} : { repository: repo }) });
   }
   const { default: config } = await import(pathToFileURL(resolve(values.config as string)).href);
-  if (action === "preflight") return void await preflight(config, { version: values.version as string | undefined });
-  const options = { version: values.version as string | undefined, artifacts: values.artifacts as string | undefined };
+  if (action === "preflight") return void await preflight(config, { version: values["release-version"] as string | undefined });
+  const options = { version: values["release-version"] as string | undefined, artifactDirectory: values["artifact-directory"] as string | undefined };
   if (action === "prepare") return await prepare(config, options);
   if (action === "notify-failure") return await notifyFailure(config, options);
   return await release(config, options);

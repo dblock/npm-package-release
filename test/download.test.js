@@ -13,7 +13,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import {
   prepare, release, ArtifactDownload, Download, ReleaseAssetDownload, UrlDownload, GitHubReleaseHost, IntrideaChangelog, ReleaseAssets, ReleaseWorkflow,
 } from "../dist/index.js";
-import { ReleaseTestProject, TestGitHubDownloader, withDownloader } from "../dist/testing.js";
+import { ReleaseTestProject, SimulatedGitHubDownloader, withDownloader } from "../dist/testing.js";
 import * as api from "../dist/index.js";
 import { GitHubDownloader } from "../dist/download.js";
 import { command } from "../dist/command.js";
@@ -146,7 +146,7 @@ function artifact(id, name, bytes, extra = {}) {
 }
 
 function downloader(base, env = {}) {
-  return new TestGitHubDownloader({ apiUrl: base }).bind({
+  return new SimulatedGitHubDownloader({ apiUrl: base }).bind({
     cwd: process.cwd(), run: command, env: { GH_TOKEN: "test-token", GITHUB_REPOSITORY: "npr-test/widget", GITHUB_RUN_ID: "7", ...env },
   });
 }
@@ -211,7 +211,7 @@ test("downloads validate their own fields and a repository-relative directory", 
   assert.equal(Object.hasOwn(api, "GitHubDownloader"), false);
   assert.throws(() => withDownloader({ download: [new ArtifactDownload({ name: "a", into: "d" })] }, {}),
     /^Error: A test downloader must implement artifacts, releaseAssets, and url\.$/u);
-  const swapped = withDownloader({ development: null }, new TestGitHubDownloader());
+  const swapped = withDownloader({ development: null }, new SimulatedGitHubDownloader());
   assert.deepEqual(Object.keys(swapped), ["development"]);
   // Both workflows keep the test downloader in the configuration their steps read.
   for (const Workflow of [ReleaseWorkflow, api.SemanticReleaseWorkflow]) {
@@ -451,12 +451,12 @@ test("GitHub downloads reject other runs, duplicates, drafts, digests, redirect 
   await assert.rejects(github.url(`${server.base}/missing`), /failed with HTTP 404/u);
   assert.equal(server.requests.filter(({ path }) => !path.startsWith("/repos/")).every(({ authorization }) => authorization === undefined), true);
   await assert.rejects(collect(new GitHubDownloader().releaseAssets("v1", nameMatcher("*"))), /needs a release context/u);
-  const unauthenticated = new TestGitHubDownloader({ apiUrl: server.base, repository: "npr-test/widget" })
+  const unauthenticated = new SimulatedGitHubDownloader({ apiUrl: server.base, repository: "npr-test/widget" })
     .bind({ cwd: process.cwd(), run: async () => { throw new Error("no gh"); }, env: {} });
   await assert.rejects(collect(unauthenticated.releaseAssets("v1", nameMatcher("*"))), /require GH_TOKEN, GITHUB_TOKEN, or gh auth/u);
   // Without a token in the environment, gh supplies the token for the API host.
   const hosts = [];
-  const gh = new TestGitHubDownloader({ apiUrl: server.base, repository: "npr-test/widget" }).bind({
+  const gh = new SimulatedGitHubDownloader({ apiUrl: server.base, repository: "npr-test/widget" }).bind({
     cwd: process.cwd(), env: {},
     run: async (program, args) => { hosts.push([program, ...args].join(" ")); return "test-token\n"; },
   });
@@ -464,7 +464,7 @@ test("GitHub downloads reject other runs, duplicates, drafts, digests, redirect 
   assert.deepEqual(hosts, [`gh auth token --hostname ${new URL(server.base).host}`]);
   // Release downloads read the repository from package.json without GITHUB_REPOSITORY.
   const { cwd } = await checkout(t);
-  const local = () => new TestGitHubDownloader({ apiUrl: server.base }).bind({ cwd, run: command, env: { GH_TOKEN: "test-token" } })
+  const local = () => new SimulatedGitHubDownloader({ apiUrl: server.base }).bind({ cwd, run: command, env: { GH_TOKEN: "test-token" } })
     .releaseAssets("draft", nameMatcher("*"));
   await writeFile(join(cwd, "package.json"), JSON.stringify({ repository: { url: "git+https://github.com/npr-test/widget.git" } }));
   await assert.rejects(collect(local()), /other than the published draft/u);
@@ -474,7 +474,7 @@ test("GitHub downloads reject other runs, duplicates, drafts, digests, redirect 
 
 // GitHub downloads from the loopback server, which also serves the pinned HTTPS file.
 class LoopbackDownloader {
-  constructor(base, github = new TestGitHubDownloader({ apiUrl: base })) {
+  constructor(base, github = new SimulatedGitHubDownloader({ apiUrl: base })) {
     this.base = base;
     this.github = github;
   }
@@ -532,7 +532,7 @@ fs.writeFileSync("dist/SHA256SUMS", fs.readdirSync("release").sort().join("\\n")
   const downloads = () => server.requests.filter(({ path }) => path.startsWith("/storage/") || path === "/tool.txt").length;
   assert.equal(downloads(), 3);
   assert.equal(server.requests.some(({ path }) => path.includes("artifacts/2")), false);
-  const tarball = join(project.artifacts, "npr-test-widget-1.2.0.tgz");
+  const tarball = join(project.artifactDirectory, "npr-test-widget-1.2.0.tgz");
   assert.equal(await command("tar", ["-xOf", tarball, "package/vendor/tool.txt"]), "pinned tool");
   assert.deepEqual(built.state.assets.map(({ name }) => name),
     ["NOTES-1.1.0.txt", "SHA256SUMS", "widget-macos", "widget-windows.exe", "npr-test-widget-1.2.0.assets.json"]);
@@ -546,7 +546,7 @@ fs.writeFileSync("dist/SHA256SUMS", fs.readdirSync("release").sort().join("\\n")
   await rm(join(project.cwd, "release"), { recursive: true });
   await rm(join(project.cwd, "vendor"), { recursive: true });
   await rm(join(project.cwd, "dist"), { recursive: true });
-  await rm(project.artifacts, { recursive: true });
+  await rm(project.artifactDirectory, { recursive: true });
   await release(workflow, { ...options, env: { ...built.runtime.env, GH_TOKEN: "test-token" } });
   assert.equal(downloads(), 6);
 });

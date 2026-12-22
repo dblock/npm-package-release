@@ -140,16 +140,16 @@ test("initialization failures notify observers once even without a captured rele
     },
   }), /Changelog must implement/u);
   assert.equal(failures.length, 1);
-  assert.equal(failures[0].id, "initialize");
+  assert.equal(failures[0].id, "capture");
   assert.equal(failures[0].execution.release, null);
-  assert.equal(failures[0].execution.steps.initialize.outcome, "failure");
+  assert.equal(failures[0].execution.steps.capture.outcome, "failure");
   assert.ok(failures[0].error instanceof Error);
   const configured = [];
   await assert.rejects(api.release(new api.ReleaseWorkflow({
     changelog: { format: "invalid" },
     observer: { async failed({ id }) { configured.push(id); } },
   }), { env: {} }), /Changelog must implement/u);
-  assert.deepEqual(configured, ["initialize"]);
+  assert.deepEqual(configured, ["capture"]);
 });
 
 test("notification failures remain structured without hiding the original error", async () => {
@@ -201,7 +201,7 @@ test("an injected provider owns release guards and summaries without GitHub ambi
     observer: {
       async completed({ id, execution }) {
         assert.equal(execution.provider, "portable");
-        if (id === "initialize") assert.ok(execution.release instanceof api.Release);
+        if (id === "capture") assert.ok(execution.release instanceof api.Release);
       },
       async succeeded({ execution }) {
         callbacks.push(execution);
@@ -218,7 +218,7 @@ test("an injected provider owns release guards and summaries without GitHub ambi
   assert.equal(result.error, notificationError.message);
   assert.equal(events[0], "guard master");
   assert.ok(events.some((event) => event.includes("verified")));
-  assert.deepEqual(callbacks[0].steps.initialize.outcome, "success");
+  assert.deepEqual(callbacks[0].steps.capture.outcome, "success");
   assert.equal(callbacks.length, 2);
   assert.equal(callbacks[0].steps.publish, undefined);
   assert.equal((await api.verify({ ...fixture, provider })).verification, "verified");

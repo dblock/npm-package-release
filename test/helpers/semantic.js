@@ -37,7 +37,7 @@ export async function checkSemanticRelease(t, api) {
     }
   }
   let hooks = new api.LifecycleHooks();
-  for (const stage of ["analyze", "initialize", "semantic-decision", "host", "next", "success"]) {
+  for (const stage of ["analyze", "capture", "semantic-decision", "host", "next", "success"]) {
     hooks = hooks.before(stage, new SemanticHook()).after(stage, new SemanticHook());
   }
   const config = {
@@ -48,7 +48,7 @@ export async function checkSemanticRelease(t, api) {
   const workflow = new api.SemanticReleaseWorkflow(config);
   const built = await api.prepare(workflow, fixture);
   assert.deepEqual(hookEvents, [
-    "analyze:before", "analyze:after", "initialize:before", "initialize:after",
+    "analyze:before", "analyze:after", "capture:before", "capture:after",
     "semantic-decision:before", "semantic-decision:after",
   ]);
   assert.equal(fixture.published.length, 0);

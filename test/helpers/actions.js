@@ -93,7 +93,7 @@ export async function checkActions(t, archive, files = [
     assert.equal(steps[publicationStep].id, "publish");
     assert.match(notify.run, /^npm exec --offline -- npr notify-failure /u);
     const prerequisites = steps[preparation - 1];
-    assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --version "$NPR_VERSION"`);
+    assert.equal(prerequisites.run, `${executable} preflight --config "$NPR_CONFIG" --release-version "$NPR_VERSION"`);
     assert.equal(prerequisites.if, undefined);
     const fixture = selfRelease ?
       await selfReleaseFixture(t, fileURLToPath(new URL("../../", import.meta.url)), true) :
@@ -308,7 +308,7 @@ if (args[0] === "attestation") {
     assert.equal(JSON.parse(await readFile(join(fixture.cwd, "package.json"), "utf8")).version, semantic ? releasedVersion : "0.2.1");
     const before = await readFile(publication, "utf8");
     await command("bash", ["-euo", "pipefail", "-c",
-      `${executable} verify --artifacts "$NPR_ARTIFACTS"`,
+      `${executable} verify --artifact-directory "$NPR_ARTIFACTS"`,
     ], { cwd: fixture.cwd, env });
     assert.equal(await readFile(publication, "utf8"), before);
     const verified = JSON.parse(await readFile(join(artifacts, "release.json"), "utf8"));
@@ -329,7 +329,7 @@ if (args[0] === "attestation") {
     assert.match(summary, /Attested 1 file \(build-provenance\) before publication: https:\/\/github\.com\/npr-test\/example\/attestations\/77\./u);
     // Without --repo, verification uses the repository the attestation recorded.
     await command("bash", ["-euo", "pipefail", "-c",
-      `${executable} verify --artifacts "$NPR_ARTIFACTS" --attestations build-provenance`,
+      `${executable} verify --artifact-directory "$NPR_ARTIFACTS" --attestations build-provenance`,
     ], { cwd: fixture.cwd, env });
     assert.deepEqual((await readFile(attestationRequests, "utf8")).trim().split("\n").map((line) => JSON.parse(line)), [
       ["attestation", "verify", join(artifacts, prepared.artifacts[0].filename), "--repo", "npr-test/example"],

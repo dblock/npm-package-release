@@ -55,7 +55,7 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
   assert.match(hosted.release.body, /Add an output/u);
   const asset = hosted.assets.get("example-action-v1.0.0.zip");
   assert.deepEqual(readZip(asset).map(({ path }) => path), ["action.yml", "dist/chunks/1.js", "dist/cleanup.js", "dist/index.js"]);
-  assert.deepEqual(asset, await readFile(join(project.artifacts, "example-action-v1.0.0.zip")));
+  assert.deepEqual(asset, await readFile(join(project.artifactDirectory, "example-action-v1.0.0.zip")));
   assert.equal(await project.git("status", "--porcelain", "--untracked-files=all"), "");
 
   // A fresh clone with another Git identity rebuilds the same build commit.
@@ -69,17 +69,17 @@ test("a GitHub Action releases a reproducible build commit tagged on top of the 
 
   const verified = await verify(project.options);
   assert.equal(verified.verification, "verified");
-  const state = JSON.parse(await readFile(join(project.artifacts, "release.json"), "utf8"));
+  const state = JSON.parse(await readFile(join(project.artifactDirectory, "release.json"), "utf8"));
   // Releases before projects retained a single archive.
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: undefined, artifact: state.artifacts[0] }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, artifacts: undefined, artifact: state.artifacts[0] }));
   assert.deepEqual((await verify(project.options)).artifacts, state.artifacts);
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: "archive.zip" }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, artifacts: "archive.zip" }));
   await assert.rejects(verify(project.options), /Invalid retained archives/u);
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [] }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, artifacts: [] }));
   await assert.rejects(verify(project.options), /Missing retained archive/u);
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: releaseCommit }] }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: releaseCommit }] }));
   await assert.rejects(verify(project.options), /Remote ref mismatch: refs\/tags\/v1\.0\.0/u);
-  await writeFile(join(project.artifacts, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: "main" }] }));
+  await writeFile(join(project.artifactDirectory, "release.json"), JSON.stringify({ ...state, artifacts: [{ ...state.artifacts[0], commit: "main" }] }));
   await assert.rejects(verify(project.options), /Invalid retained build commit identity/u);
   const zip = new ZipArchive({ cwd: project.cwd, run: project.run, env: project.environment });
   await assert.rejects(verify({ ...project.options, services: { project: zip } }), /Invalid retained build commit identity/u);
@@ -151,18 +151,18 @@ test("a GitHub Action and an npm package release together, the package packed fr
   assert.equal(result.verification, "verified");
   assert.deepEqual(result.artifacts, built.state.artifacts, "prepare and release build the same archives");
   assert.deepEqual(checked, Array(4).fill("example output"), "each archive is checked in a consumer");
-  const retained = await readFile(join(project.artifacts, tarball.filename));
+  const retained = await readFile(join(project.artifactDirectory, tarball.filename));
   assert.deepEqual(await readFile(project.publisher.archive("example-action", "1.0.0")), retained);
-  const files = (await project.run("tar", ["-tzf", join(project.artifacts, tarball.filename)])).trim().split(/\r?\n/u).sort();
+  const files = (await project.run("tar", ["-tzf", join(project.artifactDirectory, tarball.filename)])).trim().split(/\r?\n/u).sort();
   assert.deepEqual(files, ["package/README.md", "package/action.yml", "package/dist/chunks/1.js", "package/dist/cleanup.js",
     "package/dist/index.js", "package/package.json"]);
-  assert.match(await project.run("tar", ["-xOzf", join(project.artifacts, tarball.filename), "package/dist/index.js"]), /example output/u);
+  assert.match(await project.run("tar", ["-xOzf", join(project.artifactDirectory, tarball.filename), "package/dist/index.js"]), /example output/u);
   assert.deepEqual([...hosted.assets.keys()], ["example-action-v1.0.0.zip", "example-action-1.0.0.tgz"]);
   assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), zip.commit);
 
   const services = { publisher: project.publisher };
   assert.equal((await verify({ ...project.options, services })).verification, "verified");
-  const path = join(project.artifacts, "release.json");
+  const path = join(project.artifactDirectory, "release.json");
   const state = JSON.parse(await readFile(path, "utf8"));
   await writeFile(path, JSON.stringify({ ...state, artifacts: [zip, { ...tarball, shasum: "0".repeat(40) }] }));
   await assert.rejects(verify({ ...project.options, services }), /Retained archive integrity mismatch/u);
@@ -234,7 +234,7 @@ test("GitHubAction rejects action directories without metadata or with entry poi
 });
 
 test("GitHub Action reruns reuse matching outputs and refuse conflicting builds", async (t) => {
-  const project = await actionProject(t, { branch: "master" });
+  const project = await actionProject(t, { defaultBranch: "master" });
   const hosted = { release: null, assets: new Map(), failure: "GitHub is unavailable" };
   const { workflow } = actionWorkflow(project, { hosted });
   const built = await prepare(workflow, project.options);
@@ -254,7 +254,7 @@ test("GitHub Action reruns reuse matching outputs and refuse conflicting builds"
   await project.git("reset", "--hard", "--quiet", built.state.releaseCommit);
   const conflicting = { ...options, env: { ...options.env, ACTION_BUILD_VARIANT: " changed" } };
   await assert.rejects(release(workflow, conflicting), /Existing archive differs from the reproducible build/u);
-  await assert.rejects(release(workflow, { ...conflicting, artifacts: join(project.directory, "fresh") }),
+  await assert.rejects(release(workflow, { ...conflicting, artifactDirectory: join(project.directory, "fresh") }),
     /Release tag points at another commit/u);
   assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), tag);
   assert.equal((await project.git("rev-parse", "v1.0.0")).trim(), tag);
@@ -264,7 +264,7 @@ test("a build commit tag does not satisfy a release of another project type", as
   const project = await actionProject(t);
   const { workflow } = actionWorkflow(project);
   const built = await prepare(workflow, project.options);
-  const repository = new Git(project.run, { branch: "main" });
+  const repository = new Git(project.run, { defaultBranch: "main" });
   await repository.initialize();
   // The build commit tag identifies its parent as the release commit.
   assert.equal(await repository.commitRelease("1.0.0", (await project.git("rev-parse", "HEAD^{tree}")).trim()),
@@ -344,16 +344,16 @@ test("GitHubAction rejects symbolic links in build output and mismatched archive
   const project = await actionProject(t);
   await project.run("npm", ["run", "build"]);
   const action = new GitHubAction({ name: "example-action" }).bind({ cwd: project.cwd, run: project.run, env: project.environment });
-  await mkdir(project.artifacts, { recursive: true });
+  await mkdir(project.artifactDirectory, { recursive: true });
   const identity = { name: "example-action", version: "1.0.0" };
-  const artifact = await action.pack(project.artifacts, identity);
-  await action.intact(project.artifacts, { ...identity, artifact });
-  await assert.rejects(action.intact(project.artifacts, { ...identity, artifact: { ...artifact, commit: undefined } }),
+  const artifact = await action.pack(project.artifactDirectory, identity);
+  await action.intact(project.artifactDirectory, { ...identity, artifact });
+  await assert.rejects(action.intact(project.artifactDirectory, { ...identity, artifact: { ...artifact, commit: undefined } }),
     /Invalid retained build commit identity/u);
-  await assert.rejects(action.intact(project.artifacts, { ...identity, artifact: { ...artifact, shasum: "0" } }),
+  await assert.rejects(action.intact(project.artifactDirectory, { ...identity, artifact: { ...artifact, shasum: "0" } }),
     /Retained archive integrity mismatch/u);
   await writeFile(join(project.cwd, "dist", "index.js"), "changed();\n");
-  await assert.rejects(action.consumer(join(project.artifacts, artifact.filename), async () => assert.fail("Mismatched")),
+  await assert.rejects(action.consumer(join(project.artifactDirectory, artifact.filename), async () => assert.fail("Mismatched")),
     /entries differ from the build commit/u);
   await rm(join(project.cwd, "dist"), { recursive: true });
   await symlink(project.cwd, join(project.cwd, "dist"));
