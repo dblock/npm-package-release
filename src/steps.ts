@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { gt, valid } from "semver";
-import { command, isPrerelease, releaseVersion } from "./command.js";
+import { command, isPrerelease, knownOptions, releaseVersion } from "./command.js";
 import { meaningfulNotes } from "./changelog.js";
 import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
@@ -144,11 +144,40 @@ function isReleaseContext(value: unknown): value is ReleaseContext<string> {
   return typeof value === "object" && value !== null && "runtime" in value && value.runtime instanceof ReleaseRuntime;
 }
 
-function validateConfig(config: Configuration): void {
-  if (!config || typeof config !== "object") throw new Error("Expected a release configuration object.");
+// The type requires every configuration key here, so a new setting cannot be rejected as unknown.
+const CONFIGURATION: Record<keyof Configuration, true> = {
+  hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, distTag: true, prereleaseDistTag: true,
+  channels: true, remote: true, timezone: true, versionReferences: true, releaseReferences: true, floatingTags: true,
+  assets: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
+  successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, repository: true,
+  project: true, projects: true, workspaces: true, publisher: true, changelog: true, versions: true, development: true,
+  host: true, validator: true, store: true, verifier: true,
+};
+
+const RENAMED: Readonly<Record<string, string>> = {
+  branch: "defaultBranch", generated: "generatedFiles", nextDevelopment: "development",
+};
+
+/** Rejects removed, renamed, and unknown configuration keys; `additional` names the keys another workflow takes. */
+export function configurationKeys(config: Configuration, additional: readonly string[] = []): void {
+  if (!config || typeof config !== "object") return;
   for (const option of ["github", "verification", "validate", "validateArtifact"]) {
     if (Object.hasOwn(config, option)) throw new Error(`Unsupported release option: ${option}; configure a service instance instead.`);
   }
+  for (const [option, name] of Object.entries(RENAMED)) {
+    if (Object.hasOwn(config, option)) throw new Error(`Unsupported release option: ${option}; use ${name}.`);
+  }
+  knownOptions("release", config, [...Object.keys(CONFIGURATION), ...additional]);
+}
+
+/** Run options are not checked as a whole, but the renamed one would silently use the default directory. */
+export function renamedRunOptions(options: object): void {
+  if (Object.hasOwn(options, "artifacts")) throw new Error("Unsupported run option: artifacts; use artifactDirectory.");
+}
+
+function validateConfig(config: Configuration): void {
+  if (!config || typeof config !== "object") throw new Error("Expected a release configuration object.");
+  configurationKeys(config);
   if (config.changelog !== undefined && config.changelog !== null &&
     (typeof config.changelog.release !== "function" || typeof config.changelog.next !== "function")) {
     throw new Error("Changelog must implement release and next; use a changelog class, not a format object.");
@@ -394,7 +423,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const repository = this.config.repository ||
       new Git(execute, {
         defaultBranch: this.config.defaultBranch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
-        userName: this.config.gitUserName, userEmail: this.config.gitUserEmail,
+        sourceBranch: provider.sourceBranch, userName: this.config.gitUserName, userEmail: this.config.gitUserEmail,
       });
     if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
       throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
@@ -405,8 +434,9 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
   }
 
   private async capture(execute: Command, provider: ExecutionProvider, env: Environment,
-    source: string, manifestVersion: string, date: string) {
-    const epoch = env.SOURCE_DATE_EPOCH || (await execute("git", ["show", "-s", "--format=%ct", source])).trim();
+    source: string, timestamped: string, manifestVersion: string, date: string) {
+    // Every build of a release, including a rerun, gets the source commit's time, so it packs the same bytes.
+    const epoch = (await execute("git", ["show", "-s", "--format=%ct", timestamped])).trim();
     if (!/^\d+$/u.test(epoch)) throw new Error("Invalid source timestamp.");
     const previousVersion = releaseVersion(env.NPR_MANIFEST_VERSION || manifestVersion);
     const inputs = {
@@ -420,6 +450,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
   async run(options: ReleaseOptions, execution?: ExecutionContext, injectedProvider?: ExecutionProvider): Promise<InitializedRelease> {
     const config = this.config;
     validateConfig(config);
+    renamedRunOptions(options);
     const { cwd = process.cwd(), run = command, log = console.log } = options;
     let env = Object.freeze({ ...(options.env || process.env) });
     const saved = await savedInvocation(env.NPR_STATE_FILE);
@@ -448,7 +479,13 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       throw new Error("The next development version must be a version after the release.");
     }
     await repository.current(repository.initialCommit, version);
-    const captured = await this.capture(execute, provider, env, repository.initialCommit, manifest.version, date);
+    await repository.checkVersion?.(version);
+    // Channel releases and prereleases never move floating tags.
+    if (config.floatingTags && channel === undefined && !isPrerelease(version)) {
+      await repository.checkFloatingTags?.(version, config.floatingTags);
+    }
+    const captured = await this.capture(execute, provider, env, repository.initialCommit,
+      await repository.sourceOf?.(version) ?? repository.initialCommit, manifest.version, date);
     env = captured.env;
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
@@ -461,8 +498,10 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
     // A prerelease goes to its own dist-tag from any branch, so it moves neither `latest` nor a maintenance tag.
     // A channel release publishes only when configured, with the channel as its dist-tag.
-    const tag = channel ?? (isPrerelease(version) ? config.prereleaseDistTag ?? "next"
-      : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined);
+    // A maintenance channel build goes to its own dist-tag, such as next-1-stable, so the channel's tag never moves back a line.
+    const tag = channel !== undefined ? (maintenance ? branchDistTag(repository.branch, channel) : channel)
+      : isPrerelease(version) ? config.prereleaseDistTag ?? "next"
+        : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined;
     const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
     const publisher = !publish ? null : config.publisher === undefined ? npm : config.publisher;
     const host = hosted ? releaseHost(config, execute, manifest, maintenance) : null;
@@ -488,6 +527,11 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
   }
 }
 
+/** The notes of a release without a changelog. */
+export function unlistedNotes(version: string): string {
+  return `Release ${version}.`;
+}
+
 export class PrepareRelease implements Step<InitializedRelease, PreparedRelease> {
   readonly id = "prepare";
   async run(input: InitializedRelease, execution?: ExecutionContext): Promise<PreparedRelease> {
@@ -500,7 +544,8 @@ export class PrepareRelease implements Step<InitializedRelease, PreparedRelease>
       await project.setVersion(state.version);
       await updateVersionReferences(runtime, "prepare", state.version, execution);
       const generated = runtime.generatedNotes;
-      notes = await changelog?.release({ ...input.release, cwd: runtime.cwd, ...(generated === undefined ? {} : { notes: generated }) }) || "";
+      notes = changelog ? await changelog.release({ ...input.release, cwd: runtime.cwd, ...(generated === undefined ? {} : { notes: generated }) }) || ""
+        : unlistedNotes(state.version);
       if (generated !== undefined && notes.trim() !== generated.trim()) throw new Error("Prepared notes differ from the generated release notes.");
       await runtime.config.prepare?.(runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes))));
       const after = runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes)));
@@ -720,8 +765,13 @@ export class PublishArtifact implements Step<BuiltRelease, PublishedRelease> {
   readonly id = "publish";
   async run(input: BuiltRelease): Promise<PublishedRelease> {
     const { runtime, state } = input;
-    const { publisher, store } = runtime.services;
+    const { publisher, repository, store } = runtime.services;
     await intact(runtime.services, state);
+    // Checked again for a later invocation: a tag may have changed since the release was prepared.
+    const kinds = runtime.config.floatingTags;
+    if (kinds && state.channel === undefined && !isPrerelease(state.version)) {
+      await repository.checkFloatingTags?.(state.version, kinds);
+    }
     if (!publisher) return Object.freeze({ ...input, kind: "published", state });
     const packages = releaseArtifacts(state).filter(packageArchive);
     if (!packages.length) throw new Error("No npm package to publish; set publisher: null.");

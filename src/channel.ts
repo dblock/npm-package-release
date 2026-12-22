@@ -1,5 +1,5 @@
 import { compare, valid } from "semver";
-import { releaseVersion } from "./command.js";
+import { releaseVersion, knownOptions } from "./command.js";
 import { distTag } from "./package.js";
 import type { Configuration, ReleaseNotesSource } from "./contracts.js";
 
@@ -22,10 +22,9 @@ export class Channel {
   /** How many GitHub Releases of the channel to keep, newest first; all of them when omitted. */
   readonly keep?: number;
 
-  constructor({ destinations = ["github"], keep }: {
-    readonly destinations?: readonly Destination[];
-    readonly keep?: number;
-  } = {}) {
+  constructor(options: { readonly destinations?: readonly Destination[]; readonly keep?: number } = {}) {
+    knownOptions("Channel", options, ["destinations", "keep"]);
+    const { destinations = ["github"], keep } = options;
     if (!Array.isArray(destinations) || !destinations.length || new Set(destinations).size !== destinations.length ||
       destinations.some((destination) => !DESTINATIONS.includes(destination))) {
       throw new Error(`Channel destinations must be a nonempty list of distinct ${DESTINATIONS.join(" and ")} entries.`);

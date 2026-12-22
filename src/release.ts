@@ -24,7 +24,7 @@ import {
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
   VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseObserver,
-  artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained,
+  artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained, configurationKeys, renamedRunOptions,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
@@ -51,6 +51,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
   readonly preparation: Workflow<ReleaseOptions, BuiltRelease>;
 
   constructor(private readonly config: Configuration = {}) {
+    configurationKeys(config);
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
@@ -122,10 +123,12 @@ export async function release<Output>(workflow: Step<ReleaseOptions, Output>, op
   return workflow.run(options);
 }
 
-export async function verify({
-  cwd = process.cwd(), artifactDirectory: directory, run = command, log = console.log, env = process.env, services = {}, provider = currentExecutionProvider(env),
-  attestations, repository,
-}: VerifyOptions = {}): Promise<ReleaseState> {
+export async function verify(options: VerifyOptions = {}): Promise<ReleaseState> {
+  renamedRunOptions(options);
+  const {
+    cwd = process.cwd(), artifactDirectory: directory, run = command, log = console.log, env = process.env, services = {},
+    provider = currentExecutionProvider(env), attestations, repository,
+  } = options;
   const kinds = attestationKinds(attestations);
   if (repository !== undefined && !kinds.length) throw new Error("repository applies to attestations.");
   const execute = scopedCommand(cwd, run, "UTC", "verify", env);

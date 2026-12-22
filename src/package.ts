@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
 import { validRange } from "semver";
-import { command, isPrerelease, releaseVersion } from "./command.js";
+import { command, isPrerelease, releaseVersion, knownOptions } from "./command.js";
 import type {
   Artifact, Command, CommandOptions, Lockfile, PackageManifest, PackageProject, PackagePublisher,
   ProjectContext, RegistryMetadata, ReleaseIdentity,
@@ -36,7 +36,9 @@ export class NpmPackage implements PackageProject, PackagePublisher {
   /** The npm dist-tag that publication moves to the released version. */
   readonly tag: string;
 
-  constructor(readonly cwd: string = process.cwd(), readonly run: Command = command, { tag = "latest" }: { tag?: string } = {}) {
+  constructor(readonly cwd: string = process.cwd(), readonly run: Command = command, options: { tag?: string } = {}) {
+    knownOptions("NpmPackage", options, ["tag"]);
+    const { tag = "latest" } = options;
     this.npm = (args, options) => run("npm", args, options);
     this.tag = distTag(tag);
   }
@@ -174,8 +176,8 @@ export function distTag(tag: string): string {
 }
 
 /** The dist-tag of a maintenance branch: `release-BRANCH`, with other characters replaced by `-`. */
-export function branchDistTag(branch: string): string {
-  return distTag(`release-${branch.replace(/[^a-zA-Z0-9._-]+/gu, "-")}`);
+export function branchDistTag(branch: string, prefix = "release"): string {
+  return distTag(`${prefix}-${branch.replace(/[^a-zA-Z0-9._-]+/gu, "-")}`);
 }
 
 export const npmName = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u;

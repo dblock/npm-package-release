@@ -71,7 +71,7 @@ test("removed service selectors fail before commands or preparation", async () =
     { changelog: { format: "intridea" } }, { github: false },
     { verification: { attempts: 1 } }, { validate: async () => {} }, { validateArtifact: async () => {} },
   ]) {
-    await assert.rejects(new api.ReleaseWorkflow(config).prepare({
+    await assert.rejects(async () => new api.ReleaseWorkflow(config).prepare({
       run: async () => { assert.fail("Invalid configuration must not execute commands"); },
     }), /Unsupported release option|Changelog must implement/u);
   }

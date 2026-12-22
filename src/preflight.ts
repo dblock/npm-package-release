@@ -63,6 +63,7 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const channel = selection?.name;
   const repository = config.repository || new Git(execute, {
     defaultBranch: config.defaultBranch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
+    sourceBranch: provider.sourceBranch,
   });
   if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
     throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
