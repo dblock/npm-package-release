@@ -94,7 +94,7 @@ For custom step composition, run `AnalyzeSemanticRelease`, `InitializeSemanticRe
 
 ## Analysis in Actions
 
-The decision records the source commit, baseline, commit messages, release type, version, notes, and any `--version` override. In Actions, publication reuses it rather than analyzing again against the new tag. It is kept in a private runner-temporary file for that run only, since it contains full commit messages; a new dispatch always analyzes its current checkout, and downloaded artifacts never restore an analysis. See [Execution Providers and Contexts](execution.md).
+In Actions, publication reuses the analysis made during preparation. It is kept in a private runner-temporary file for that run only, since it contains full commit messages. A new dispatch analyzes its current checkout, and downloaded artifacts never restore an analysis.
 
 ## Next Development
 

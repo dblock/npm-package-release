@@ -6,7 +6,7 @@ Both classes preserve heading depth, surrounding text, history, Unicode, and LF/
 
 ## Keep a Changelog
 
-`new KeepAChangelog()` keeps existing categories and adds an empty `## [Unreleased]` section for the next version. Optionally add a contribution prompt and categories to restore:
+`new KeepAChangelog()` keeps existing categories and adds an empty `## [Unreleased]` section for the next version. A release becomes `## [0.1.0] - YYYY-MM-DD`. If there is an `[Unreleased]:` comparison link, such as `https://github.com/owner/repo/compare/v0.0.1...master`, it is updated; it must be a `VERSION...BRANCH` comparison URL. Optionally add a contribution prompt and categories to restore:
 
 ```js
 import { KeepAChangelog, ReleaseWorkflow } from "npm-package-release";
@@ -60,11 +60,14 @@ export default new ReleaseWorkflow({
 - Notes are generated once, before any edits, with `gh` and `GH_TOKEN`. This needs a GitHub repository, from the HTTPS `repository` URL or `new GitHubReleaseNotes({ repository: "owner/repository" })`, and full history with tags. Generating creates no tag or release.
 - A `gh` error or empty notes stop preparation. Notes with only GitHub's `**Full Changelog**` link count as empty.
 - In Actions, preparation saves the notes with the invocation's captured inputs. Publication and later commands in the same job reuse them without calling GitHub again, even if pull requests, tags, or configuration change. Saved inputs without notes fail rather than generating new ones, and saved notes fail with any other changelog.
-- The release tag is annotated, and its message carries the notes after a `Release X.Y.Z.` subject and an empty line. Git keeps the message verbatim, so the notes survive exactly. Once the tag exists, locally or on the remote, a re-run attempt, a new dispatch, or a separate local `npr prepare` and `npr release` read the notes from it instead of calling GitHub again. With a changelog that generates notes, a tag without them is refused; any other tag message counts as no notes. A tag with notes is refused when the changelog does not generate them, in every workflow. A checkout without the tag fetches the pushed tag object rather than creating another one. Before the tag exists, a new invocation generates notes again; if they differ from an existing GitHub Release, hosting refuses to overwrite it.
+- The release tag is annotated, and its message carries the notes after a `Release X.Y.Z.` subject and an empty line. Git keeps the message verbatim, so the notes survive exactly. 
+- Once the tag exists, locally or on the remote, a re-run, a new dispatch, or a separate local `npr prepare` and `npr release` reads the notes from it instead of calling GitHub.
+- A tag must match the configuration. With a changelog that generates notes, a tag without them is refused. Without one, a tag with notes is refused. Any other tag message counts as no notes.
+- Before the tag exists, a new invocation generates notes again. If they differ from an existing GitHub Release, the release refuses to overwrite it.
 - `GitHubAction` release tags point at build commits outside the branch history, so they are never the previous tag, and GitHub picks its own baseline.
 - Any existing changelog file is left untouched. `GitHubReleaseNotes` takes no path and rejects `placeholder` and `sections`. `SemanticReleaseWorkflow` rejects it, because it generates notes from commits.
 
-A custom `Changelog` can generate notes the same way: implement `generate({ cwd, commit, version, run })`, and `release` receives the retained text as `notes`.
+A custom `Changelog` implements `release` and `next`, which receive `cwd` with the version (and the date for `release`, the released version for `next`). It can generate notes the same way: implement `generate({ cwd, commit, version, run })`, and `release` receives the retained text as `notes`.
 
 ## Pure Transformations
 
