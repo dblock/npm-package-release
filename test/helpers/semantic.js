@@ -18,7 +18,7 @@ export async function checkSemanticRelease(t, api) {
   await fixture.git("add", "index.js");
   await fixture.git("commit", "-m", "feat(api): ship *typed* releases");
   await fixture.git("tag", "v0.3.0");
-  await fixture.git("tag", "v8.0.0-beta.1");
+  await fixture.git("tag", "v0.0.1-beta.1");
   await fixture.git("push", "origin", "master", "--tags");
   await fixture.git("tag", "-d", "v0.4.0");
   const source = await fixture.commit();

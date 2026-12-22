@@ -19,7 +19,7 @@ npm exec --offline -- npr prepare --config npr.config.js --release-version 1.2.3
 npm exec --offline -- npr release --config npr.config.js --release-version 1.2.3 --artifact-directory /path/to/artifacts
 ```
 
-Builds must be reproducible: a rebuild with different bytes fails before publication. Commands receive `SOURCE_DATE_EPOCH` from the source commit unless you supply it. Local callers must preserve the artifacts directory themselves.
+Builds must be reproducible: a rebuild with different bytes fails before publication. Every build and package command, and the built-in packaging, gets `SOURCE_DATE_EPOCH` set to the committer time of the source commit, also on a rerun from the release commit. A supplied value is ignored. Local callers must preserve the artifacts directory themselves.
 
 ## Actions Artifacts
 

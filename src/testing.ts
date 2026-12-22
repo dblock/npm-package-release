@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import process from "node:process";
 import { Minimatch } from "minimatch";
-import { command, releaseVersion } from "./command.js";
+import { command, releaseVersion, knownOptions } from "./command.js";
 import { LocalExecutionProvider } from "./execution.js";
 import { GitHubDownloader, LOOPBACK, TEST_DOWNLOADER } from "./download.js";
 import type { Downloader, GitHubDownloaderOptions } from "./download.js";
@@ -76,7 +76,10 @@ async function retain(path: string, bytes: Buffer, failure?: string): Promise<vo
 
 export class SimulatedRegistry implements PackagePublisher {
   private readonly failure?: string;
-  constructor(readonly directory: string, { failure }: { readonly failure?: string } = {}) { this.failure = failure; }
+  constructor(readonly directory: string, options: { readonly failure?: string } = {}) {
+    knownOptions("SimulatedRegistry", options, ["failure"]);
+    this.failure = options.failure;
+  }
 
   archive(name: string, version: string): string { return packagePath(this.directory, name, version); }
 
@@ -117,7 +120,10 @@ export function withDownloader<Config extends object>(config: Config, downloader
 
 export class SimulatedReleaseHost implements ReleaseHost {
   private readonly failure?: string;
-  constructor(readonly directory: string, { failure }: { readonly failure?: string } = {}) { this.failure = failure; }
+  constructor(readonly directory: string, options: { readonly failure?: string } = {}) {
+    knownOptions("SimulatedReleaseHost", options, ["failure"]);
+    this.failure = options.failure;
+  }
 
   archive(name: string, version: string): string { return packagePath(this.directory, name, version); }
 
@@ -224,7 +230,9 @@ export class ReleaseTestProject {
   get remote(): string { return join(this.#directory, "remote.git"); }
   get artifactDirectory(): string { return join(this.#directory, "artifacts"); }
 
-  static async create({ defaultBranch = "master" }: { readonly defaultBranch?: string } = {}): Promise<ReleaseTestProject> {
+  static async create(options: { readonly defaultBranch?: string } = {}): Promise<ReleaseTestProject> {
+    knownOptions("ReleaseTestProject", options, ["defaultBranch"]);
+    const { defaultBranch = "master" } = options;
     if (typeof defaultBranch !== "string" || !defaultBranch.trim() || defaultBranch.startsWith("-")) throw new Error("Invalid test default branch.");
     const project = new ReleaseTestProject(await mkdtemp(join(tmpdir(), "npr-project-")), ownership, defaultBranch);
     try {

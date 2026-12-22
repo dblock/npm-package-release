@@ -54,6 +54,12 @@ const identifier = "(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)";
 const releaseVersionPattern = new RegExp(
   `^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-${identifier}(?:\\.${identifier})*)?$`, "u");
 
+/** Rejects a key that an options object does not take, so a misspelled or renamed setting never goes unnoticed. */
+export function knownOptions(label: string, options: unknown, allowed: readonly string[]): void {
+  const unknown = Object.keys(options ?? {}).find((key) => !allowed.includes(key));
+  if (unknown !== undefined) throw new Error(`Unsupported ${label} option: ${unknown}.`);
+}
+
 /**
  * A numeric `MAJOR.MINOR.PATCH` version, or a SemVer prerelease of one such as `1.2.0-rc.1`. Build metadata, such as
  * `+build.1`, is rejected, because npm ignores it when it compares versions.

@@ -1,3 +1,4 @@
+import { knownOptions } from "./command.js";
 import { join } from "node:path";
 import { Minimatch } from "minimatch";
 import { gt, major, minor, prerelease, valid } from "semver";
@@ -222,6 +223,7 @@ export class OciContainerPublisher implements ContainerPublisher {
   private readonly client: RegistryClientFactory;
 
   constructor(options: { readonly client?: RegistryClientFactory; readonly fetch?: typeof fetch } = {}) {
+    knownOptions("OciContainerPublisher", options, ["client", "fetch"]);
     this.client = options.client ?? ((registry, repository, login) =>
       new RegistryClient(registry, repository, { credentials: login, fetch: options.fetch }));
   }

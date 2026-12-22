@@ -17,7 +17,7 @@ import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, prereleaseVersion, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
-  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations,
+  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, configurationKeys, unlistedNotes,
 } from "./steps.js";
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
@@ -28,6 +28,9 @@ import type { BuiltRelease, InitializedRelease, PreparedRelease } from "./steps.
 export interface SemanticReleaseConfig extends Omit<Configuration, "changelog">, Partial<SemanticServices> {
   readonly changelog?: Changelog | null;
 }
+const SEMANTIC_SERVICES: readonly string[] = Object.keys({
+  history: true, analyzer: true, selector: true, notes: true,
+} satisfies Record<keyof SemanticServices, true>);
 export interface AnalyzedReleaseOptions extends ReleaseOptions {
   readonly analysis: SemanticDecision;
 }
@@ -44,7 +47,8 @@ export class AnalyzeSemanticRelease implements Step<ReleaseOptions, AnalyzedRele
     if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
       Object.keys(saved).some((key) => key !== "analysis")) throw new Error("Invalid invocation analysis state.");
     const analysis = saved.analysis ? new SemanticDecision(saved.analysis) : await new SemanticRelease({
-      ...this.config, history: this.config.history || new GitHistory(execute, this.config.remote),
+      history: this.config.history || new GitHistory(execute, this.config.remote),
+      analyzer: this.config.analyzer, selector: this.config.selector, notes: this.config.notes,
     }).analyze(head, options.version || null);
     analysis.check(head, analysis.version, options.version?.trim() || null);
     if (!analysis.releasable) throw new Error("Nothing to release: no release-eligible commits.");
@@ -105,8 +109,10 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
     const execute = scopedCommand(cwd, run, this.config.timezone || "UTC", "analyze", env);
     analysis.check(env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim(),
       analysis.version, options.version?.trim() || null);
+    // The analysis services are not release configuration.
+    const release = Object.fromEntries(Object.entries(this.config).filter(([key]) => !SEMANTIC_SERVICES.includes(key)));
     const config: Configuration = {
-      ...this.config, ...developmentOptions(this.config, null), changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
+      ...release, ...developmentOptions(this.config, null), changelog: this.config.changelog === undefined ? new GeneratedChangelog(analysis) : this.config.changelog,
     };
     const input = await new InitializeRelease(config).run({ ...options, version: analysis.version! }, execution, provider);
     if (prereleaseVersion(input.state.previousVersion)) {
@@ -130,7 +136,8 @@ export class ValidateSemanticDecision implements Step<PreparedRelease, PreparedR
     const decision = input.state.semantic?.decision;
     if (!decision) throw new Error("Semantic decision is missing.");
     decision.check(input.state.initialCommit, input.release.version);
-    if (input.notes !== decision.notes) throw new Error("Prepared notes differ from semantic decision.");
+    const notes = input.runtime.services.changelog === null ? unlistedNotes(input.release.version) : decision.notes;
+    if (input.notes !== notes) throw new Error("Prepared notes differ from semantic decision.");
     return input;
   }
 }
@@ -142,6 +149,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
   readonly workflow: Workflow<ReleaseOptions, ReleaseState>;
 
   constructor(config: SemanticReleaseConfig = {}) {
+    configurationKeys(config, SEMANTIC_SERVICES);
     validateDestinations(config);
     defaultBranchOnly(config);
     numericNotesOnly(config);

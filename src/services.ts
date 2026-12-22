@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { compare, inc, rcompare, valid } from "semver";
-import { isPrerelease, releaseVersion } from "./command.js";
+import { isPrerelease, releaseVersion, knownOptions } from "./command.js";
 import { releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
 import type { ChangelogTemplate } from "./changelog.js";
 import { matchingPublication } from "./package.js";
@@ -91,6 +91,7 @@ export abstract class MarkdownChangelog implements Changelog {
 export class KeepAChangelog extends MarkdownChangelog {
   readonly format = "keep-a-changelog";
   constructor(path = "CHANGELOG.md", template: ChangelogTemplate = {}) {
+    knownOptions("KeepAChangelog", template, ["placeholder", "sections"]);
     super(path, changelogTemplate("keep-a-changelog", template));
   }
 }
@@ -98,6 +99,7 @@ export class KeepAChangelog extends MarkdownChangelog {
 export class IntrideaChangelog extends MarkdownChangelog {
   readonly format = "intridea";
   constructor(path = "CHANGELOG.md", template: { readonly placeholder?: string } = {}) {
+    knownOptions("IntrideaChangelog", template, ["placeholder", "sections"]);
     super(path, changelogTemplate("intridea", template));
   }
 }
@@ -182,7 +184,9 @@ export class GitHubReleaseHost implements ReleaseHost {
   /** Whether the release is marked latest: `false` keeps the current latest release, and GitHub decides when omitted. */
   readonly latest?: boolean;
 
-  constructor(readonly run: Command, readonly repository: string, { latest }: { latest?: boolean } = {}) {
+  constructor(readonly run: Command, readonly repository: string, options: { latest?: boolean } = {}) {
+    knownOptions("GitHubReleaseHost", options, ["latest"]);
+    const { latest } = options;
     if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) throw new Error("Configure a GitHub owner/repository.");
     if (latest !== undefined && typeof latest !== "boolean") throw new Error("latest must be true or false.");
     this.latest = latest;
@@ -225,7 +229,8 @@ export class GitHubReleaseHost implements ReleaseHost {
 
   /**
    * Deletes the GitHub prereleases of channel `builds` beyond the newest `keep`, with their tags, never the `current`
-   * version. Builds are ordered by version, so `1.3.0-next.1` is newer than `1.2.0-next.9`. Drafts, releases that aren't
+   * version or the highest build of a base version, which numbers its next one, such as that of a maintenance branch.
+   * Builds are ordered by version, so `1.3.0-next.1` is newer than `1.2.0-next.9`. Drafts, releases that aren't
    * prereleases, and tags that aren't builds are left alone. Returns the deleted tags, newest first.
    */
   async prune({ builds, keep, current }: { readonly builds: readonly string[]; readonly keep: number; readonly current: string }): Promise<string[]> {
@@ -235,7 +240,9 @@ export class GitHubReleaseHost implements ReleaseHost {
       "--jq", ".[] | select(.prerelease and (.draft | not)) | .tag_name"]);
     const hosted = [...new Set(output.split(/\r?\n/u).map((line) => line.trim().slice(1))
       .filter((version) => confirmed.has(version)))].sort(rcompare);
-    const stale = hosted.slice(keep).filter((version) => version !== current);
+    const base = (version: string) => version.slice(0, version.indexOf("-"));
+    const highest = new Set(hosted.filter((version, index) => hosted.findIndex((other) => base(other) === base(version)) === index));
+    const stale = hosted.slice(keep).filter((version) => version !== current && !highest.has(version));
     for (const version of stale) {
       await this.run("gh", ["release", "delete", `v${version}`, "--repo", this.repository, "--cleanup-tag", "--yes"]);
     }
@@ -282,7 +289,10 @@ interface HostedMetadata {
 }
 
 export class HookValidator implements ReleaseValidator {
-  constructor(readonly hooks: ValidationHooks = {}) {}
+  constructor(readonly hooks: ValidationHooks = {}) {
+    // Only an object literal is a list of settings; an instance that implements the hooks may hold other fields.
+    if (Object.getPrototypeOf(hooks) === Object.prototype) knownOptions("HookValidator", hooks, ["validate", "validateArtifact"]);
+  }
 
   async validate(context: HookContext): Promise<void> {
     if (this.hooks.validate) return this.hooks.validate(context);
@@ -317,6 +327,7 @@ export class DirectoryReleaseStore implements ReleaseStore {
 export class RegistryVisibility implements RegistryVerifier {
   readonly options: VerificationOptions;
   constructor(readonly publisher: PackagePublisher, options: Partial<VerificationOptions> = {}) {
+    knownOptions("RegistryVisibility", options, ["attempts", "delay"]);
     this.options = verificationOptions(options);
   }
 

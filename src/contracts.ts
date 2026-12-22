@@ -167,6 +167,13 @@ export interface ReleaseRepository {
   initialize(sourceCommit?: string): Promise<void>;
   clean(): Promise<void>;
   current(expected: string, version?: string): Promise<void>;
+  /**
+   * The source of `version`, whose committer time sets `SOURCE_DATE_EPOCH`: the captured commit, or its parent when a
+   * rerun captured the release commit.
+   */
+  sourceOf?(version: string): Promise<string>;
+  /** Fails for a version that is not higher than the releases on the branch's history; reruns of a release pass. */
+  checkVersion?(version: string): Promise<void>;
   stage(edits: () => Promise<void>): Promise<string>;
   unchanged(tree: string): Promise<void>;
   commit(message: string, tree: string): Promise<string>;
@@ -195,6 +202,8 @@ export interface ReleaseRepository {
   /** Pushes only the release tag of a channel release, failing when the tag appeared on the remote meanwhile. */
   pushTag?(version: string, commit: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;
+  /** Fails for a floating tag that cannot be moved; called before anything is published. */
+  checkFloatingTags?(version: string, kinds: readonly FloatingTag[]): Promise<void>;
   floatingTags?(version: string, commit: string, kinds: readonly FloatingTag[]): Promise<readonly string[]>;
   verifyFloatingTags?(version: string, tags: readonly string[]): Promise<void>;
 }

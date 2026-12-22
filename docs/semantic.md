@@ -48,7 +48,7 @@ Generated notes group changes under Breaking Changes, Features, Bug Fixes, Perfo
 - An existing section for the same version is reused unchanged if its notes match (ignoring surrounding whitespace and CRLF). Different notes or duplicate headings fail before writing.
 - No Next placeholder is added, even with a development policy, and older sections are left as they are.
 
-Use `new GeneratedChangelog(decision, path = "CHANGELOG.md")` in custom compositions; relative paths resolve against the invocation directory. To keep notes only in the GitHub Release, supply a custom `Changelog` class that returns the decision's notes without writing a file. `changelog: null` provides no notes and fails validation, and any custom `Changelog` must return the generated notes or preparation fails.
+Use `new GeneratedChangelog(decision, path = "CHANGELOG.md")` in custom compositions; relative paths resolve against the invocation directory. To keep notes only in the GitHub Release, supply a custom `Changelog` class that returns the decision's notes without writing a file. With `changelog: null`, the release notes are the single line `Release X.Y.Z.`. Any custom `Changelog` must return the generated notes or preparation fails.
 
 ## Replace Services
 

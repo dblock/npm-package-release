@@ -34,6 +34,10 @@ on:
       version:
         description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1, or a declared channel such as next.
         type: string
+      branches:
+        description: Maintenance branches whose pushes and successful runs also make channel builds, space-separated, as in the config's branches.
+        type: string
+        default: ''
       timezone:
         description: Named timezone for release dates and Git timestamps.
         type: string
@@ -72,14 +76,16 @@ concurrency:
 jobs:
   release:
     name: Release npm Package
-    # A channel build, whose version names a declared channel, may also follow a push to the default branch, or a successful
-    # workflow run for one. github.ref is the default branch for every workflow_run, so the branch and repository are checked here,
-    # before any step runs code from the checkout.
+    # A channel build, whose version names a declared channel, may also follow a push to the default branch or one of the
+    # branches input, or a successful workflow run for one. github.ref is the default branch for every workflow_run, so the branch
+    # and repository are checked here, before any step runs code from the checkout.
     if: >-
       ${{ (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch') || (inputs.version != '' &&
-      ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      ((github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+      (github.ref_type == 'branch' && contains(format(' {0} ', inputs.branches), format(' {0} ', github.ref_name))))) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      (github.event.workflow_run.head_branch == github.event.repository.default_branch ||
+      contains(format(' {0} ', inputs.branches), format(' {0} ', github.event.workflow_run.head_branch))) &&
       github.event.workflow_run.head_repository.full_name == github.repository))) }}
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}

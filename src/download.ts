@@ -1,3 +1,4 @@
+import { knownOptions } from "./command.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -515,7 +516,9 @@ export class GitHubDownloader implements Downloader {
   readonly #context?: DownloaderContext;
   #token?: Promise<string>;
 
-  constructor({ apiUrl, repository, cwd, run, env }: GitHubDownloaderOptions = {}, loopback?: typeof LOOPBACK) {
+  constructor(options: GitHubDownloaderOptions = {}, loopback?: typeof LOOPBACK) {
+    knownOptions("GitHubDownloader", options, ["apiUrl", "repository", "cwd", "run", "env"]);
+    const { apiUrl, repository, cwd, run, env } = options;
     if (repository !== undefined && (typeof repository !== "string" || !/^[\w.-]+\/[\w.-]+$/u.test(repository))) {
       throw new Error("Configure a GitHub owner/repository.");
     }

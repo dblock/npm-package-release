@@ -35,11 +35,13 @@ export async function checkActions(t, archive, files = [
     const steps = file === "action.yml" ? definition.runs.steps : releaseDefinition.jobs.release.steps;
     if (file !== "action.yml") {
       // Releases need a manual dispatch from a branch. A channel release may also follow a push to the default branch, or a
-      // successful CI run for one in this repository, never another branch or a fork.
+      // successful CI run for one in this repository; the same for the branches input. Never another branch or a fork.
       assert.equal(releaseDefinition.jobs.release.if, "${{ (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch') || " +
-        "(inputs.version != '' && ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || " +
+        "(inputs.version != '' && ((github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || " +
+        "(github.ref_type == 'branch' && contains(format(' {0} ', inputs.branches), format(' {0} ', github.ref_name))))) || " +
         "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && " +
-        "github.event.workflow_run.head_branch == github.event.repository.default_branch && " +
+        "(github.event.workflow_run.head_branch == github.event.repository.default_branch || " +
+        "contains(format(' {0} ', inputs.branches), format(' {0} ', github.event.workflow_run.head_branch))) && " +
         "github.event.workflow_run.head_repository.full_name == github.repository))) }}");
       assert.equal(steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref,
         "${{ github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}");

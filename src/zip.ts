@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import process from "node:process";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
-import { command, releaseVersion } from "./command.js";
+import { command, releaseVersion, knownOptions } from "./command.js";
 import { manifestLockfile, readManifest, setManifestVersion } from "./package.js";
 import type {
   Artifact, Command, Environment, Lockfile, PackageManifest, PackageProject, ProjectContext, ReleaseIdentity,
@@ -206,7 +206,9 @@ export class ZipArchive implements PackageProject {
   readonly run: Command;
   readonly env: Environment;
 
-  constructor({ build = ["npm", "run", "build"], directory = "build", name, cwd, run = command, env = process.env }: ZipArchiveOptions = {}) {
+  constructor(options: ZipArchiveOptions = {}) {
+    knownOptions("ZipArchive", options, ["build", "directory", "name", "cwd", "run", "env"]);
+    const { build = ["npm", "run", "build"], directory = "build", name, cwd, run = command, env = process.env } = options;
     if (!Array.isArray(build) || !build[0] || !build.every((part) => typeof part === "string")) {
       throw new Error("ZipArchive build must be a nonempty array of program and argument strings.");
     }

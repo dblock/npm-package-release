@@ -23,18 +23,21 @@ Public names now match the [shared names](https://github.com/dblock/releases-as-
 
 `npr --version` still prints the installed version. The `version` input of the reusable workflow and the Action is unchanged.
 
-**Old configuration keys and options are ignored without an error.** Search your release configuration and scripts for them before you upgrade:
-
-- `branch` is ignored, so the release uses the GitHub default branch or the remote HEAD.
-- `generated` is ignored, so build output that Git does not track fails the package check before tagging.
-- `artifacts` in run options is ignored, so the release uses the default artifact directory.
-- `new Git(run, { branch })` ignores `branch` and uses the remote HEAD.
-- `ReleaseTestProject.create({ branch })` creates a `master` project, and `project.branch` and `project.artifacts` are `undefined`.
-- `nextDevelopment` is now ignored too. It was rejected with a message before, so `nextDevelopment: false` no longer stops the next-version commit. Use `development: null`.
-
-Old CLI flags, type imports, and hook step names fail with an error. Code that compares `verification` with `unverified` no longer matches.
+Old names fail with an error, including configuration keys, `Git` and `ReleaseTestProject.create` options, and `artifacts` in run options. Code that compares `verification` with `unverified` no longer matches.
 
 The reusable workflow passes the new flags to the installed package. Update the workflow tag and the `npm-package-release` version in your lockfile together.
+
+### Stricter Checks
+
+- Unknown settings fail by name, such as a misspelled configuration key or service option. Remove keys that earlier versions ignored.
+- A version must be higher than every release tagged on the current branch's history. See [Release Versions](docs/usage.md#release-versions).
+- A [floating tag](docs/usage.md#floating-tags) on a commit without a release tag of its line now fails before anything changes, not after publication.
+- With `changelog: null`, the release notes are `Release X.Y.Z.` instead of empty. `SemanticReleaseWorkflow` now accepts `changelog: null`.
+- `SOURCE_DATE_EPOCH` is always the committer time of the source commit. A value you set is ignored.
+
+### Channel Builds From Patch Branches
+
+Channel builds now also come from the branches in `branches`, which were rejected before. With `npm` in `destinations`, they use the `CHANNEL-BRANCH` dist-tag. To build after CI, pass the same branches in the new `branches` input of the reusable workflow. If you use the composite action, extend the `head_branch` condition as in [Composite Action](docs/usage.md#composite-action).
 
 ## 0.6.0 to 0.7.0
 

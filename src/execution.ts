@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -82,6 +83,8 @@ export interface ExecutionProvider {
   context(attributes: ExecutionAttributes): ExecutionContext;
   /** Checks the run may release from the branch; a build of a `channel`, such as `next`, may also run on a push or a `workflow_run`. */
   validateReleaseBranch(branch: string, options?: { readonly channel?: string }): void;
+  /** The branch whose commit the run builds, which a detached checkout does not name. */
+  readonly sourceBranch?: string;
   summary(message: string): Promise<void>;
   capture?(inputs: Environment): Promise<Environment>;
 }
@@ -156,12 +159,22 @@ export class GitHubExecutionProvider extends LocalExecutionProvider {
     };
   }
 
+  /** A `workflow_run` names the branch it tested only in its event payload; its ref is the default branch. */
+  get sourceBranch(): string | undefined {
+    if (this.value("GITHUB_EVENT_NAME") !== "workflow_run") return /^refs\/heads\/(.+)$/u.exec(this.value("GITHUB_REF") ?? "")?.[1];
+    const path = this.value("GITHUB_EVENT_PATH");
+    if (!path) return undefined;
+    const branch = (JSON.parse(readFileSync(path, "utf8")) as { workflow_run?: { head_branch?: unknown } }).workflow_run?.head_branch;
+    return typeof branch === "string" ? branch : undefined;
+  }
+
   override validateReleaseBranch(branch: string, { channel }: { readonly channel?: string } = {}): void {
     super.validateReleaseBranch(branch);
     const event = this.value("GITHUB_EVENT_NAME");
     const ref = this.value("GITHUB_REF") === `refs/heads/${branch}`;
     if (channel !== undefined) {
-      if (!ref || !["workflow_dispatch", "push", "workflow_run"].includes(event ?? "")) {
+      const source = event === "workflow_run" ? this.sourceBranch : undefined;
+      if (!(source === undefined ? ref : source === branch) || !["workflow_dispatch", "push", "workflow_run"].includes(event ?? "")) {
         throw new Error("Actions channel releases require a manual dispatch, push, or workflow_run on the release branch.");
       }
     } else if (event !== "workflow_dispatch" || !ref) {

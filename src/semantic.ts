@@ -1,5 +1,5 @@
 import { compare, inc, valid } from "semver";
-import { command, isPrerelease, numericVersion } from "./command.js";
+import { command, isPrerelease, numericVersion, knownOptions } from "./command.js";
 
 /** Whether a value is a valid prerelease version, which semantic releases reject with their own error. */
 export function prereleaseVersion(value: unknown): boolean {
@@ -261,6 +261,7 @@ export class GeneratedReleaseNotes implements SemanticNotes {
 export class SemanticRelease {
   readonly services: SemanticServices;
   constructor(services: Partial<SemanticServices> = {}) {
+    knownOptions("SemanticRelease", services, ["history", "analyzer", "selector", "notes"]);
     this.services = Object.freeze({
       history: services.history || new GitHistory(), analyzer: services.analyzer || new ConventionalCommits(),
       selector: services.selector || new SemanticVersionSelector(), notes: services.notes || new GeneratedReleaseNotes(),

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { Buffer } from "node:buffer";
 import { parse } from "yaml";
-import { command, releaseVersion } from "./command.js";
+import { command, releaseVersion, knownOptions } from "./command.js";
 import { buildCommitMessage } from "./git.js";
 import { manifestLockfile, readManifest, setManifestVersion } from "./package.js";
 import {
@@ -75,9 +75,11 @@ export class GitHubAction implements PackageProject {
   readonly run: Command;
   readonly env: Environment;
 
-  constructor({
-    build = ["npm", "run", "build"], output = ["dist"], actions = ["."], name, cwd, run = command, env = process.env,
-  }: GitHubActionOptions = {}) {
+  constructor(options: GitHubActionOptions = {}) {
+    knownOptions("GitHubAction", options, ["build", "output", "actions", "name", "cwd", "run", "env"]);
+    const {
+      build = ["npm", "run", "build"], output = ["dist"], actions = ["."], name, cwd, run = command, env = process.env,
+    } = options;
     if (!Array.isArray(build) || !build[0] || !build.every((part) => typeof part === "string")) {
       throw new Error("GitHubAction build must be a nonempty array of program and argument strings.");
     }

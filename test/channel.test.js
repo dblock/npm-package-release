@@ -375,17 +375,38 @@ test("channel builds push the tag before npm publication, and a lost race publis
   assert.deepEqual(raced.calls.publish, []);
 });
 
-test("channel builds come from the default branch, not a listed patch branch", async (t) => {
+test("channel builds come from the default branch and listed branches, each with its own dist-tag", async (t) => {
   const fixture = await channelFixture(t);
+  const config = { ...fixture.config, branches: ["1.x"], channels: { next: new Channel({ destinations: ["github", "npm"] }) } };
   await fixture.git("switch", "--quiet", "-c", "1.x");
+  await writeFile(join(fixture.cwd, "index.js"), 'export const message = "A real packed consumer"; // patch\n');
+  await fixture.git("commit", "--quiet", "-am", "Fix a bug");
   await fixture.git("push", "--quiet", "-u", "origin", "1.x");
-  await assert.rejects(release(new ReleaseWorkflow({ ...fixture.config, branches: ["master", "1.x"] }), fixture),
-    /^Error: Channel releases run from the default branch or a detached commit on it\.$/u);
-  assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9"]);
+  const patched = await fixture.commit();
+  // A workflow run checks out the tested commit, and names its branch only in the event payload.
+  await fixture.git("switch", "--quiet", "--detach");
+  const event = join(fixture.directory, "event.json");
+  await writeFile(event, JSON.stringify({ workflow_run: { head_branch: "1.x" } }));
+  const provider = new GitHubExecutionProvider({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_run",
+    GITHUB_EVENT_PATH: event, GITHUB_REF: "refs/heads/master" });
+  assert.equal(provider.sourceBranch, "1.x");
+  assert.throws(() => provider.validateReleaseBranch("master", { channel: "next" }), /Actions channel releases require/u);
+  const result = await release(new ReleaseWorkflow(config), { ...fixture, provider });
+  assert.equal(result.branch, "1.x");
+  assert.equal(result.initialCommit, patched);
+  assert.ok(fixture.calls.publish[0].includes("--tag=next-1.x"));
   await fixture.git("switch", "--quiet", "master");
-  const result = await release(new ReleaseWorkflow({ ...fixture.config, branches: ["master", "1.x"] }), fixture);
-  assert.equal(result.version, "0.1.0-next.1");
-  assert.equal(result.branch, "master");
+  const main = await release(new ReleaseWorkflow(config), fixture);
+  assert.equal(main.branch, "master");
+  assert.ok(fixture.calls.publish[1].includes("--tag=next"));
+});
+
+test("channel builds refuse an unlisted branch when branches are listed", async (t) => {
+  const fixture = await channelFixture(t);
+  await fixture.git("switch", "--quiet", "-c", "feature");
+  await assert.rejects(release(new ReleaseWorkflow({ ...fixture.config, branches: ["master", "1.x"] }), fixture),
+    /^Error: Channel releases run from the default branch, a listed release branch \(master, 1\.x\), or a detached commit on one\.$/u);
+  assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9"]);
 });
 
 test("a channel with keep deletes its oldest GitHub prereleases with their tags, never the new build or manual ones", async (t) => {
@@ -434,7 +455,7 @@ test("a channel with keep deletes its oldest GitHub prereleases with their tags,
   const result = await release(workflow, fixture);
   // The new build sorts below next.11 and next.10, which are kept, and is never deleted itself.
   assert.equal(result.version, "0.1.0-next.12");
-  assert.deepEqual(deleted, ["v0.1.0-next.10", "v0.1.0-next.3", "v0.1.0-next.2", "v0.0.9-next.30"]);
+  assert.deepEqual(deleted, ["v0.1.0-next.10", "v0.1.0-next.3", "v0.1.0-next.2"]);
   assert.ok(hosted.has("v0.1.0-next.5") && hosted.has("v0.1.0-next-lts.1") && hosted.has("v0.1.0-beta.1"));
   // A rerun of the same build deletes nothing more, and neither does a build of another channel.
   deleted.length = 0;
