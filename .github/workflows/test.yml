@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its earlier run. Every other run has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test Node ${{ matrix.entry.node }} on ${{ matrix.entry.label }}
@@ -19,11 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         entry:
-          - { id: ubuntu-22, node: '22.14.0', os: ubuntu-latest, label: Ubuntu, wrapper: '[]', artifacts: '' }
-          - { id: ubuntu-24, node: '24', os: ubuntu-latest, label: Ubuntu, wrapper: '[]', artifacts: '' }
-          - { id: ubuntu-26, node: '26', os: ubuntu-latest, label: Ubuntu, wrapper: '["c8","--all","--include=dist/**/*.js","--include=bin/**/*.js","--include=scripts/**/*.js","--include=npr.config.js","--exclude=dist/contracts.js","--reporter=text","--reporter=lcov"]', artifacts: coverage/lcov.info }
-          - { id: windows-26, node: '26', os: windows-latest, label: Windows, wrapper: '[]', artifacts: '' }
-          - { id: macos-26, node: '26', os: macos-latest, label: macOS, wrapper: '[]', artifacts: '' }
+          - { id: ubuntu-22, node: '22.14.0', os: ubuntu-latest, label: Ubuntu, shards: 1, wrapper: '[]', artifacts: '' }
+          - { id: ubuntu-24, node: '24', os: ubuntu-latest, label: Ubuntu, shards: 1, wrapper: '[]', artifacts: '' }
+          - { id: ubuntu-26, node: '26', os: ubuntu-latest, label: Ubuntu, shards: 1, wrapper: '["c8","--all","--include=dist/**/*.js","--include=bin/**/*.js","--include=scripts/**/*.js","--include=npr.config.js","--exclude=dist/contracts.js","--reporter=text","--reporter=lcov"]', artifacts: coverage/lcov.info }
+          - { id: windows-26, node: '26', os: windows-latest, label: Windows, shards: 4, wrapper: '[]', artifacts: '' }
+          - { id: macos-26, node: '26', os: macos-latest, label: macOS, shards: 4, wrapper: '[]', artifacts: '' }
     uses: dblock/testlanes/.github/workflows/testlanes.yml@v0.3.0
     with:
       framework: node
@@ -32,7 +37,7 @@ jobs:
       node-version: ${{ matrix.entry.node }}
       pattern: test/*.test.js
       setup: npm run build
-      shards: 4
+      shards: ${{ matrix.entry.shards }}
       artifact-prefix: test-${{ matrix.entry.id }}
       test-wrapper: ${{ matrix.entry.wrapper }}
       artifacts: ${{ matrix.entry.artifacts }}
