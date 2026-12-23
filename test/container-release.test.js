@@ -175,7 +175,7 @@ export default new ReleaseWorkflow({
       env: { ...options.env, PATH: `${outside}${delimiter}${process.env.PATH}`, FAKE_HOSTED: join(outside, "hosted.json"), FAKE_REGISTRY: log },
     });
   const result = npr("release");
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `signal: ${result.signal}\n${result.stderr}`);
   assert.match(result.stdout, /published container ghcr\.io\/npr-test\/widget:1\.2\.0, 1\.2, latest/u);
   const requests = (await readFile(log, "utf8")).trim().split("\n");
   assert.deepEqual(requests.filter((line) => line.startsWith("PUT /v2/npr-test/widget/manifests/")).map((line) => line.split("/").at(-1)).slice(-3),

@@ -16,7 +16,7 @@ import type {
 } from "./contracts.js";
 
 export function verificationOptions(options: Partial<VerificationOptions> = {}): VerificationOptions {
-  const { attempts = 6, delay = 10_000 } = options;
+  const { attempts = 60, delay = 10_000 } = options;
   if (!Number.isInteger(attempts) || attempts < 1 || attempts > 60 ||
     !Number.isInteger(delay) || delay < 0 || delay > 60_000) throw new Error("Invalid bounded verification options.");
   return Object.freeze({ attempts, delay });

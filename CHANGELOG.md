@@ -2,6 +2,7 @@
 
 ## 0.8.1 (Next)
 
+- [#120](https://github.com/dblock/npm-package-release/pull/120): Verification waits up to 10 minutes for npm to list the new version, instead of 1 minute - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

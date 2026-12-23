@@ -257,7 +257,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `validator` | `new HookValidator()` | A `ReleaseValidator`. `HookValidator({ validate, validateArtifact })` adds checks; the default runs `npm test` and `npm run lint` on release and next-version files. |
 | `next` | None | Extra next-version edits. Requires `development`. |
 | `successCommand`, `failureCommand` | None | A program and its arguments, such as `["node", "scripts/notify.js"]`, run after a release succeeds or fails; see [Success and Failure Commands](#success-and-failure-commands). |
-| `verifier` | `RegistryVisibility` | A `RegistryVerifier`. `new RegistryVisibility(publisher, { attempts: 6, delay: 10000 })` sets lookups (at most 60 attempts, delay at most 60000 ms). Omit or `null` when `publisher` is `null`. |
+| `verifier` | `RegistryVisibility` | A `RegistryVerifier`. `new RegistryVisibility(publisher, { attempts: 30, delay: 10000 })` sets lookups (at most 60 attempts, delay at most 60000 ms). The default is 60 lookups, 10 seconds apart, because npm can take minutes to list a new version. Omit or `null` when `publisher` is `null`. |
 | `versions` | `NumericPatchVersions` | A `VersionPolicy` selecting the release version. |
 | `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` for the next version; `null` skips the next-version commit (the `SemanticReleaseWorkflow` default). |
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |

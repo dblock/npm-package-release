@@ -75,6 +75,7 @@ test("removed service selectors fail before commands or preparation", async () =
       run: async () => { assert.fail("Invalid configuration must not execute commands"); },
     }), /Unsupported release option|Changelog must implement/u);
   }
+  assert.deepEqual(new api.RegistryVisibility({}).options, { attempts: 60, delay: 10_000 });
   assert.throws(() => new api.RegistryVisibility({}, { attempts: 0 }), /bounded/u);
 });
 
