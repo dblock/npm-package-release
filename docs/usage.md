@@ -263,7 +263,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
-| `sbom` | None | The path of the software bill of materials that your project builds, attached to the GitHub Release; see [SBOM](#sbom). |
+| `sbom` | None | The software bill of materials attached to the GitHub Release: `{ generate: "cyclonedx" }` to generate one, or the path of one that your project builds; see [SBOM](#sbom). |
 | `containers` | None | A list of `ContainerTarget` instances that publish the images among the release assets; see [Container Images](#container-images). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `generatedFiles` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
@@ -551,7 +551,42 @@ On a retry:
 
 ## SBOM
 
-Publish a software bill of materials (SBOM) of the release. Your project builds it, and npr does not generate one:
+Publish a software bill of materials (SBOM) of the release. npr can generate it, or your project builds it.
+
+A release has one SBOM, which describes everything it publishes, also with several packages. It is attached to the GitHub Release under its file name, so it needs a release host. A [channel build](#pre-release-channels) without `github` in `destinations` needs the SBOM too, but does not attach it.
+
+The retained copy is the one that is signed and published. A retry with the same artifacts directory reuses it. An attached SBOM is never replaced, so a retry with a new artifacts directory fails if it makes other bytes.
+
+To sign it for each published file and image, see [SBOM Attestations](#sbom-attestations).
+
+### Generate an SBOM
+
+For a release of npm packages, one line is enough:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({ sbom: { generate: "cyclonedx" } });
+```
+
+npr runs `npm sbom` after it packed the packages, and publishes the result as `sbom.cdx.json`. The only format is `cyclonedx`, which is CycloneDX JSON. It needs npm 10.2.0 or later, which every supported Node.js version has, and a `package-lock.json` that is up to date. npm 11 and earlier read `npm-shrinkwrap.json` instead if there is one, so npr does too. npm 12 ignores that file. `npr preflight` checks all this. If something is missing, the release stops before it changes anything.
+
+The SBOM describes the released package, with its name, release version and package URL. With [`workspaces`](#several-packages), it describes the first package of the list, and the others are components. It lists the direct and indirect dependencies that a user of the packages gets:
+
+- **Listed:** `dependencies`, `optionalDependencies`, and `peerDependencies`, also those that are in `devDependencies` too. A package that is needed only through `optionalDependencies` has the scope `optional`.
+- **Not listed:** other `devDependencies`, optional peer dependencies, and packages that only the root or an unreleased workspace needs.
+
+The versions come from the lockfile. Someone who installs the package can get other versions that its ranges allow. URLs in the SBOM have no user name, password or query, because these can hold credentials. The path of a dependency in a local file or repository is left out too.
+
+The lockfile must have every required peer dependency, also of indirect dependencies. One made with `legacy-peer-deps` can lack some. Add those to `devDependencies`. A dependency in a directory needs a version in its `package.json`. It cannot have dependencies of its own if it is outside the directory of the lockfile.
+
+The same commit, lockfile and npm version give the same bytes. Commit `package-lock.json`, because without it a rerun can find newer dependencies. Another npm version can also write other bytes. A rerun that generates other bytes than the attached ones stops, so retry it with the retained artifacts or with the same npm version.
+
+A generated SBOM describes only npm packages. It does not list code that you bundle into a package and declare only in `devDependencies`. npr refuses to generate one for a release with `publisher: null`, [zip archives](#zip-archives), [`assets`](#release-assets) or [`containers`](#container-images). Build one that covers them instead.
+
+### Publish Your Own SBOM
+
+To publish an SBOM that your project builds, set its path:
 
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
@@ -563,13 +598,11 @@ The path is relative to the repository root, with `/` separators. The file is SP
 
 Write the file to an ignored path, from a command or hook that runs before npr reads it. With [`assets`](#release-assets), npr reads it when it retains the assets, so build it in `packageCommand` or [download](#download-files-built-elsewhere) it. Without `assets`, npr reads it after it packed the archives, so your build, a check such as `npm test`, or a `prepare` hook can write it. Build the file again for each release, because npr accepts an old one that a previous build left behind.
 
-A release has one SBOM, which describes everything it publishes, also with several packages. If you publish [container images](#container-images), include the packages of their operating system. npr cannot tell when they are missing.
+If you publish [container images](#container-images), include the packages of their operating system. npr cannot tell when they are missing.
 
-The SBOM is attached to the GitHub Release under its file name, so it needs a release host. With `assets`, it is one of them and is listed in the inventory. If a glob selects it too, it is attached once. A [channel build](#pre-release-channels) without `github` in `destinations` needs the SBOM too, but does not attach it.
+With `assets`, the SBOM is one of them and is listed in the inventory. If a glob selects it too, it is attached once.
 
-The retained copy is the one that is signed and published. A retry with the same artifacts directory reuses it, also when the project has built another one since. An attached SBOM is never replaced, so a retry with a new artifacts directory that builds other bytes fails. Make the build reproducible: use a fixed serial number or document namespace, and the time in `SOURCE_DATE_EPOCH` instead of the current time.
-
-To sign it for each published file and image, see [SBOM Attestations](#sbom-attestations).
+Make the build reproducible: use a fixed serial number or document namespace, and the time in `SOURCE_DATE_EPOCH` instead of the current time.
 
 ## Container Images
 
@@ -613,7 +646,7 @@ The [shared container rules](https://github.com/dblock/releases-as-code/blob/mas
 
 A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
-To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations). An [SBOM](#sbom) must describe the images too.
+To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations). An [SBOM](#publish-your-own-sbom) must describe the images too.
 
 ### Publish Containers From Actions
 
@@ -985,6 +1018,7 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Checkout:** clean, on a release branch, and the run was dispatched from it. The check runs after setup, such as `npm ci`, so a `node_modules/` or build directory missing from `.gitignore` fails here. The error lists the changed paths and the `.gitignore` lines to add.
 - **Trusted Publishing:** with the default npm publisher on Actions, it exchanges the job's OIDC token at npm. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow and environment, which it prints. The credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this.
 - **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. This does not prove the login can push.
+- **SBOM:** with [`sbom: { generate: "cyclonedx" }`](#generate-an-sbom), npm can generate it, and the lockfile has the dependencies of the packages.
 - **Attestations:** the kinds are valid, and `sbom` has an [SBOM](#sbom) configured.
 - **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels) checks its tag instead and skips the branch rules.
 - **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.

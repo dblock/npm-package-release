@@ -41,11 +41,11 @@ export function attestationKinds(value: string | readonly string[] | undefined):
  * ran, a provider that can pass the path of the SBOM to that step.
  */
 export function requestedAttestations(
-  env: Environment, config: { readonly sbom?: string }, provider: Pick<ExecutionProvider, "name" | "output">,
+  env: Environment, config: { readonly sbom?: unknown }, provider: Pick<ExecutionProvider, "name" | "output">,
 ): readonly AttestationKind[] {
   const kinds = attestationKinds(env.NPR_ATTESTATIONS);
   if (kinds.includes("sbom") && config?.sbom === undefined) {
-    throw new Error("The sbom attestation kind needs an SBOM; set sbom in the configuration to the path of the file.");
+    throw new Error("The sbom attestation kind needs an SBOM; set sbom in the configuration to { generate: \"cyclonedx\" } or to the path of the file.");
   }
   if (kinds.includes("sbom") && !provider.output && !env.NPR_SBOM_ATTESTATION_ID?.trim()) {
     throw new Error(`The sbom attestation kind needs an execution provider with an output method, which passes the path of the SBOM to the attest step; the ${provider.name} provider has none.`);

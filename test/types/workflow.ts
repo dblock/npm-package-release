@@ -11,7 +11,7 @@ import type {
   ReleaseHost, ReleaseStore, ReleaseRepository, PackageProject, RegistryVerifier, ReleaseServices,
   ExecutionContext, ExecutionProvider, ReleaseNotesSource, ReleaseState, ReleaseAssetFile, CommittedRelease, Downloader,
   SemanticHistory, CommitAnalyzer, SemanticVersionPolicy, SemanticNotes, SemanticDecision,
-  LifecycleHook, ReleaseHookContext,
+  LifecycleHook, ReleaseHookContext, GeneratedSbom,
 } from "../../src/index.js";
 import { SimulatedGitHubDownloader, withDownloader } from "../../src/testing.js";
 
@@ -85,6 +85,14 @@ class Development implements DevelopmentPolicy {
 new ReleaseWorkflow({ changelog: new Notes(), versions: new Versions(), provider: new LocalExecutionProvider({}) });
 new ReleaseWorkflow({ development: new Development() });
 new ReleaseWorkflow({ development: null });
+const generated: GeneratedSbom = { generate: "cyclonedx" };
+new ReleaseWorkflow({ sbom: generated });
+new SemanticReleaseWorkflow({ sbom: { generate: "cyclonedx" } });
+new ReleaseWorkflow({ sbom: "build/release.spdx.json" });
+// @ts-expect-error Only a known format can be generated.
+new ReleaseWorkflow({ sbom: { generate: "spdx" } });
+// @ts-expect-error The format is not a boolean.
+new ReleaseWorkflow({ sbom: { generate: true } });
 new SemanticReleaseWorkflow({ development: new PatchDevelopment() });
 // @ts-expect-error nextDevelopment is not an option; development sets the policy.
 new SemanticReleaseWorkflow({ nextDevelopment: true });

@@ -3,7 +3,7 @@ import type { WorkflowObserver } from "./workflow.js";
 import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
-import type { ReleaseSbom } from "./sbom.js";
+import type { GeneratedSbom, ReleaseSbom } from "./sbom.js";
 import type { Download } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
 import type { Channel } from "./channel.js";
@@ -125,10 +125,11 @@ export interface Configuration extends Partial<ReleaseServices> {
   /** Project-built files attached to the GitHub Release next to the project archives. */
   readonly assets?: ReleaseAssets;
   /**
-   * The repository-relative path of the software bill of materials (SBOM) that the project builds, such as
-   * `build/release.spdx.json`: SPDX 2 JSON, or CycloneDX JSON with a serial number. It is attached to the GitHub Release.
+   * The software bill of materials (SBOM) that is attached to the GitHub Release: the repository-relative path of one that
+   * the project builds, such as `build/release.spdx.json` in SPDX 2 JSON, or CycloneDX JSON with a serial number, or
+   * `{ generate: "cyclonedx" }` to generate one for the released npm packages with `npm sbom`.
    */
-  readonly sbom?: string;
+  readonly sbom?: string | GeneratedSbom;
   /** Container repositories that receive the images among the release assets; needs `assets` and a release host. */
   readonly containers?: readonly ContainerTarget[];
   /** Files downloaded after the release commit, before the package command and the project archives. */

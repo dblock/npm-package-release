@@ -62,11 +62,23 @@ The steps follow the [shared release order](https://github.com/dblock/releases-a
 
 ## SBOM
 
-A release has at most one [SBOM](docs/usage.md#sbom), which the project builds. npr reads its format, retains it and publishes those bytes. It never generates or edits one, because only the project knows what its files contain.
+A release has at most one [SBOM](docs/usage.md#sbom), which npr generates or the project builds. npr reads its format, retains it and publishes those bytes. It never edits one that the project built.
 
 - Actions prepares a release twice, and an SBOM generator can write a new serial number each time. So the first copy is retained for its release commit, in `sbom/` or among the release assets, and publication reuses it.
 - The `sbom` kind runs `actions/attest` a second time, with the same subjects and the SBOM as the predicate. The action signs build provenance when its `sbom-path` is empty. So preparation returns the path as a step output, the step runs only with a path, and publication fails without an attestation ID for each requested kind.
 - `npr verify` asks `gh` for the predicate type recorded for the SBOM in `release.json`, and does not compare the contents.
+
+### Generated SBOM
+
+`sbom: { generate: "cyclonedx" }` runs the project's own `npm sbom`, so npr has no generator of its own. It describes only npm packages, because only the project knows what its other files contain. So a release without a registry, or with archives, assets or images, is refused from the configuration.
+
+- **Dependencies.** npm reads a copy of the lockfile in a temporary directory, which has only the released packages and what their users get. On the whole lockfile, `npm sbom` also lists what the root and unreleased workspaces need, and `--omit dev` leaves out a peer dependency that is a development dependency too. The copy also keeps the checkout unchanged.
+- **Versions.** The lockfile chose them, so the copy has no ranges for npm to check. This also accepts a lockfile with `overrides`. `npm-shrinkwrap.json` comes first only with npm 11 and earlier, as in npm itself.
+- **Scope.** npr finds which packages a user always gets and marks the others `optional`. The lockfile also counts development dependencies and unreleased workspaces.
+- **Time of the check.** The npm version and the lockfile are checked before the release changes anything. The SBOM is generated after packing, from the release commit, whose `package.json` has the release version.
+- **Reproducible bytes.** npr sets the time to `SOURCE_DATE_EPOCH`, and the serial number to a UUID from the SHA-256 of the rest of the document. npm gets no `npm_config_*` variable and no `.npmrc` of the user or project, which could select a workspace or stop it.
+- **Names.** npr names each component after its package, because npm 10 names some after a directory or an alias. It also removes the repeated components of npm 10.
+- **Credentials.** The copy has no user, password or query in a URL, also in text such as a description. So neither the document nor an error of npm can repeat one.
 
 ## Container Images
 
