@@ -11,7 +11,7 @@ inputs:
     description: Named timezone for release dates and Git timestamps.
     default: UTC
   attestations:
-    description: Attestation kinds to create before publication, space- or comma-separated; build-provenance needs attestations write and id-token write.
+    description: Attestation kinds to create before publication, space- or comma-separated; build-provenance signs how the files were built and sbom signs the configured SBOM. Both need attestations write and id-token write.
     default: ''
 runs:
   using: composite
@@ -53,6 +53,14 @@ runs:
       uses: actions/attest@v4.2.2
       with:
         subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
+    - name: Attest SBOM
+      id: attest-sbom
+      # With an empty path, the action would sign build provenance instead, so publication reports the missing attestation.
+      if: ${{ contains(inputs.attestations, 'sbom') && steps.prepare.outputs.sbom != '' }}
+      uses: actions/attest@v4.2.2
+      with:
+        subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
+        sbom-path: ${{ steps.prepare.outputs.sbom }}
     - name: Publish Release
       id: publish
       shell: bash
@@ -66,6 +74,8 @@ runs:
         NPR_ATTESTATIONS: ${{ inputs.attestations }}
         NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
         NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        NPR_SBOM_ATTESTATION_ID: ${{ steps.attest-sbom.outputs.attestation-id }}
+        NPR_SBOM_ATTESTATION_URL: ${{ steps.attest-sbom.outputs.attestation-url }}
         GH_TOKEN: ${{ github.token }}
       run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Run Failure Command

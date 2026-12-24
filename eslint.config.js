@@ -31,6 +31,7 @@ export default [
           "npm",
           "npm-package-release",
           "Non-Goals",
+          "SBOM",
           "0.x",
           "1.x",
           "Pre-Release",

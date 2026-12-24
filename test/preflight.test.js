@@ -308,7 +308,7 @@ test("preflight reports the requested attestation kinds and rejects unknown ones
   const report = await preflight(new ReleaseWorkflow(fixture.config), options("build-provenance"));
   assert.equal(report.checks[1], "Verified attestation kinds: build-provenance");
   await assert.rejects(preflight(new ReleaseWorkflow(fixture.config), options("build-provenance, true")),
-    /^Error: Unknown attestation kind "true"; expected build-provenance\.$/u);
+    /^Error: Unknown attestation kind "true"; expected build-provenance, sbom\.$/u);
 });
 
 test("preflight refuses a rerun unless the pushed tags prove that HEAD was released", async (t) => {

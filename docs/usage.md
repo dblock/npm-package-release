@@ -187,9 +187,9 @@ npm exec --offline -- npr verify --artifact-directory /path/to/retained-artifact
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `notify-failure` | Runs [`failureCommand`](#success-and-failure-commands) for a release that failed outside `release`. The Actions interfaces run it for you. |
-| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file and container image. |
+| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations`, it first checks the [build provenance](#build-provenance-attestations) or [SBOM](#sbom-attestations) attestation of each released file and container image, or both. |
 
-`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--release-version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifact-directory` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--release-version`. `notify-failure` accepts `--config`, `--release-version`, and `--artifact-directory`. `verify` accepts `--artifact-directory`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
+`prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--release-version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifact-directory` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--release-version`. `notify-failure` accepts `--config`, `--release-version`, and `--artifact-directory`. `verify` accepts `--artifact-directory`, `--attestations` with a list of kinds (`build-provenance` and `sbom`), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
 To split a release, run `prepare`, preserve the artifacts directory durably, then run `release` with the same checkout and inputs; it repeats preparation and reuses matching outputs. Give `verify` the complete retained directory, never a rebuilt archive.
 
@@ -263,6 +263,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
+| `sbom` | None | The path of the software bill of materials that your project builds, attached to the GitHub Release; see [SBOM](#sbom). |
 | `containers` | None | A list of `ContainerTarget` instances that publish the images among the release assets; see [Container Images](#container-images). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `generatedFiles` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
@@ -548,6 +549,28 @@ On a retry:
 - Assets retained for another version are rebuilt. Assets of the same version from another commit fail until you remove `assets/`.
 - With a new artifacts directory, the package command runs again. If its output differs, for example because it signs files, assets already attached fail as conflicts. Retry with the `assets/` directory from the preserved artifacts.
 
+## SBOM
+
+Publish a software bill of materials (SBOM) of the release. Your project builds it, and npr does not generate one:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({ sbom: "build/release.spdx.json" });
+```
+
+The path is relative to the repository root, with `/` separators. The file is SPDX 2 JSON, or CycloneDX JSON with a `serialNumber`, of at most 16 MiB. A missing, larger or invalid file stops the release before anything is published, also in a dry run.
+
+Write the file to an ignored path, from a command or hook that runs before npr reads it. With [`assets`](#release-assets), npr reads it when it retains the assets, so build it in `packageCommand` or [download](#download-files-built-elsewhere) it. Without `assets`, npr reads it after it packed the archives, so your build, a check such as `npm test`, or a `prepare` hook can write it. Build the file again for each release, because npr accepts an old one that a previous build left behind.
+
+A release has one SBOM, which describes everything it publishes, also with several packages. If you publish [container images](#container-images), include the packages of their operating system. npr cannot tell when they are missing.
+
+The SBOM is attached to the GitHub Release under its file name, so it needs a release host. With `assets`, it is one of them and is listed in the inventory. If a glob selects it too, it is attached once. A [channel build](#pre-release-channels) without `github` in `destinations` needs the SBOM too, but does not attach it.
+
+The retained copy is the one that is signed and published. A retry with the same artifacts directory reuses it, also when the project has built another one since. An attached SBOM is never replaced, so a retry with a new artifacts directory that builds other bytes fails. Make the build reproducible: use a fixed serial number or document namespace, and the time in `SOURCE_DATE_EPOCH` instead of the current time.
+
+To sign it for each published file and image, see [SBOM Attestations](#sbom-attestations).
+
 ## Container Images
 
 Publish the images that your build saved as release assets to one or more container registries:
@@ -590,7 +613,7 @@ The [shared container rules](https://github.com/dblock/releases-as-code/blob/mas
 
 A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
-To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations).
+To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations). An [SBOM](#sbom) must describe the images too.
 
 ### Publish Containers From Actions
 
@@ -896,7 +919,7 @@ Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
 - Rerunning an old CI run makes a new build of that older commit, unless a stable release has since passed its version, and with `npm` in `destinations` moves the dist-tag to it until the next build.
 - For [patch branches](#patch-branches), pass them space-separated on one line in the `branches` input, such as `branches: 1-stable`, list them in the configuration's `branches` too, and add them to the `workflow_run` `branches` filter. Also list the default branch in the configuration if it should still make builds. Otherwise remove it from the filter and from any `push` trigger, since its runs would fail. The input is read before any code from the checkout runs, and the configuration is checked again afterwards. A patch branch needs the same files and `branches` settings.
 - Required reviewers on the `release` environment would have to approve every build. The environment's branch restriction must allow the default branch, and patch branches that push builds directly.
-- Add `attestations: write` with `attestations: build-provenance`.
+- Add `attestations: write` with `attestations`.
 
 ### Using Pre-Release Builds
 
@@ -947,7 +970,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `container` | None |
 | `system-setup-command` | None |
 | `dry-run` | `false`; `true` builds and uploads the release without pushing or publishing it; see [Dry Run](#dry-run) |
-| `attestations` | None; `build-provenance` creates [build provenance attestations](#build-provenance-attestations) before publication |
+| `attestations` | None; [`build-provenance`](#build-provenance-attestations), [`sbom`](#sbom-attestations) or both, separated by spaces or commas, are created before publication |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
@@ -962,7 +985,7 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Checkout:** clean, on a release branch, and the run was dispatched from it. The check runs after setup, such as `npm ci`, so a `node_modules/` or build directory missing from `.gitignore` fails here. The error lists the changed paths and the `.gitignore` lines to add.
 - **Trusted Publishing:** with the default npm publisher on Actions, it exchanges the job's OIDC token at npm. Success means the caller granted `id-token: write` and a trusted publisher matches the repository, workflow and environment, which it prints. The credential is masked and never used. Releases with `publisher: null` or a custom publisher skip this.
 - **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. This does not prove the login can push.
-- **Attestations:** the kinds are valid.
+- **Attestations:** the kinds are valid, and `sbom` has an [SBOM](#sbom) configured.
 - **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels) checks its tag instead and skips the branch rules.
 - **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.
 
@@ -1023,9 +1046,9 @@ jobs:
       attestations: build-provenance
 ```
 
-The job gets the permissions your caller grants, so always declare them. Without them, it gets the repository's default token permissions. `attestations` is a space- or comma-separated list of kinds, and `build-provenance` is the only one.
+The job gets the permissions your caller grants, so always declare them. Without them, it gets the repository's default token permissions. `attestations` is a space- or comma-separated list of kinds. The other kind is [`sbom`](#sbom-attestations).
 
-[`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets and the asset inventory. It also covers each [container image](#container-images) that a stable release publishes, by the digest the image has in the registry. Prereleases and channel builds publish no image, so they attest none. Release notes and Git bundles are not attested. A failed attestation, or files or images that differ from the attested ones, stop the release before anything is published or pushed. The names and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
+[`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets, the asset inventory and the [SBOM](#sbom). It also covers each [container image](#container-images) that a stable release publishes, by the digest the image has in the registry. Prereleases and channel builds publish no image, so they attest none. Release notes and Git bundles are not attested. A failed attestation, or files or images that differ from the attested ones, stop the release before anything is published or pushed. The names and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
 
 To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify` for each attested file and image, with the repository from `release.json` or `--repo`. It accepts an attestation of a release that ran in that repository, signed by one of its workflows or by the reusable workflow of `npm-package-release`:
 
@@ -1049,9 +1072,29 @@ An attestation of a file that another job built says that the release published 
 
 Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
 
+### SBOM Attestations
+
+`attestations: sbom` signs the [SBOM](#sbom) of the release for every file and container image that a build provenance attestation covers, so that anyone can check which SBOM belongs to a file. It needs npr 0.9.0 or later. Set `sbom` in the configuration first. Without it, the release stops before it changes anything. The permissions are the same as for build provenance. The kinds are independent, so name both to get both:
+
+```yaml
+    with:
+      attestations: build-provenance sbom
+```
+
+If any attestation that you asked for fails, nothing is published.
+
+To check a release later, run `npr verify --attestations "build-provenance sbom"` with the downloaded artifacts. It checks the kinds you name. It does not compare the contents of the attestation with the SBOM.
+
+To check one file with `gh`, name the type of the SBOM, because `gh` looks for build provenance by default. The type is `https://spdx.dev/Document/v2.3` for SPDX 2.3 and `https://cyclonedx.org/bom` for CycloneDX:
+
+```sh
+gh attestation verify example-1.0.0.tgz --repo owner/example --predicate-type https://spdx.dev/Document/v2.3 \
+  --signer-workflow dblock/npm-package-release/.github/workflows/release.yml
+```
+
 ### Composite Action
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations: build-provenance`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
 
 ## Recovery
 

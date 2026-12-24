@@ -15,7 +15,8 @@ import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./a
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import type { ContainerPublisher, ContainerRelease } from "./container.js";
 import { verifyPreservation } from "./preservation.js";
-import { ATTESTATION_SUBJECTS, releaseAttestation, subjectCount, writeAttestationSubjects } from "./attestation.js";
+import { retainSbom, retainedSbom, retainedSbomPath, readSbom, sbomName, validateSbom } from "./sbom.js";
+import { ATTESTATION_SUBJECTS, attestedFiles, recordedAttestations, releaseAttestation, requestedAttestations, subjectCount, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
 import { Download, downloadFiles, releaseDownloader } from "./download.js";
 import { Release } from "./release-description.js";
@@ -163,7 +164,7 @@ function isReleaseContext(value: unknown): value is ReleaseContext<string> {
 const CONFIGURATION: Record<keyof Configuration, true> = {
   hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, distTag: true, prereleaseDistTag: true,
   channels: true, remote: true, timezone: true, versionReferences: true, releaseReferences: true, floatingTags: true,
-  assets: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
+  assets: true, sbom: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
   successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, repository: true,
   project: true, projects: true, workspaces: true, publisher: true, changelog: true, versions: true, development: true,
   host: true, validator: true, store: true, verifier: true,
@@ -322,6 +323,7 @@ export function validateDestinations(config: Configuration): void {
   if (projects.length && projects.every(zip) && config.publisher !== null) {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
+  validateSbom(config);
   const { download } = downloadOptions(config);
   if (config.assets !== undefined) {
     if (!(config.assets instanceof ReleaseAssets)) throw new Error("assets must be a ReleaseAssets instance.");
@@ -470,6 +472,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     let env = Object.freeze({ ...(options.env || process.env) });
     const saved = await savedInvocation(env.NPR_STATE_FILE);
     const provider = options.provider || injectedProvider || config.provider || currentExecutionProvider(env);
+    requestedAttestations(env, config, provider);
     const timezone = config.timezone || provider.timezone || "UTC";
     const date = this.date(timezone, env);
     const verification = verificationOptions(config.verifier?.options);
@@ -619,6 +622,7 @@ async function intact(services: ReleaseServices, state: ReleaseState): Promise<v
     await projects[index].intact(services.store.directory, { ...state, artifact });
   }
   await retainedAssets(services.store.directory, state);
+  await retainedSbom(services.store.directory, state);
 }
 
 /** Extract the files of a build commit, so that the projects after the one that built it pack what the tag holds. */
@@ -661,15 +665,18 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
   readonly id = "assets";
   async run(input: CommittedRelease): Promise<CommittedRelease> {
     const { runtime, state } = input;
-    const { assets } = runtime.config;
+    const { assets, sbom } = runtime.config;
     if (!assets) return input;
     const { repository, store } = runtime.services;
     const records = await buildAssets(assets, {
       cwd: runtime.cwd, run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
       directory: store.directory, name: state.name, version: state.version, commit: state.releaseCommit,
-      clean: () => repository.clean(), log: runtime.log,
+      clean: () => repository.clean(), log: runtime.log, sbom,
     });
-    const updated = snapshot({ ...state, assets: records });
+    const updated = snapshot({
+      ...state, assets: records,
+      ...(sbom === undefined ? {} : { sbom: (await readSbom(join(store.directory, ASSET_DIRECTORY), sbomName(sbom))).sbom }),
+    });
     await store.save(updated);
     return Object.freeze({ ...input, state: updated });
   }
@@ -715,8 +722,14 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     } finally {
       if (build) await rm(build.temporary, { recursive: true, force: true });
     }
+    const { sbom } = runtime.config;
+    // Read after the archives, whose scripts can build it. With assets, it is already one of them.
+    if (sbom !== undefined && !state.assets) {
+      const { name, version, releaseCommit: commit } = state;
+      updated = snapshot({ ...updated, sbom: await retainSbom(sbom, { cwd: runtime.cwd, directory: store.directory, name, version, commit, log: runtime.log }) });
+    }
     const filenames = new Set(artifacts.map(({ filename }) => filename));
-    const collision = state.assets?.find(({ name }) => filenames.has(name));
+    const collision = [...state.assets ?? [], ...(updated.sbom ? [updated.sbom] : [])].find(({ name }) => filenames.has(name));
     if (collision) throw new Error(`Release asset ${collision.name} collides with a project archive.`);
     await repository.clean();
     await repository.current(state.initialCommit, state.version);
@@ -724,6 +737,8 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     await repository.bundle(join(store.directory, "release.bundle"), state.version);
     await writeFile(join(store.directory, "release-notes.md"), notes + "\n");
     await writeAttestationSubjects(store.directory, updated, runtime.env);
+    const retained = retainedSbomPath(updated);
+    if (retained) await runtime.provider.output?.("sbom", join(store.directory, ...retained.split("/")));
     return Object.freeze({ kind: "built", runtime, release, state: await runtime.report(updated, "built") });
   }
 }
@@ -743,10 +758,11 @@ export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> 
       runtime.log("[npr] prepublication upload not verified: NPR_ARTIFACT_ID is not set");
       return input;
     }
+    const sbom = retainedSbomPath(state);
     const required = [
       // Git bundles need not be byte-identical when rebuilt, so the archives, notes, and assets identify the release.
       ...releaseArtifacts(state).map(({ filename }) => filename), "release-notes.md", ATTESTATION_SUBJECTS,
-      ...(state.assets ?? []).map(({ name }) => `${ASSET_DIRECTORY}/${name}`),
+      ...new Set([...(state.assets ?? []).map(({ name }) => `${ASSET_DIRECTORY}/${name}`), ...(sbom ? [sbom] : [])]),
     ];
     const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
     const downloader = releaseDownloader(runtime.config, { cwd: runtime.cwd, run, env: runtime.env });
@@ -756,11 +772,11 @@ export class VerifyPreservedRelease implements Step<BuiltRelease, BuiltRelease> 
 }
 
 /**
- * Records the build provenance attestation that the Actions interfaces create with `actions/attest` between the
- * prepublication upload and publication, when `NPR_ATTESTATIONS` lists `build-provenance`: `NPR_ATTESTATION_ID` and
- * `NPR_ATTESTATION_URL` carry its outputs. Preparation in the same job keeps the checksums file that was attested, and
- * the retained files must still have its digests. Without an attestation ID it does nothing, unless `NPR_ATTESTATIONS`
- * lists `build-provenance`.
+ * Records the attestations that the Actions interfaces create with `actions/attest` between the prepublication upload
+ * and publication, for the kinds that `NPR_ATTESTATIONS` lists. `NPR_ATTESTATION_ID` and `NPR_ATTESTATION_URL` carry the
+ * outputs for `build-provenance`, and `NPR_SBOM_ATTESTATION_ID` and `NPR_SBOM_ATTESTATION_URL` those for `sbom`.
+ * Preparation in the same job keeps the checksums file that was attested, and the retained files must still have its
+ * digests. A listed kind without an attestation ID fails. Without any, it does nothing.
  */
 export class RecordAttestation implements Step<BuiltRelease, BuiltRelease> {
   readonly id = "attestation";
@@ -771,7 +787,9 @@ export class RecordAttestation implements Step<BuiltRelease, BuiltRelease> {
     if (!attestation) return input;
     const updated = snapshot({ ...state, attestation });
     await store.save(updated);
-    runtime.log(`[npr] attested ${subjectCount(attestation.subjects)} (${attestation.kind}): ${attestation.url ?? attestation.id}`);
+    for (const { kind, id, url } of recordedAttestations(attestation)) {
+      runtime.log(`[npr] attested ${subjectCount(attestation.subjects)} (${kind}): ${url ?? id}`);
+    }
     return Object.freeze({ ...input, state: updated });
   }
 }
@@ -827,13 +845,18 @@ export class CreateHostedRelease implements Step<PushedRelease, HostedRelease> {
   async run(input: PushedRelease): Promise<HostedRelease> {
     const { runtime, state } = input;
     const { store, host } = runtime.services;
-    if (host) await retainedAssets(store.directory, state);
-    const files = [
-      ...releaseArtifacts(state).map(({ filename }) => join(store.directory, filename)),
-      ...(state.assets ?? []).map(({ name }) => join(store.directory, ASSET_DIRECTORY, name)),
-    ];
-    for (const archive of host ? files : []) {
-      await host!.create(input.release, { archive, notes: join(store.directory, "release-notes.md") });
+    if (host) {
+      await retainedAssets(store.directory, state);
+      await retainedSbom(store.directory, state);
+    }
+    for (const { name, path: archive } of host ? attestedFiles(store.directory, state) : []) {
+      try {
+        await host!.create(input.release, { archive, notes: join(store.directory, "release-notes.md") });
+      } catch (error) {
+        if (name !== state.sbom?.name || !/checksum differs/u.test((error as Error).message)) throw error;
+        throw new Error(`The GitHub Release already has another ${name}, which is not replaced. Build the SBOM with a fixed ` +
+          "serial number or document namespace, and the time in SOURCE_DATE_EPOCH.", { cause: error });
+      }
     }
     return Object.freeze({ ...input, kind: "hosted", state: await runtime.report(state, "hosted") });
   }
@@ -1031,8 +1054,8 @@ export async function verifyRetained(
     const message = verification === "verified" ? "verified" : "release could not be verified";
     log(`[npr] ${message}: ${state.name}@${state.version}`);
     const { attestation } = state;
-    const attested = attestation
-      ? `\nAttested ${subjectCount(attestation.subjects)} (${attestation.kind}) before publication: ${attestation.url ?? `attestation ${attestation.id}`}.\n` : "";
+    const attested = attestation ? recordedAttestations(attestation).map(({ kind, id, url }) =>
+      `\nAttested ${subjectCount(attestation.subjects)} (${kind}) before publication: ${url ?? `attestation ${id}`}.\n`).join("") : "";
     await provider.summary((registry
       ? `\n## npm Release Verification\n\n${state.name}@${state.version}: ${message}.\n`
       : `\n## Release Verification\n\n${state.name}@${state.version}: ${message} without a package registry.\n`) + attested);

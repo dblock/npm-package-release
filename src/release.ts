@@ -134,9 +134,9 @@ export async function verify(options: VerifyOptions = {}): Promise<ReleaseState>
   const execute = scopedCommand(cwd, run, "UTC", "verify", env);
   const store = services.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, directory));
   const state = await store.read();
-  if (kinds.includes("build-provenance")) {
+  if (kinds.length) {
     await verifyAttestations({
-      directory: store.directory, state, repository, run: execute, log, env,
+      directory: store.directory, state, kinds, repository, run: execute, log, env,
       publisher: services.containerPublisher ?? new OciContainerPublisher(),
     });
   }

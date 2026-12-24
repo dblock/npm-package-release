@@ -118,10 +118,10 @@ test("images are attested by their registry digest before any push, and verified
   const check = (more = {}) => verify({ ...options, run, services, attestations: ["build-provenance"], ...more });
   assert.equal((await check({ log: (line) => log.push(line) })).verification, "verified");
   assert.deepEqual(run.files, lines.map(([sha256]) => sha256));
-  assert.ok(log.includes("[npr] verified attestations of 4 files and 1 image from npr-test/widget"));
+  assert.ok(log.includes("[npr] verified build-provenance attestations of 4 files and 1 image from npr-test/widget"));
   // A release made before images were attested has attestations of its files only.
   signed.delete(image);
-  await assert.rejects(check(), /^Error: ghcr\.io\/npr-test\/widget has no valid attestation from npr-test\/widget\.$/u);
+  await assert.rejects(check(), /^Error: ghcr\.io\/npr-test\/widget has no valid build-provenance attestation from npr-test\/widget\.$/u);
   signed.add(image);
   await assert.rejects(check({ services: { containerPublisher: { verify() {} } } }), /The container publisher cannot read images/u);
   // An image that cannot be read is not reported as verified.

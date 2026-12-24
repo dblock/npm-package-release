@@ -36,7 +36,8 @@ export type {
 export { DESTINATIONS, Channel } from "./channel.js";
 export type { Destination } from "./channel.js";
 export { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds } from "./attestation.js";
-export type { AttestationKind, AttestationSubject, ReleaseAttestation } from "./attestation.js";
+export type { ReleaseSbom } from "./sbom.js";
+export type { AttestationKind, AttestationReference, AttestationSubject, ReleaseAttestation } from "./attestation.js";
 export { ZipArchive } from "./zip.js";
 export type { ZipArchiveOptions, ZipEntry } from "./zip.js";
 export { GitHubAction, actionEntryPoints } from "./action.js";

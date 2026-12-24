@@ -71,7 +71,7 @@ test("publication records the attestation only for the files that were attested"
         /^Error: build-provenance attestations were requested, but the attest step produced no attestation ID\.$/u);
     }
     await assert.rejects(releaseAttestation(directory, state, { ...env, NPR_ATTESTATIONS: "true", NPR_ATTESTATION_ID: id }),
-      /^Error: Unknown attestation kind "true"; expected build-provenance\.$/u);
+      /^Error: Unknown attestation kind "true"; expected build-provenance, sbom\.$/u);
   }
   await assert.rejects(releaseAttestation(directory, state, env), /^Error: Retained attestation-subjects\.txt is missing\.$/u);
   await mkdir(join(directory, ATTESTATION_SUBJECTS));
@@ -166,7 +166,7 @@ test("verification accepts attestations signed by the repository or the reusable
   const directory = await retained(t);
   const patterns = [];
   const run = async (program, args) => { patterns.push(args[args.indexOf("--cert-identity-regex") + 1]); return ""; };
-  await verifyAttestations({ directory, state, repository: "owner/example.js", run, log() {} });
+  await verifyAttestations({ directory, kinds: ["build-provenance"], state, repository: "owner/example.js", run, log() {} });
   assert.deepEqual([...new Set(patterns)], [signer(String.raw`owner/example\.js`)]);
   // JavaScript has no leading (?i), which Go's regular expressions accept.
   const accepts = new RegExp(patterns[0].replace("(?i)", ""), "iu");
@@ -194,19 +194,19 @@ test("verification checks each released file with gh attestation verify when ask
     return "";
   };
   const recorded = { ...state, attestation: { id: "77", repository: "owner/example", subjects } };
-  await verifyAttestations({ directory, state: recorded, run, log: (line) => log.push(line) });
+  await verifyAttestations({ directory, kinds: ["build-provenance"], state: recorded, run, log: (line) => log.push(line) });
   assert.deepEqual(calls, attestedFiles(directory, state).map(({ path }) => ["gh", "attestation", "verify", path, "--repo", "owner/example", "--cert-identity-regex", signer("owner/example")]));
   assert.deepEqual(log, [
-    ...subjects.map(({ name, sha256: digest }) => `[npr] verified the attestation of ${name} at sha256:${digest}`),
-    "[npr] verified attestations of 4 files from owner/example",
+    ...subjects.map(({ name, sha256: digest }) => `[npr] verified the build-provenance attestation of ${name} at sha256:${digest}`),
+    "[npr] verified build-provenance attestations of 4 files from owner/example",
   ]);
-  await assert.rejects(verifyAttestations({ directory, state: recorded, repository: "other/example", run, log() {} }), (error) =>
-    error.message === "tool.bin has no valid attestation from other/example." && error.cause.message === "no attestation");
-  await assert.rejects(verifyAttestations({ directory, state, run, log() {} }),
+  await assert.rejects(verifyAttestations({ directory, kinds: ["build-provenance"], state: recorded, repository: "other/example", run, log() {} }), (error) =>
+    error.message === "tool.bin has no valid build-provenance attestation from other/example." && error.cause.message === "no attestation");
+  await assert.rejects(verifyAttestations({ directory, kinds: ["build-provenance"], state, run, log() {} }),
     /^Error: Name the repository whose attestations to verify with --repo OWNER\/REPO\.$/u);
-  await assert.rejects(verifyAttestations({ directory, state, repository: "owner/example --deny", run, log() {} }),
+  await assert.rejects(verifyAttestations({ directory, kinds: ["build-provenance"], state, repository: "owner/example --deny", run, log() {} }),
     /^Error: Attestations need a GitHub OWNER\/REPO repository\.$/u);
-  await assert.rejects(verifyAttestations({ directory, state: { ...state, artifacts: [], assets: undefined }, repository: "o/r", run, log() {} }),
+  await assert.rejects(verifyAttestations({ directory, kinds: ["build-provenance"], state: { ...state, artifacts: [], assets: undefined }, repository: "o/r", run, log() {} }),
     /^Error: The release has no files to attest\.$/u);
 });
 
@@ -219,7 +219,7 @@ test("verification requires exactly the files and images that were attested", as
   const attestation = { id: "77", repository: "owner/example", subjects: [...subjects, { name: "ghcr.io/owner/example", sha256: sha256(index) }] };
   const recorded = { ...state, containers: [image], attestation };
   const check = (changes, bytes = index) =>
-    verifyAttestations({ directory, state: { ...recorded, ...changes }, run, log() {}, publisher: { index: async () => bytes } });
+    verifyAttestations({ directory, kinds: ["build-provenance"], state: { ...recorded, ...changes }, run, log() {}, publisher: { index: async () => bytes } });
   await check();
   assert.equal(calls.length, 5);
   calls.length = 0;
@@ -245,7 +245,7 @@ test("npr verify checks attestations before the release and leaves them alone by
   const run = async (program, args) => { calls.push([program, ...args]); throw new Error("not attested"); };
   // An attestation failure stops verification before any registry or Git check.
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["build-provenance"], repository: "owner/example" }),
-    /^Error: example-0\.2\.0\.tgz has no valid attestation from owner\/example\.$/u);
+    /^Error: example-0\.2\.0\.tgz has no valid build-provenance attestation from owner\/example\.$/u);
   assert.deepEqual(calls, [["gh", "attestation", "verify", join(directory, "example-0.2.0.tgz"), "--repo", "owner/example", "--cert-identity-regex", signer("owner/example")]]);
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["build-provenance"] }), /--repo OWNER\/REPO/u);
   await assert.rejects(verify({ services: { store }, run, log() {}, repository: "owner/example" }), /^Error: repository applies to attestations\.$/u);
@@ -261,11 +261,12 @@ test("npr verify checks attestations before the release and leaves them alone by
 });
 
 test("attestation kinds are a list of known kinds without duplicates", () => {
-  assert.deepEqual(ATTESTATION_KINDS, ["build-provenance"]);
+  assert.deepEqual(ATTESTATION_KINDS, ["build-provenance", "sbom"]);
+  assert.deepEqual(attestationKinds("sbom, build-provenance sbom"), ["sbom", "build-provenance"]);
   for (const value of [undefined, "", " , ", []]) assert.deepEqual(attestationKinds(value), []);
   assert.deepEqual(attestationKinds("build-provenance,\nbuild-provenance"), ["build-provenance"]);
   assert.deepEqual(attestationKinds(["build-provenance"]), ["build-provenance"]);
   assert.ok(Object.isFrozen(attestationKinds("build-provenance")));
   assert.throws(() => attestationKinds(true), /^Error: Attestations must be a list of kinds, such as build-provenance\.$/u);
-  assert.throws(() => attestationKinds("Build-Provenance"), /^Error: Unknown attestation kind "Build-Provenance"; expected build-provenance\.$/u);
+  assert.throws(() => attestationKinds("Build-Provenance"), /^Error: Unknown attestation kind "Build-Provenance"; expected build-provenance, sbom\.$/u);
 });

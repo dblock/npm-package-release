@@ -1,18 +1,14 @@
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, win32 } from "node:path";
 import { Minimatch } from "minimatch";
 import { releaseVersion } from "./command.js";
+import { assetName, regularFile, sha256 } from "./files.js";
+import type { ReleaseAssetFile } from "./files.js";
+import { readSbom, sbomName } from "./sbom.js";
 import type { Command, ReleaseIdentity } from "./contracts.js";
 
-/** A file attached to the GitHub Release next to the project archives, as retained and recorded in the inventory. */
-export interface ReleaseAssetFile {
-  readonly name: string;
-  readonly size: number;
-  readonly sha256: string;
-}
+export type { ReleaseAssetFile } from "./files.js";
 
 /** The inventory attached with the release assets: the release identity and every asset but itself. */
 export interface ReleaseAssetInventory extends ReleaseIdentity {
@@ -97,34 +93,6 @@ export function inventoryName(identity: ReleaseIdentity): string {
   return `${identity.name.replace(/^@/u, "").replace("/", "-")}-${identity.version}.assets.json`;
 }
 
-function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-/** Read a regular file through one handle that never follows a symbolic link, so that a swapped path cannot change what is read. */
-async function regularFile(path: string, name: string): Promise<Buffer> {
-  let handle;
-  try { handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new Error(`Release asset ${name} must be a regular file.`);
-    throw error;
-  }
-  try {
-    if (!(await handle.stat()).isFile() || (await lstat(path)).isSymbolicLink()) throw new Error(`Release asset ${name} must be a regular file.`);
-    return await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-}
-
-/** Whether GitHub keeps an asset name as given: it renames names with other characters or a leading or trailing period. */
-function assetName(name: unknown): string {
-  if (typeof name !== "string" || !/^[A-Za-z0-9_+-](?:[A-Za-z0-9._+-]*[A-Za-z0-9_+-])?$/u.test(name)) {
-    throw new Error(`Release asset name ${JSON.stringify(name)} must use letters, digits, ".", "_", "+", and "-", ` +
-      "without a leading or trailing period, which GitHub would rename.");
-  }
-  return name;
-}
-
 /** The leading directory of a glob that holds every file it can match. */
 function staticBase(pattern: string): string {
   const parts = pattern.split("/");
@@ -198,14 +166,16 @@ export interface AssetContext extends ReleaseIdentity {
   /** The artifacts directory, which holds the retained assets in `assets/`. */
   readonly directory: string;
   readonly commit: string;
+  /** The repository-relative path of the SBOM, which is an asset even when no glob selects it. */
+  readonly sbom?: string;
   /** Checks that commands left no source changes. */
   readonly clean: () => Promise<void>;
   readonly log: (message: string) => void;
 }
 
-async function readInventory(path: string): Promise<{ readonly bytes: Buffer; readonly inventory: ReleaseAssetInventory }> {
-  const bytes = await regularFile(path, "inventory");
-  const inventory: unknown = JSON.parse(bytes.toString("utf8"));
+async function readInventory(path: string): Promise<{ readonly bytes: Uint8Array; readonly inventory: ReleaseAssetInventory }> {
+  const bytes = await regularFile(path, "Release asset inventory");
+  const inventory: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
   if (!inventory || typeof inventory !== "object" || Array.isArray(inventory) ||
     typeof (inventory as ReleaseAssetInventory).name !== "string" || typeof (inventory as ReleaseAssetInventory).version !== "string" ||
     typeof (inventory as ReleaseAssetInventory).commit !== "string" || !Array.isArray((inventory as ReleaseAssetInventory).files)) {
@@ -241,7 +211,7 @@ export async function retainedAssets(directory: string, state: ReleaseIdentity &
   }
   for (const asset of assets) {
     const name = assetName(asset?.name);
-    const bytes = await regularFile(join(root, name), name);
+    const bytes = await regularFile(join(root, name), `Release asset ${name}`);
     if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256) throw new Error(`Retained release asset ${name} changed.`);
   }
   const { inventory } = await readInventory(join(root, inventoryFile));
@@ -270,7 +240,7 @@ export async function buildAssets(assets: ReleaseAssets, context: AssetContext):
       await run(program, args.map((arg) => expand(arg, values)), { cwd, env });
       await context.clean();
     }
-    records = await retain(cwd, assets.files, directory, root, inventoryFile, { name, version, commit });
+    records = await retain(cwd, assets.files, directory, root, inventoryFile, { name, version, commit }, context.sbom);
   }
   const [program, ...args] = assets.artifactCheckCommand;
   await run(program, args.map((arg) => expand(arg, values)), { cwd, env: { ...env, NPR_ASSET_DIRECTORY: root } });
@@ -294,6 +264,9 @@ async function reusableAssets(root: string, inventoryFile: string, context: Asse
   if (retained.inventory.commit !== context.commit) {
     throw new Error(`Retained release assets in ${root} were built from another release commit; remove the directory to build them again.`);
   }
+  if (context.sbom !== undefined && !retained.inventory.files.some(({ name }) => name === sbomName(context.sbom!))) {
+    throw new Error(`Retained release assets in ${root} have no SBOM ${sbomName(context.sbom)}; remove the directory to build them again.`);
+  }
   const records = Object.freeze([
     ...retained.inventory.files.map((file) => Object.freeze({ ...file })),
     Object.freeze({ name: inventoryFile, size: retained.bytes.length, sha256: sha256(retained.bytes) }),
@@ -303,8 +276,9 @@ async function reusableAssets(root: string, inventoryFile: string, context: Asse
 }
 
 async function retain(cwd: string, patterns: readonly string[], directory: string, root: string, inventoryFile: string,
-  identity: ReleaseIdentity & { readonly commit: string }): Promise<readonly ReleaseAssetFile[]> {
+  identity: ReleaseIdentity & { readonly commit: string }, sbom?: string): Promise<readonly ReleaseAssetFile[]> {
   const selected = await selectAssets(cwd, patterns, directory);
+  if (sbom !== undefined && !selected.includes(sbom)) selected.push(sbom);
   const names = new Map<string, string>();
   for (const path of selected) {
     const name = assetName(path.split("/").at(-1));
@@ -318,7 +292,7 @@ async function retain(cwd: string, patterns: readonly string[], directory: strin
     for (const path of selected) {
       const name = path.split("/").at(-1)!;
       const source = join(cwd, ...path.split("/"));
-      const bytes = await regularFile(source, path);
+      const bytes = path === sbom ? (await readSbom(cwd, path)).bytes : await regularFile(source, `Release asset ${path}`);
       await writeFile(join(staging, name), bytes, { flag: "wx" });
       files.push(Object.freeze({ name, size: bytes.length, sha256: sha256(bytes) }));
     }
