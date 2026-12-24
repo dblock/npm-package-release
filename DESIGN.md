@@ -66,7 +66,7 @@ A release has at most one [SBOM](docs/usage.md#sbom), which npr generates or the
 
 - Actions prepares a release twice, and an SBOM generator can write a new serial number each time. So the first copy is retained for its release commit, in `sbom/` or among the release assets, and publication reuses it.
 - The `sbom` kind runs `actions/attest` a second time, with the same subjects and the SBOM as the predicate. The action signs build provenance when its `sbom-path` is empty. So preparation returns the path as a step output, the step runs only with a path, and publication fails without an attestation ID for each requested kind.
-- `npr verify` asks `gh` for the predicate type recorded for the SBOM in `release.json`, and does not compare the contents.
+- `npr verify` asks `gh` for the attestations with the predicate type recorded for the SBOM in `release.json`. One of them must hold the retained SBOM. The others can come from an attempt that failed and ran again. npr compares JSON values and not bytes, because signing rewrites the JSON.
 
 ### Generated SBOM
 

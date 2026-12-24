@@ -8,7 +8,9 @@ import test from "node:test";
 import {
   attestationSubjects, attestedFiles, releaseAttestation, subjectCount, verifyAttestations, writeAttestationSubjects,
 } from "../dist/attestation.js";
+import { command } from "../dist/command.js";
 import { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds, DirectoryReleaseStore, RecordAttestation, ReleaseWorkflow, release, verify } from "../dist/index.js";
+import { scopedCommand } from "../dist/steps.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
@@ -235,6 +237,116 @@ test("verification requires exactly the files and images that were attested", as
     /^Error: ghcr\.io\/owner\/example has the digest sha256:b{64}, but sha256:[0-9a-f]{64} was attested\.$/u);
   assert.deepEqual(calls, []);
   await assert.rejects(check({}, "other"), /^Error: The container publisher returned another image for ghcr\.io\/owner\/example than sha256:/u);
+});
+
+const BOM = "https://cyclonedx.org/bom";
+const document = `{ "bomFormat": "CycloneDX", "specVersion": "1.6", "serialNumber": "urn:uuid:1", "score": 10.0, "zero": -0, "huge": 1e400,
+  "long": 0.76762634487247094, "components": [{ "name": "a", "version": "1" }, { "name": "b", "scope": null }] }`;
+// As signing writes it: other spaces, key order and numbers.
+const signed = '{"components":[{"version":"1","name":"a"},{"scope":null,"name":"b"}],"long":0.767626344872471,"huge":null,"zero":0,"score":10,' +
+  '"serialNumber":"urn:uuid:1","specVersion":"1.6","bomFormat":"CycloneDX"}';
+const another = signed.replace("urn:uuid:1", "urn:uuid:2");
+/** What `gh attestation verify --format json` prints for attestations with these predicates. */
+const printed = (...predicates) => `[${predicates.map((predicate) => `{"attestation":{},"verificationResult":{"statement":{"predicate":${predicate}}}}`).join()}]`;
+
+/** A release with an SBOM and an image, and `gh` as a program that prints a file for each path. */
+async function signedRelease(t) {
+  const directory = await retained(t);
+  await mkdir(join(directory, "sbom"));
+  await writeFile(join(directory, "sbom", "widget.cdx.json"), document);
+  const index = "index";
+  const released = {
+    ...state, containers: [{ registry: "ghcr.io", repository: "owner/example", digest: `sha256:${sha256(index)}` }],
+    sbom: { name: "widget.cdx.json", size: document.length, sha256: sha256(document), predicateType: BOM },
+  };
+  const calls = [];
+  const check = (outputs = {}, kinds = ["sbom"]) => verifyAttestations({
+    directory, kinds, state: released, repository: "owner/example", log() {}, publisher: { index: async () => index },
+    run: async (program, args) => {
+      calls.push([program, ...args]);
+      const name = args[2].split(/[\\/]/u).at(-1);
+      return args.includes("--format") ? outputs[name] ?? printed(signed) : "Loaded digest";
+    },
+  });
+  return { directory, released, calls, check };
+}
+
+test("verification requires that the SBOM signed for each file and image is the one of the release", async (t) => {
+  const { check, calls } = await signedRelease(t);
+  await check();
+  assert.equal(calls.length, 6);
+  for (const call of calls) {
+    assert.deepEqual(call.slice(4), ["--repo", "owner/example", "--cert-identity-regex", signer("owner/example"), "--predicate-type", BOM, "--format", "json", "--limit", "1000"]);
+  }
+  await check({ "tool.bin": printed(another, signed), "index.json": printed(signed, another) }, ["build-provenance", "sbom"]);
+  const names = { "example-0.2.0.tgz": "example-0.2.0.tgz", "tool.bin": "tool.bin", "widget.cdx.json": "widget.cdx.json", "index.json": "ghcr.io/owner/example" };
+  for (const [path, name] of Object.entries(names)) {
+    await assert.rejects(check({ [path]: printed(another) }), { message: `No SBOM signed for ${name} matches widget.cdx.json, the SBOM of this release.` });
+  }
+  for (const output of [
+    printed(), printed(another, another), printed("null"), "[{}]", "[null]", '[{"verificationResult":{}}]',
+    ...[
+      ['"score":10', '"score":9'], ['"score":10', '"score":"10"'], ['"score":10,', ""], ['"score":10', '"score":10,"more":1'], ['"score"', '"scores"'],
+      ['"scope":null,', ""], ['{"version":"1","name":"a"},', ""], ["0.767626344872471", "0.767626344872472"],
+      ['{"version":"1","name":"a"},{"scope":null,"name":"b"}', '{"scope":null,"name":"b"},{"version":"1","name":"a"}'],
+    ].map(([from, to]) => {
+      assert.ok(signed.includes(from));
+      return printed(signed.replace(from, to));
+    }),
+  ]) await assert.rejects(check({ "example-0.2.0.tgz": output }), /^Error: No SBOM signed for example-0\.2\.0\.tgz matches widget\.cdx\.json, the SBOM of this release\.$/u, output);
+  for (const output of ["", "Loaded digest", printed(signed).slice(0, -1), "{}", "null"]) {
+    await assert.rejects(check({ "example-0.2.0.tgz": output }), /^Error: Cannot read the sbom attestations of example-0\.2\.0\.tgz that gh printed\.$/u, output);
+  }
+});
+
+test("verification needs the SBOM of the release to compare the signed ones with", async (t) => {
+  const { directory, released, calls, check } = await signedRelease(t);
+  const path = join(directory, "sbom", "widget.cdx.json");
+  for (const content of ["", "{", "[]", "null"]) {
+    await writeFile(path, content);
+    await assert.rejects(check({}), /^Error: The SBOM sbom\/widget\.cdx\.json must be SPDX 2 JSON, or CycloneDX JSON/u);
+  }
+  await writeFile(path, another);
+  await assert.rejects(check({}), { message: "The retained SBOM widget.cdx.json changed." });
+  await rm(path);
+  await assert.rejects(check({}), { message: "The retained SBOM widget.cdx.json is missing." });
+  const { sbom, ...without } = released;
+  assert.ok(sbom);
+  await assert.rejects(verifyAttestations({ directory, kinds: ["sbom"], state: without, repository: "owner/example", run: async () => printed(signed), log() {} }),
+    { message: "The release has no SBOM, so it has no sbom attestations." });
+  assert.deepEqual(calls, []);
+});
+
+test("verification reads the JSON of gh when the environment forces colors", async (t) => {
+  const { directory, released } = await signedRelease(t);
+  const forced = { CLICOLOR_FORCE: "1", GH_FORCE_TTY: "1" };
+  for (const [name, value] of Object.entries(forced)) {
+    const before = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
+  // A program that colors its JSON as gh does.
+  const gh = `const color = process.env.CLICOLOR_FORCE || process.env.GH_FORCE_TTY ? "\\x1b[1;37m" : "";
+    process.stdout.write(color + ${JSON.stringify(printed(signed))});`;
+  const run = scopedCommand(directory, (_program, _args, options) => command(process.execPath, ["-e", gh], options), "UTC", "verify", forced);
+  assert.ok((await run("gh", [])).startsWith("\x1b"));
+  await verifyAttestations({ directory, kinds: ["sbom"], state: released, repository: "owner/example", run, log() {}, publisher: { index: async () => "index" } });
+});
+
+test("verification says when gh prints too much", async (t) => {
+  const { directory, released } = await signedRelease(t);
+  await assert.rejects(verifyAttestations({
+    directory, kinds: ["sbom"], state: released, repository: "owner/example", log() {},
+    run: (_program, _args, options) => command(process.execPath, ["-e", "process.stdout.write('a'.repeat(100))"], { ...options, maxBuffer: 10 }),
+  }), { message: "gh printed more about the sbom attestations of example-0.2.0.tgz than npr can read." });
+});
+
+test("a command can print several large attestations", async () => {
+  const output = await command(process.execPath, ["-e", "process.stdout.write('a'.repeat(40 * 1024 * 1024))"]);
+  assert.equal(output.length, 40 * 1024 * 1024);
 });
 
 test("npr verify checks attestations before the release and leaves them alone by default", async (t) => {

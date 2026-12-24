@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ASSET_DIRECTORY } from "./assets.js";
-import { retainedSbomPath } from "./sbom.js";
+import { retainedSbom, retainedSbomPath } from "./sbom.js";
 import type { ContainerPublisher } from "./container.js";
 import { releaseArtifacts } from "./services.js";
 import type { Command, Environment, Log, ReleaseState } from "./contracts.js";
@@ -218,8 +219,20 @@ function sameSubjects(subjects: readonly AttestationSubject[], attested: readonl
 }
 
 /**
+ * Whether one of the attestations that `gh attestation verify --format json` accepted holds the SBOM. One is enough,
+ * because an attempt that failed and ran again can leave another SBOM signed for the same file.
+ */
+function attestsSbom(output: string, sbom: unknown): boolean {
+  const attestations: unknown = JSON.parse(output);
+  if (!Array.isArray(attestations)) throw new Error("Expected a list of attestations.");
+  return attestations.some((attestation: { readonly verificationResult?: { readonly statement?: { readonly predicate?: unknown } } } | null) =>
+    isDeepStrictEqual(attestation?.verificationResult?.statement?.predicate, sbom));
+}
+
+/**
  * Check every file and image the release publishes with `gh attestation verify`, which fails unless GitHub holds a valid
  * attestation of each of `kinds` for its digest, of a release that ran in the repository, from an accepted signer.
+ * One `sbom` attestation of each must hold the retained SBOM, compared by its JSON values because signing rewrites it.
  * With an attestation in `release.json`, they must be exactly the files and images that it records.
  * The version tag in the registry must hold the recorded image. `gh` gets the index of the image as a file, so it needs
  * no registry login.
@@ -232,6 +245,7 @@ export async function verifyAttestations({ directory, state, kinds, repository, 
   const repo = repository?.trim() || state.attestation?.repository;
   if (!repo) throw new Error("Name the repository whose attestations to verify with --repo OWNER/REPO.");
   if (!/^[\w.-]+\/[\w.-]+$/u.test(repo)) throw new Error("Attestations need a GitHub OWNER/REPO repository.");
+  const sbom = kinds.includes("sbom") ? await retainedSbom(directory, state) : undefined;
   const files = attestedFiles(directory, state);
   const subjects = await attestationSubjects(directory, state);
   if (state.attestation?.subjects) sameSubjects(subjects, state.attestation.subjects);
@@ -239,13 +253,27 @@ export async function verifyAttestations({ directory, state, kinds, repository, 
   if (kinds.includes("sbom") && !state.sbom) throw new Error("The release has no SBOM, so it has no sbom attestations.");
   const check = async (name: string, path: string) => {
     for (const kind of kinds) {
+      let output: string;
       try {
-        await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo),
-          // Without a predicate type, gh accepts only build provenance.
-          ...(kind === "sbom" ? ["--predicate-type", state.sbom!.predicateType] : [])]);
+        output = await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo),
+          // Without a predicate type, gh accepts only build provenance. Without a limit, it reads 30 attestations.
+          ...(kind === "sbom" ? ["--predicate-type", state.sbom!.predicateType, "--format", "json", "--limit", "1000"] : [])],
+        // Either variable makes gh print colors in the JSON, also with NO_COLOR.
+        { env: { CLICOLOR_FORCE: "", GH_FORCE_TTY: "" } });
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          throw new Error(`gh printed more about the ${kind} attestations of ${name} than npr can read.`, { cause: error });
+        }
         throw new Error(`${name} has no valid ${kind} attestation from ${repo}.`, { cause: error });
       }
+      if (kind !== "sbom") continue;
+      let matches: boolean;
+      try {
+        matches = attestsSbom(output, sbom);
+      } catch (error) {
+        throw new Error(`Cannot read the sbom attestations of ${name} that gh printed.`, { cause: error });
+      }
+      if (!matches) throw new Error(`No SBOM signed for ${name} matches ${state.sbom!.name}, the SBOM of this release.`);
     }
     log(`[npr] verified the ${kinds.join(" and ")} attestation${kinds.length === 1 ? "" : "s"} of ${name} at sha256:${digests.get(name)}`);
   };

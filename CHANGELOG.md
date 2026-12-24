@@ -7,6 +7,7 @@
 - [#122](https://github.com/dblock/npm-package-release/pull/122): `attestations: build-provenance` also attests the container images of a release, by the digest they have in the registry and before they are pushed, and `npr verify --attestations build-provenance` checks them. The reusable workflow no longer stops during preparation when `attestations` is set - [@dblock](https://github.com/dblock).
 - [#123](https://github.com/dblock/npm-package-release/pull/123): Publish the SBOM that your project builds with `sbom: "build/release.spdx.json"`, sign it for every published file and container image with `attestations: sbom`, and check it with `npr verify --attestations sbom` - [@dblock](https://github.com/dblock).
 - [#125](https://github.com/dblock/npm-package-release/pull/125): Generate the SBOM of the released npm packages with `sbom: { generate: "cyclonedx" }`, which runs `npm sbom` and takes the versions from the lockfile - [@dblock](https://github.com/dblock).
+- [#126](https://github.com/dblock/npm-package-release/pull/126): Check with `npr verify --attestations sbom` that the SBOM signed for each file and container image is the one of the release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

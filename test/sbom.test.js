@@ -116,7 +116,10 @@ for (const kinds of [["sbom"], ["build-provenance", "sbom"]]) {
       if (program !== "gh" || args[0] !== "attestation") return project.run(program, args, more);
       calls.push([args[2].split("/").at(-1), args.includes("--predicate-type") ? args[args.indexOf("--predicate-type") + 1] : "provenance"]);
       if (args[2].endsWith(".tgz") && args.includes(SPDX) && hosted.unsigned) throw new Error("no attestation");
-      return "";
+      if (!args.includes(SPDX)) return "";
+      assert.deepEqual(args.slice(-4), ["--format", "json", "--limit", "1000"]);
+      const predicate = { ...JSON.parse(bytes), ...(args[2].endsWith(".tgz") ? hosted.other : {}) };
+      return JSON.stringify([{ verificationResult: { statement: { predicate } } }]);
     };
     const verified = [];
     const check = () => verify(options({}, { run, services: project.services, attestations: kinds, log: (line) => verified.push(line) }));
@@ -129,6 +132,9 @@ for (const kinds of [["sbom"], ["build-provenance", "sbom"]]) {
     hosted.unsigned = true;
     await assert.rejects(check(), { message: "npr-test-widget-1.2.0.tgz has no valid sbom attestation from npr-test/widget." });
     hosted.unsigned = false;
+    hosted.other = { documentNamespace: "another" };
+    await assert.rejects(check(), { message: `No SBOM signed for npr-test-widget-1.2.0.tgz matches ${NAME}, the SBOM of this release.` });
+    hosted.other = {};
     // A release.json that lost its SBOM does not pass as a release without one.
     const record = await retained("release.json");
     const { sbom: lost, ...rest } = JSON.parse(record);
@@ -139,6 +145,10 @@ for (const kinds of [["sbom"], ["build-provenance", "sbom"]]) {
     // Another valid SBOM is not the retained one.
     await writeFile(join(project.artifactDirectory, "sbom", NAME), JSON.stringify({ ...JSON.parse(bytes), documentNamespace: "another" }));
     await assert.rejects(verify(options({}, { services: project.services })), { message: `The retained SBOM ${NAME} changed.` });
+    // Nor is it compared with the signed ones.
+    calls.length = 0;
+    await assert.rejects(check(), { message: `The retained SBOM ${NAME} changed.` });
+    assert.deepEqual(calls, []);
   });
 }
 
