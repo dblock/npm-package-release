@@ -89,15 +89,23 @@ export function retainedSbomPath(state: { readonly sbom?: ReleaseSbom; readonly 
   return sbom && `${assets?.some(({ name }) => name === sbom.name) ? "assets" : SBOM_DIRECTORY}/${sbom.name}`;
 }
 
-/** Check the retained SBOM against its record in the release state. */
-export async function retainedSbom(directory: string, state: Parameters<typeof retainedSbomPath>[0]): Promise<void> {
+/**
+ * Check the retained SBOM against its record in the release state. Returns the document as signing writes it, if the
+ * release has one.
+ */
+export async function retainedSbom(directory: string, state: Parameters<typeof retainedSbomPath>[0]): Promise<unknown> {
   const path = retainedSbomPath(state);
-  if (!path) return;
+  if (!path) return undefined;
   assetName(state.sbom!.name);
-  const { sbom } = await readSbom(directory, path);
+  const { bytes, sbom } = await readSbom(directory, path).catch((error: Error) => {
+    if ((error.cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
+    throw new Error(`The retained SBOM ${state.sbom!.name} is missing.`, { cause: error });
+  });
   if (sbom.sha256 !== state.sbom!.sha256 || sbom.predicateType !== state.sbom!.predicateType) {
     throw new Error(`The retained SBOM ${sbom.name} changed.`);
   }
+  // JSON.stringify writes `-0` as `0`, and a number that is too large, such as `1e400`, as `null`.
+  return JSON.parse(JSON.stringify(JSON.parse(Buffer.from(bytes).toString("utf8"))));
 }
 
 /**

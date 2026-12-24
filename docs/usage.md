@@ -1117,9 +1117,9 @@ Leave out `--signer-workflow` if your own workflow runs the composite action, be
 
 If any attestation that you asked for fails, nothing is published.
 
-To check a release later, run `npr verify --attestations "build-provenance sbom"` with the downloaded artifacts. It checks the kinds you name. It does not compare the contents of the attestation with the SBOM.
+To check a release later, run `npr verify --attestations "build-provenance sbom"` with the downloaded artifacts. It checks the kinds you name. For `sbom`, it also checks that the SBOM signed for each file and image has the same contents as the one in the artifacts.
 
-To check one file with `gh`, name the type of the SBOM, because `gh` looks for build provenance by default. The type is `https://spdx.dev/Document/v2.3` for SPDX 2.3 and `https://cyclonedx.org/bom` for CycloneDX:
+`gh` alone does not compare the contents. To check one file with it, name the type of the SBOM, because `gh` looks for build provenance by default. The type is `https://spdx.dev/Document/v2.3` for SPDX 2.3 and `https://cyclonedx.org/bom` for CycloneDX:
 
 ```sh
 gh attestation verify example-1.0.0.tgz --repo owner/example --predicate-type https://spdx.dev/Document/v2.3 \

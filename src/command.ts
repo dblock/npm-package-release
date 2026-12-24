@@ -39,7 +39,8 @@ export async function command(program: string, args: string[], options: CommandO
   args = resolved.args;
   const { stdout } = await execute(program, args, {
     encoding: output ? null : "utf8",
-    maxBuffer: (output ? 32 : 10) * 1024 * 1024,
+    // gh prints several SBOMs of up to 16 MiB each, both as text and in Base64.
+    maxBuffer: 256 * 1024 * 1024,
     timeout: 120_000,
     ...executionOptions,
     env,
