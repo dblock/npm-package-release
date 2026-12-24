@@ -335,7 +335,8 @@ if (args[0] === "attestation") {
       `${executable} verify --artifact-directory "$NPR_ARTIFACTS" --attestations build-provenance`,
     ], { cwd: fixture.cwd, env });
     assert.deepEqual((await readFile(attestationRequests, "utf8")).trim().split("\n").map((line) => JSON.parse(line)), [
-      ["attestation", "verify", join(artifacts, prepared.artifacts[0].filename), "--repo", "npr-test/example"],
+      ["attestation", "verify", join(artifacts, prepared.artifacts[0].filename), "--repo", "npr-test/example",
+        "--cert-identity-regex", String.raw`(?i)^https://github\.com/(npr-test/example/|dblock/npm-package-release/\.github/workflows/release\.yml@(refs/.*|[0-9a-f]+)$)`],
     ]);
   }
 }

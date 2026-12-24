@@ -129,6 +129,31 @@ test("the attestation step saves the attestation in the release state and logs i
   assert.deepEqual(log, ["[npr] attested 4 files (build-provenance): 77"]);
 });
 
+const signer = (repository) =>
+  String.raw`(?i)^https://github\.com/(${repository}/|dblock/npm-package-release/\.github/workflows/release\.yml@(refs/.*|[0-9a-f]+)$)`;
+
+test("verification accepts attestations signed by the repository or the reusable workflow only", async (t) => {
+  const directory = await retained(t);
+  const patterns = [];
+  const run = async (program, args) => { patterns.push(args[args.indexOf("--cert-identity-regex") + 1]); return ""; };
+  await verifyAttestations({ directory, state, repository: "owner/example.js", run, log() {} });
+  assert.deepEqual([...new Set(patterns)], [signer(String.raw`owner/example\.js`)]);
+  // JavaScript has no leading (?i), which Go's regular expressions accept.
+  const accepts = new RegExp(patterns[0].replace("(?i)", ""), "iu");
+  const reusable = "https://github.com/dblock/npm-package-release/.github/workflows/release.yml";
+  assert.match("https://github.com/Owner/example.js/.github/workflows/publish.yml@refs/heads/main", accepts);
+  assert.match(`${reusable}@refs/tags/v0.8.1`, accepts);
+  assert.match(`${reusable}@${"0a".repeat(20)}`, accepts);
+  for (const other of [
+    "https://github.com/owner/example-js/.github/workflows/publish.yml@refs/heads/main",
+    "https://github.com/owner/example.js-fork/.github/workflows/publish.yml@refs/heads/main",
+    "https://github.com/dblock/npm-package-release/.github/workflows/test.yml@refs/heads/master",
+    `${reusable}.other.yml@refs/heads/master`,
+    `${reusable}@other.yml@refs/heads/master`,
+    `https://example.com/${reusable}@refs/heads/master`,
+  ]) assert.doesNotMatch(other, accepts);
+});
+
 test("verification checks each released file with gh attestation verify when asked", async (t) => {
   const directory = await retained(t);
   const calls = [];
@@ -140,7 +165,7 @@ test("verification checks each released file with gh attestation verify when ask
   };
   const recorded = { ...state, attestation: { id: "77", repository: "owner/example", subjects } };
   await verifyAttestations({ directory, state: recorded, run, log: (line) => log.push(line) });
-  assert.deepEqual(calls, attestedFiles(directory, state).map(({ path }) => ["gh", "attestation", "verify", path, "--repo", "owner/example"]));
+  assert.deepEqual(calls, attestedFiles(directory, state).map(({ path }) => ["gh", "attestation", "verify", path, "--repo", "owner/example", "--cert-identity-regex", signer("owner/example")]));
   assert.deepEqual(log, ["[npr] verified attestations of 4 files from owner/example"]);
   await assert.rejects(verifyAttestations({ directory, state: recorded, repository: "other/example", run, log() {} }), (error) =>
     error.message === "tool.bin has no valid attestation from other/example." && error.cause.message === "no attestation");
@@ -161,7 +186,7 @@ test("npr verify checks attestations before the release and leaves them alone by
   // An attestation failure stops verification before any registry or Git check.
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["build-provenance"], repository: "owner/example" }),
     /^Error: example-0\.2\.0\.tgz has no valid attestation from owner\/example\.$/u);
-  assert.deepEqual(calls, [["gh", "attestation", "verify", join(directory, "example-0.2.0.tgz"), "--repo", "owner/example"]]);
+  assert.deepEqual(calls, [["gh", "attestation", "verify", join(directory, "example-0.2.0.tgz"), "--repo", "owner/example", "--cert-identity-regex", signer("owner/example")]]);
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["build-provenance"] }), /--repo OWNER\/REPO/u);
   await assert.rejects(verify({ services: { store }, run, log() {}, repository: "owner/example" }), /^Error: repository applies to attestations\.$/u);
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["provenance"] }), /^Error: Unknown attestation kind "provenance"/u);
@@ -169,7 +194,7 @@ test("npr verify checks attestations before the release and leaves them alone by
   await store.save({ ...state, attestation: { id: "77", repository: "recorded/example", subjects } });
   calls.length = 0;
   await assert.rejects(verify({ services: { store }, run, log() {}, attestations: ["build-provenance"] }), /from recorded\/example\./u);
-  assert.deepEqual(calls[0].slice(-2), ["--repo", "recorded/example"]);
+  assert.deepEqual(calls[0].slice(-4), ["--repo", "recorded/example", "--cert-identity-regex", signer("recorded/example")]);
   calls.length = 0;
   await assert.rejects(verify({ services: { store }, run, log() {} }));
   assert.equal(calls.some(([program, subcommand]) => program === "gh" && subcommand === "attestation"), false);

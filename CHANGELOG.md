@@ -3,6 +3,7 @@
 ## 0.8.1 (Next)
 
 - [#120](https://github.com/dblock/npm-package-release/pull/120): Verification waits up to 10 minutes for npm to list the new version, instead of 1 minute - [@dblock](https://github.com/dblock).
+- [#121](https://github.com/dblock/npm-package-release/pull/121): `npr verify --attestations build-provenance` accepts attestations signed by the reusable workflow. It accepted only those signed by a workflow in your own repository - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

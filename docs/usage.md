@@ -1025,13 +1025,19 @@ The job gets the permissions your caller grants, so always declare them. Without
 
 [`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets and the asset inventory. Release notes and Git bundles are not attested. A failed attestation, or files that differ from the attested ones, stop the release before anything is published. The files and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
 
-To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify FILE --repo OWNER/REPO` for each attested file, with the repository from `release.json` or `--repo`:
+To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify` for each attested file, with the repository from `release.json` or `--repo`. It accepts an attestation of a release that ran in that repository, signed by one of its workflows or by the reusable workflow of `npm-package-release`:
 
 ```sh
 npm exec --offline -- npr verify --artifact-directory ./npm-release-123-1 --attestations build-provenance --repo owner/example
 ```
 
-Anyone can also check a downloaded file with `gh attestation verify example-1.0.0.tgz --repo owner/example`. `--repo` accepts an attestation from any workflow in that repository; add `--signer-workflow` to `gh attestation verify` to require a specific one.
+Anyone can also check a downloaded file. The reusable workflow signs as itself, so name it:
+
+```sh
+gh attestation verify example-1.0.0.tgz --repo owner/example --signer-workflow dblock/npm-package-release/.github/workflows/release.yml
+```
+
+Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
 
 ### Composite Action
 
