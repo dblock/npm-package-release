@@ -15,6 +15,7 @@ import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./a
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import type { ContainerPublisher, ContainerRelease } from "./container.js";
 import { verifyPreservation } from "./preservation.js";
+import { checkSbomGenerator, generateSbom } from "./sbom-generator.js";
 import { retainSbom, retainedSbom, retainedSbomPath, readSbom, sbomName, validateSbom } from "./sbom.js";
 import { ATTESTATION_SUBJECTS, attestedFiles, recordedAttestations, releaseAttestation, requestedAttestations, subjectCount, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
@@ -324,6 +325,10 @@ export function validateDestinations(config: Configuration): void {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
   validateSbom(config);
+  if (typeof config.sbom === "object" && (config.publisher === null || projects.some(zip) || config.assets !== undefined || config.containers !== undefined)) {
+    throw new Error("sbom: { generate: \"cyclonedx\" } describes only npm packages that are published to a registry, so a release with publisher: null, " +
+      "archives, assets or container images needs the path of an SBOM that your project builds.");
+  }
   const { download } = downloadOptions(config);
   if (config.assets !== undefined) {
     if (!(config.assets instanceof ReleaseAssets)) throw new Error("assets must be a ReleaseAssets instance.");
@@ -483,7 +488,9 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const publish = !selection || selection.channel.destinations.includes("npm");
     const hosted = !selection || selection.channel.destinations.includes("github");
     const repository = await this.repository(cwd, execute, provider, env, channel);
-    const manifest = await sharedManifest(await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
+    const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
+    const manifest = await sharedManifest(projects);
+    if (typeof config.sbom === "object") await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces });
     const versions = config.versions || new NumericPatchVersions();
     const selected = versions.select(manifest.version, channel === undefined ? options.version : undefined);
     if (Object.hasOwn(selected, "nextVersion")) {
@@ -665,8 +672,10 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
   readonly id = "assets";
   async run(input: CommittedRelease): Promise<CommittedRelease> {
     const { runtime, state } = input;
-    const { assets, sbom } = runtime.config;
+    const { assets, sbom: source } = runtime.config;
     if (!assets) return input;
+    // A generated SBOM is refused with assets.
+    const sbom = typeof source === "string" ? source : undefined;
     const { repository, store } = runtime.services;
     const records = await buildAssets(assets, {
       cwd: runtime.cwd, run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
@@ -726,7 +735,11 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     // Read after the archives, whose scripts can build it. With assets, it is already one of them.
     if (sbom !== undefined && !state.assets) {
       const { name, version, releaseCommit: commit } = state;
-      updated = snapshot({ ...updated, sbom: await retainSbom(sbom, { cwd: runtime.cwd, directory: store.directory, name, version, commit, log: runtime.log }) });
+      const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
+      const read = () => typeof sbom === "string" ? readSbom(runtime.cwd, sbom) : generateSbom({
+        cwd: runtime.cwd, run, project: runtime.services.project, workspaces: runtime.config.workspaces, env: runtime.env, epoch: runtime.env.SOURCE_DATE_EPOCH!,
+      });
+      updated = snapshot({ ...updated, sbom: await retainSbom(sbomName(sbom), { read, directory: store.directory, name, version, commit, log: runtime.log }) });
     }
     const filenames = new Set(artifacts.map(({ filename }) => filename));
     const collision = [...state.assets ?? [], ...(updated.sbom ? [updated.sbom] : [])].find(({ name }) => filenames.has(name));
@@ -854,8 +867,9 @@ export class CreateHostedRelease implements Step<PushedRelease, HostedRelease> {
         await host!.create(input.release, { archive, notes: join(store.directory, "release-notes.md") });
       } catch (error) {
         if (name !== state.sbom?.name || !/checksum differs/u.test((error as Error).message)) throw error;
-        throw new Error(`The GitHub Release already has another ${name}, which is not replaced. Build the SBOM with a fixed ` +
-          "serial number or document namespace, and the time in SOURCE_DATE_EPOCH.", { cause: error });
+        throw new Error(`The GitHub Release already has another ${name}, which is not replaced. ` +
+          (typeof runtime.config.sbom === "object" ? "Retry with the retained artifacts, or with the npm version that generated it."
+            : "Build the SBOM with a fixed serial number or document namespace, and the time in SOURCE_DATE_EPOCH."), { cause: error });
       }
     }
     return Object.freeze({ ...input, kind: "hosted", state: await runtime.report(state, "hosted") });

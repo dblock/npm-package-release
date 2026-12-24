@@ -230,7 +230,7 @@ test("a missing or invalid SBOM stops the release and its dry run", unix, async 
 
 test("sbom attestations need a configured SBOM, before anything changes", unix, async (t) => {
   const { config, workflow, options, project, unchanged } = await sbomProject(t);
-  const message = /^Error: The sbom attestation kind needs an SBOM; set sbom in the configuration to the path of the file\.$/u;
+  const message = /^Error: The sbom attestation kind needs an SBOM; set sbom in the configuration to \{ generate: "cyclonedx" \} or to the path of the file\.$/u;
   const head = await project.git("rev-parse", "HEAD");
   const semantic = new SemanticReleaseWorkflow({ ...config, sbom: undefined });
   for (const configured of [workflow({ sbom: undefined }), semantic]) {

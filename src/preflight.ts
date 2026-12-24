@@ -9,6 +9,7 @@ import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
 import { Git, buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
+import { checkSbomGenerator } from "./sbom-generator.js";
 import { NumericPatchVersions } from "./services.js";
 import { configuredReleaseProjects, scopedCommand, sharedManifest } from "./steps.js";
 import type { Command, Environment, Configuration, ReleaseOptions } from "./contracts.js";
@@ -76,7 +77,11 @@ export async function preflight(config: Configuration, options: PreflightOptions
   // An unknown attestation kind, such as a typo in the attestations input, or an sbom attestation that cannot be made fails before anything is built.
   const attestations = requestedAttestations(env, config, provider);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
-  const manifest = await sharedManifest(await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
+  const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
+  const manifest = await sharedManifest(projects);
+  if (typeof config.sbom === "object") {
+    report(`Verified SBOM generation: ${await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces })}`);
+  }
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
   const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
   const tag = version === undefined ? undefined : `v${version}`;

@@ -19,7 +19,7 @@ npm exec --offline -- npr prepare --config npr.config.js --release-version 1.2.3
 npm exec --offline -- npr release --config npr.config.js --release-version 1.2.3 --artifact-directory /path/to/artifacts
 ```
 
-Builds must be reproducible: a rebuild with different bytes fails before publication. Every hook, check, build and package command, and the built-in packaging, gets `SOURCE_DATE_EPOCH` set to the committer time of the source commit, also on a rerun from the release commit. A supplied value is ignored. Make the [SBOM](usage.md#sbom) reproducible too, because an attached one is never replaced, so a retry from a fresh checkout must build the same bytes. Local callers must preserve the artifacts directory themselves.
+Builds must be reproducible: a rebuild with different bytes fails before publication. Every hook, check, build and package command, and the built-in packaging, gets `SOURCE_DATE_EPOCH` set to the committer time of the source commit, also on a rerun from the release commit. A supplied value is ignored. Make the [SBOM](usage.md#sbom) reproducible too, because an attached one is never replaced, so a retry from a fresh checkout must build the same bytes. An SBOM that npr generates is reproducible with the same npm version. Local callers must preserve the artifacts directory themselves.
 
 ## Actions Artifacts
 
@@ -35,7 +35,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Archive build | Rebuilt bytes equal the existing archive. | Keep the new archive; different existing bytes fail. |
 | Downloads | `downloads.json` records the same release commit and the directories hold exactly the recorded files and checksums. | Download into empty directories; a non-empty or changed directory fails until you remove it. In Actions, re-run only failed jobs so that artifacts keep their bytes. |
 | Release assets | Retained copies and inventory match the release commit and checksums. | Package and retain them; copies of the same version from another commit, or changed copies, fail. |
-| SBOM | Without release assets, `sbom.json` records the same release commit and checksum for the copy in `sbom/`. With them, it is one of the assets. | Retain the file that the project built; a copy of the same version from another commit, or a changed copy, fails. |
+| SBOM | Without release assets, `sbom.json` records the same release commit and checksum for the copy in `sbom/`. With them, it is one of the assets. | Retain the file that npr generated or the project built; a copy of the same version from another commit, or a changed copy, fails. |
 | npm publication | Registry SHA-512 and SHA-1 both match. | Upload once on a structured E404; other lookup errors or mismatches fail. Skipped without a registry. |
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |

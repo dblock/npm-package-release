@@ -10,6 +10,17 @@ export interface ReleaseSbom extends ReleaseAssetFile {
   readonly predicateType: string;
 }
 
+/** The formats of the SBOMs that npr generates. */
+export const SBOM_FORMATS = Object.freeze(["cyclonedx"] as const);
+export type SbomFormat = typeof SBOM_FORMATS[number];
+
+/** Generates an SBOM of the released npm packages, instead of publishing one that the project builds. */
+export interface GeneratedSbom {
+  readonly generate: SbomFormat;
+}
+
+/** The name of every generated SBOM. */
+export const GENERATED_SBOM = "sbom.cdx.json";
 /** The directory inside the artifacts directory that holds the SBOM of a release without `assets`. */
 export const SBOM_DIRECTORY = "sbom";
 /** Names the release that the SBOM in `sbom/` belongs to. */
@@ -17,21 +28,26 @@ const SBOM_RECORD = "sbom.json";
 /** The largest predicate that GitHub attests. */
 const SBOM_LIMIT = 16 * 1024 * 1024;
 
-/** The validated `sbom` path; `config` must have a release host to attach the file to. */
+function generated(sbom: unknown): sbom is GeneratedSbom {
+  return typeof sbom === "object" && sbom !== null && Object.keys(sbom).join() === "generate" &&
+    (SBOM_FORMATS as readonly unknown[]).includes((sbom as GeneratedSbom).generate);
+}
+
+/** Check the `sbom` key; `config` must have a release host to attach the file to. */
 export function validateSbom(config: { readonly sbom?: unknown; readonly host?: unknown }): void {
   const { sbom } = config;
   if (sbom === undefined) return;
-  if (typeof sbom !== "string" || !sbom || /[\0\r\n\\]/u.test(sbom) || isAbsolute(sbom) || win32.isAbsolute(sbom) ||
-    sbom.split("/").some((part) => ["", ".", ".."].includes(part) || part.toLowerCase() === ".git")) {
-    throw new Error("sbom must be the path of a file inside the repository, with / separators, such as build/release.spdx.json.");
+  if (!generated(sbom) && (typeof sbom !== "string" || !sbom || /[\0\r\n\\]/u.test(sbom) || isAbsolute(sbom) || win32.isAbsolute(sbom) ||
+    sbom.split("/").some((part) => ["", ".", ".."].includes(part) || part.toLowerCase() === ".git"))) {
+    throw new Error("sbom must be the path of a file inside the repository, with / separators, such as build/release.spdx.json, or { generate: \"cyclonedx\" }.");
   }
-  assetName(sbomName(sbom));
+  assetName(sbomName(sbom as string | GeneratedSbom));
   if (config.host === null) throw new Error("An SBOM needs a release host to attach it to; omit host: null.");
 }
 
 /** The name of the SBOM as a release asset. */
-export function sbomName(path: string): string {
-  return path.split("/").at(-1)!;
+export function sbomName(sbom: string | GeneratedSbom): string {
+  return typeof sbom !== "string" ? GENERATED_SBOM : sbom.split("/").at(-1)!;
 }
 
 function text(value: unknown): value is string {
@@ -86,13 +102,12 @@ export async function retainedSbom(directory: string, state: Parameters<typeof r
 
 /**
  * Copy the SBOM of a release without `assets` into `sbom/` of the artifacts directory. An SBOM that is already retained
- * for the same release commit is reused, because the project may build other bytes now, and those were not attested.
+ * for the same release commit is reused, because `read` may return other bytes now, and those were not attested.
  */
-export async function retainSbom(path: string, { cwd, directory, name, version, commit, log }: ReleaseIdentity & {
-  readonly cwd: string; readonly directory: string; readonly commit: string; readonly log: Log;
+export async function retainSbom(file: string, { read, directory, name, version, commit, log }: ReleaseIdentity & {
+  readonly read: () => Promise<{ readonly bytes: Uint8Array; readonly sbom: ReleaseSbom }>; readonly directory: string; readonly commit: string; readonly log: Log;
 }): Promise<ReleaseSbom> {
   const root = join(directory, SBOM_DIRECTORY);
-  const file = sbomName(path);
   let record: Record<string, unknown> | null = null;
   try { record = JSON.parse(await readFile(join(directory, SBOM_RECORD), "utf8")); } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -106,7 +121,7 @@ export async function retainSbom(path: string, { cwd, directory, name, version, 
     log(`[npr] reusing the SBOM retained for ${commit}`);
     return sbom;
   }
-  const { bytes, sbom } = await readSbom(cwd, path);
+  const { bytes, sbom } = await read();
   const staging = await mkdtemp(join(directory, ".npr-sbom-"));
   try {
     await writeFile(join(staging, file), bytes, { flag: "wx" });

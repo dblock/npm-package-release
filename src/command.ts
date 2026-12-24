@@ -8,7 +8,8 @@ import type { CommandOptions } from "./contracts.js";
 const execute = promisify(execFile);
 
 function invocation(program: string, args: string[], extra: CommandOptions["env"]) {
-  const env = { ...process.env, ...extra };
+  // Windows takes names that differ only in case as one, and Node.js would let one without a value win.
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries({ ...process.env, ...extra }).filter(([, value]) => value !== undefined));
   delete env.npm_config_call;
   delete env.npm_config_package;
   delete env.npm_config_offline;
@@ -38,7 +39,7 @@ export async function command(program: string, args: string[], options: CommandO
   args = resolved.args;
   const { stdout } = await execute(program, args, {
     encoding: output ? null : "utf8",
-    maxBuffer: 10 * 1024 * 1024,
+    maxBuffer: (output ? 32 : 10) * 1024 * 1024,
     timeout: 120_000,
     ...executionOptions,
     env,
