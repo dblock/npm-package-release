@@ -111,7 +111,8 @@ export function fakeRegistry({ host = "ghcr.io", auth, pageSize = 1000 } = {}) {
       return respond(201, { "docker-content-digest": stored });
     }
     const found = reference.startsWith("sha256:") ? reference : store.tags.get(reference);
-    return found && store.manifests.has(found) ? respond(200, { "docker-content-digest": found }) : respond(404);
+    return found && store.manifests.has(found)
+      ? respond(200, { "docker-content-digest": found }, method === "GET" ? store.manifests.get(found).bytes : null) : respond(404);
   };
   return state;
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import process from "node:process";
@@ -78,6 +79,90 @@ test("images are checked before the tag, published after the GitHub Release, and
   await assert.rejects(verify({ ...options, services }), /doesn't hold the index/u);
 });
 
+/** Runs `gh attestation verify` against the digests that were signed, and records the names it was asked about. */
+function attestationVerifier(run, signed) {
+  const files = [];
+  const verifier = async (program, args, options) => {
+    if (program !== "gh" || args[0] !== "attestation") return run(program, args, options);
+    const digest = createHash("sha256").update(await readFile(args[2])).digest("hex");
+    files.push(digest);
+    if (!signed.has(digest)) throw new Error("no attestation");
+    return "";
+  };
+  return Object.assign(verifier, { files });
+}
+
+test("images are attested by their registry digest before any push, and verified by it", unix, async (t) => {
+  const { project, options, hosted, registry, store, workflow } = await containerProject(t);
+  const released = workflow({ development: null });
+  // As in the reusable workflow, which sets the kinds for the whole job.
+  const requested = { ...options, env: { ...options.env, NPR_ATTESTATIONS: "build-provenance" } };
+  await prepare(released, requested);
+  const lines = (await readFile(join(project.artifactDirectory, "attestation-subjects.txt"), "utf8")).trim().split("\n").map((line) => line.split("  "));
+  assert.deepEqual(lines.map(([, name]) => name), [
+    "npr-test-widget-1.2.0.tgz", "widget-amd64.tar", "widget-arm64.tar", "npr-test-widget-1.2.0.assets.json", "ghcr.io/npr-test/widget",
+  ]);
+  const [image] = lines.at(-1);
+  assert.ok(registry.requests.every(({ method }) => method === "GET" || method === "HEAD"));
+  await assert.rejects(release(released, requested), /the attest step produced no attestation ID\./u);
+  assert.deepEqual([store.tags.size, hosted.release], [0, null]);
+  const log = [];
+  const state = await release(released, { ...requested, log: (line) => log.push(line), env: { ...requested.env, NPR_ATTESTATION_ID: "77", GITHUB_REPOSITORY: "npr-test/widget" } });
+  assert.equal(`sha256:${image}`, store.tags.get("1.2.0"));
+  assert.deepEqual(state.attestation.subjects, lines.map(([sha256, name]) => ({ name, sha256 })));
+  assert.ok(log.includes("[npr] attested 4 files and 1 image (build-provenance): 77"), log.join("\n"));
+
+  const services = { containerPublisher: new OciContainerPublisher({ fetch: registry.fetch }) };
+  const signed = new Set(lines.map(([sha256]) => sha256));
+  const run = attestationVerifier(options.run, signed);
+  const check = (more = {}) => verify({ ...options, run, services, attestations: ["build-provenance"], ...more });
+  assert.equal((await check({ log: (line) => log.push(line) })).verification, "verified");
+  assert.deepEqual(run.files, lines.map(([sha256]) => sha256));
+  assert.ok(log.includes("[npr] verified attestations of 4 files and 1 image from npr-test/widget"));
+  // A release made before images were attested has attestations of its files only.
+  signed.delete(image);
+  await assert.rejects(check(), /^Error: ghcr\.io\/npr-test\/widget has no valid attestation from npr-test\/widget\.$/u);
+  signed.add(image);
+  await assert.rejects(check({ services: { containerPublisher: { verify() {} } } }), /The container publisher cannot read images/u);
+  // An image that cannot be read is not reported as verified.
+  registry.fail = () => 403;
+  await assert.rejects(check(), /^Error: Cannot check the image ghcr\.io\/npr-test\/widget\. .*HTTP 403\.$/u);
+  registry.fail = undefined;
+  const digest = store.tags.get("1.2.0");
+  const manifest = store.manifests.get(digest);
+  store.manifests.set(digest, { ...manifest, bytes: "other" });
+  await assert.rejects(check(), /The registry returned other bytes for sha256:/u);
+  store.manifests.set(digest, manifest).set("sha256:moved", manifest);
+  store.tags.set("1.2.0", "sha256:moved");
+  await assert.rejects(check(), /Cannot check the image ghcr\.io\/npr-test\/widget\. 1\.2\.0 holds sha256:moved, not the image sha256:[0-9a-f]{64} of this release\./u);
+  store.tags.delete("1.2.0");
+  await assert.rejects(check(), /Cannot check the image ghcr\.io\/npr-test\/widget\. The registry has no tag 1\.2\.0\./u);
+});
+
+test("a publisher that pushes another image than it checked fails the release", unix, async (t) => {
+  const { options, hosted, registry, workflow } = await containerProject(t);
+  const other = `sha256:${"b".repeat(64)}`;
+  const publisher = new OciContainerPublisher({ fetch: registry.fetch });
+  const releasing = (publish) => release(workflow({
+    development: null,
+    containerPublisher: { check: (value) => publisher.check(value), publish, verify: () => "verified", access: async () => [] },
+  }), options);
+  await assert.rejects(releasing(async (value) => (await publisher.publish(value)).map((image) => ({ ...image, digest: other }))),
+    /^Error: The container publisher published sha256:b{64} to ghcr\.io\/npr-test\/widget, but checked sha256:[0-9a-f]{64} before publication\.$/u);
+  assert.ok(hosted.release);
+  await assert.rejects(releasing(async () => []), /published no image to ghcr\.io\/npr-test\/widget, but checked sha256:/u);
+  await assert.rejects(releasing(async (value) => [...await publisher.publish(value), { registry: "docker.io", repository: "npr-test/widget", digest: other }]),
+    /published sha256:b{64} to docker\.io\/npr-test\/widget, but checked none before publication\./u);
+  assert.equal((await releasing((value) => publisher.publish(value))).verification, "verified");
+});
+
+test("an image attestation needs a registry client that reads manifests", async () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const publisher = new OciContainerPublisher({ client: () => ({ manifestDigest: async () => digest }) });
+  await assert.rejects(publisher.index({ registry: "ghcr.io", repository: "npr-test/widget", digest }, { version: "1.2.0", env: {} }),
+    /The registry client cannot read a manifest\./u);
+});
+
 test("a conflicting version tag stops the release before the tag exists", unix, async (t) => {
   const { project, options, hosted, store, workflow } = await containerProject(t);
   store.tags.set("1.2.0", "sha256:other");
@@ -108,6 +193,7 @@ test("channel and prerelease builds check the images and publish none", unix, as
     await project.git("push", "--quiet", "origin", "v1.1.0");
     const released = await release(workflow({ channels: { next: new Channel() } }), { ...options, version });
     assert.equal(released.containers, undefined);
+    assert.doesNotMatch(await readFile(join(project.artifactDirectory, "attestation-subjects.txt"), "utf8"), /ghcr\.io/u);
     assert.ok(hosted.assets.has("widget-amd64.tar"), version);
     assert.deepEqual(registry.requests, []);
   }

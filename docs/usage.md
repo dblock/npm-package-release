@@ -187,7 +187,7 @@ npm exec --offline -- npr verify --artifact-directory /path/to/retained-artifact
 | `prepare` | Validates, builds the archive, tags locally, and writes the bundle, without publishing or pushing. |
 | `preflight` | Checks [release prerequisites](#release-prerequisites) without editing, committing, tagging, pushing, building, or publishing. |
 | `notify-failure` | Runs [`failureCommand`](#success-and-failure-commands) for a release that failed outside `release`. The Actions interfaces run it for you. |
-| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file. |
+| `verify` | Checks the retained `release.json` and archive against the remote release tag and registry, without changing anything. With `--attestations build-provenance`, it first checks the [attestation](#build-provenance-attestations) of each released file and container image. |
 
 `prepare` and `release` accept `--config` (default `npr.config.js`, ESM, so `.mjs` in CommonJS projects), `--release-version` (such as `1.2.0` or a [prerelease](#prerelease-versions) like `1.2.0-rc.1`), and `--artifact-directory` (default under Git metadata; keep it outside the source tree or ignored). `preflight` accepts `--config` and `--release-version`. `notify-failure` accepts `--config`, `--release-version`, and `--artifact-directory`. `verify` accepts `--artifact-directory`, `--attestations` with a list of kinds (only `build-provenance` now), and `--repo OWNER/REPO` with `--attestations`. Empty values count as unset.
 
@@ -589,6 +589,8 @@ The [shared container rules](https://github.com/dblock/releases-as-code/blob/mas
 `npr preflight` only reads each repository's tags. It builds no assets, so it cannot compare images. A [dry run](#dry-run) builds them, and for a stable version compares them with any published image. `npr verify` reads no configuration: it sends the GitHub token to `ghcr.io` only, and records another registry that requires a login as `not-visible`.
 
 A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
+
+To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations).
 
 ### Publish Containers From Actions
 
@@ -1023,19 +1025,27 @@ jobs:
 
 The job gets the permissions your caller grants, so always declare them. Without them, it gets the repository's default token permissions. `attestations` is a space- or comma-separated list of kinds, and `build-provenance` is the only one.
 
-[`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets and the asset inventory. Release notes and Git bundles are not attested. A failed attestation, or files that differ from the attested ones, stop the release before anything is published. The files and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
+[`actions/attest`](https://github.com/actions/attest) signs one [SLSA build provenance](https://slsa.dev/spec/v1.0/provenance) attestation for every file the release publishes or attaches: the npm tarball, zip archives, release assets and the asset inventory. It also covers each [container image](#container-images) that a stable release publishes, by the digest the image has in the registry. Prereleases and channel builds publish no image, so they attest none. Release notes and Git bundles are not attested. A failed attestation, or files or images that differ from the attested ones, stop the release before anything is published or pushed. The names and digests are listed in `attestation-subjects.txt` in the artifacts directory, and `release.json` and the job summary record the attestation. GitHub supports attestations in public repositories, and in private ones on GitHub Enterprise Cloud.
 
-To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify` for each attested file, with the repository from `release.json` or `--repo`. It accepts an attestation of a release that ran in that repository, signed by one of its workflows or by the reusable workflow of `npm-package-release`:
+To check a release later, run `npr verify --attestations build-provenance` with the downloaded artifacts. It runs `gh attestation verify` for each attested file and image, with the repository from `release.json` or `--repo`. It accepts an attestation of a release that ran in that repository, signed by one of its workflows or by the reusable workflow of `npm-package-release`:
 
 ```sh
 npm exec --offline -- npr verify --artifact-directory ./npm-release-123-1 --attestations build-provenance --repo owner/example
 ```
+
+For a container image, the version tag in the registry must hold the image of the release, and that image needs an attestation. npr can read public images, and private images on `ghcr.io` with `GITHUB_ACTOR` and `GH_TOKEN` set. The check fails for an image that it cannot read, so check a private image in another registry with `gh`, as below. A file or image without an attestation always fails and is named.
+
+The log names each verified file and image with its digest. `release.json` is trusted input: it says which files and images the release has, and npr does not read your configuration to check that. If it records the attestation, its files and images must be exactly the attested ones. Take it from the artifacts of the release run, and pass `--repo`, because otherwise the repository comes from the same file.
 
 Anyone can also check a downloaded file. The reusable workflow signs as itself, so name it:
 
 ```sh
 gh attestation verify example-1.0.0.tgz --repo owner/example --signer-workflow dblock/npm-package-release/.github/workflows/release.yml
 ```
+
+For a container image, use `oci://REGISTRY/REPOSITORY:TAG` in place of the file. For a private image, `gh` needs a registry login, such as `docker login`. The attestation is stored on GitHub, not in the registry.
+
+An attestation of a file that another job built says that the release published it. It does not say how that job built it.
 
 Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
 

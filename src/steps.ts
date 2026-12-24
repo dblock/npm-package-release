@@ -15,7 +15,7 @@ import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./a
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import type { ContainerPublisher, ContainerRelease } from "./container.js";
 import { verifyPreservation } from "./preservation.js";
-import { ATTESTATION_SUBJECTS, fileCount, releaseAttestation, writeAttestationSubjects } from "./attestation.js";
+import { ATTESTATION_SUBJECTS, releaseAttestation, subjectCount, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
 import { Download, downloadFiles, releaseDownloader } from "./download.js";
 import { Release } from "./release-description.js";
@@ -30,7 +30,7 @@ import {
   packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, Configuration, ReleaseOptions, ReleaseRepository,
+  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, PublishedContainer, Configuration, ReleaseOptions, ReleaseRepository,
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
@@ -771,7 +771,7 @@ export class RecordAttestation implements Step<BuiltRelease, BuiltRelease> {
     if (!attestation) return input;
     const updated = snapshot({ ...state, attestation });
     await store.save(updated);
-    runtime.log(`[npr] attested ${fileCount(attestation.subjects.length)} (${attestation.kind}): ${attestation.url ?? attestation.id}`);
+    runtime.log(`[npr] attested ${subjectCount(attestation.subjects)} (${attestation.kind}): ${attestation.url ?? attestation.id}`);
     return Object.freeze({ ...input, state: updated });
   }
 }
@@ -866,12 +866,25 @@ export class CheckContainers implements Step<CommittedRelease, CommittedRelease>
   }
 }
 
+/** Refuses images other than the ones that were checked, and attested, before publication. */
+function samePublishedImages(checked: readonly PublishedContainer[], published: readonly PublishedContainer[]): void {
+  const digests = (images: readonly PublishedContainer[]) =>
+    new Map(images.map(({ registry, repository, digest }) => [`${registry}/${repository}`, digest]));
+  const [before, after] = [digests(checked), digests(published)];
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(name) !== after.get(name)) {
+      throw new Error(`The container publisher published ${after.get(name) ?? "no image"} to ${name}, but checked ${before.get(name) ?? "none"} before publication.`);
+    }
+  }
+}
+
 /** Pushes the release image to each registry after the GitHub Release holds its archives. */
 export class PublishContainers implements Step<HostedRelease, HostedRelease> {
   readonly id = "containers";
   async run(input: HostedRelease): Promise<HostedRelease> {
     const { publisher, ...release } = await containerRelease(input);
     const containers = await publisher.publish(release);
+    samePublishedImages(input.state.containers ?? [], containers);
     if (!containers.length) return input;
     const updated = snapshot({ ...input.state, containers });
     await input.runtime.services.store.save(updated);
@@ -1019,7 +1032,7 @@ export async function verifyRetained(
     log(`[npr] ${message}: ${state.name}@${state.version}`);
     const { attestation } = state;
     const attested = attestation
-      ? `\nAttested ${fileCount(attestation.subjects.length)} (${attestation.kind}) before publication: ${attestation.url ?? `attestation ${attestation.id}`}.\n` : "";
+      ? `\nAttested ${subjectCount(attestation.subjects)} (${attestation.kind}) before publication: ${attestation.url ?? `attestation ${attestation.id}`}.\n` : "";
     await provider.summary((registry
       ? `\n## npm Release Verification\n\n${state.name}@${state.version}: ${message}.\n`
       : `\n## Release Verification\n\n${state.name}@${state.version}: ${message} without a package registry.\n`) + attested);
