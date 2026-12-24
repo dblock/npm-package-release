@@ -55,7 +55,7 @@ on:
         type: boolean
         default: false
       attestations:
-        description: Attestation kinds to create before publication, space- or comma-separated; build-provenance needs attestations write.
+        description: Attestation kinds to create before publication, space- or comma-separated; build-provenance signs how the files were built and sbom signs the configured SBOM. Both need attestations write.
         type: string
         default: ''
     secrets:
@@ -64,7 +64,7 @@ on:
       container-token:
         description: Optional registry token, set as CONTAINER_TOKEN for containers with auth "variables".
 
-# The job uses the caller's permissions: actions read, contents write, id-token write, attestations write for build-provenance,
+# The job uses the caller's permissions: actions read, contents write, id-token write, attestations write for attestations,
 # and packages write for containers on ghcr.io.
 # A reusable workflow that declared attestations write would fail every caller that doesn't grant it.
 
@@ -182,6 +182,14 @@ jobs:
         uses: actions/attest@v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
+      - name: Attest SBOM
+        id: attest-sbom
+        # With an empty path, the action would sign build provenance instead, so publication reports the missing attestation.
+        if: ${{ contains(inputs.attestations, 'sbom') && steps.prepare.outputs.sbom != '' && !inputs.dry-run }}
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
+          sbom-path: ${{ steps.prepare.outputs.sbom }}
       - name: Publish Release
         id: publish
         if: ${{ !inputs.dry-run }}
@@ -189,6 +197,8 @@ jobs:
           NPR_ARTIFACT_ID: ${{ steps.preserve.outputs.artifact-id }}
           NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
           NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+          NPR_SBOM_ATTESTATION_ID: ${{ steps.attest-sbom.outputs.attestation-id }}
+          NPR_SBOM_ATTESTATION_URL: ${{ steps.attest-sbom.outputs.attestation-url }}
           CONTAINER_USERNAME: ${{ secrets.container-username }}
           CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: npm exec --offline -- npr release --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$RUNNER_TEMP/npr-release"

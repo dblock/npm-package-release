@@ -254,6 +254,12 @@ test("the step downloads the upload from the GitHub REST API before publication"
     const other = await api(t, [listed(bytes, overrides)]);
     await assert.rejects(new VerifyPreservedRelease().run({ ...input, runtime: { ...input.runtime, config: withDownloader({}, other.github) } }), error);
   }
+  // An SBOM that is not one of the assets must be in the upload too.
+  const sbom = { ...input, state: { ...input.state, sbom: { name: "release.spdx.json" } } };
+  await mkdir(join(directory, "sbom"));
+  await writeFile(join(directory, "sbom", "release.spdx.json"), "sbom");
+  const without = await api(t, [listed(bytes)]);
+  await assert.rejects(new VerifyPreservedRelease().run({ ...sbom, runtime: { ...input.runtime, config: withDownloader({}, without.github) } }), /sbom\/release\.spdx\.json/u);
   // Outside GitHub Actions the step does nothing; on Actions without the id it says so.
   const local = { ...input, runtime: { ...input.runtime, provider: { name: "local" } } };
   assert.equal(await new VerifyPreservedRelease().run(local), local);

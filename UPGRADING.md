@@ -12,6 +12,14 @@ For a custom `ContainerPublisher`, add an `index` method that returns the bytes 
 
 A custom `ContainerPublisher` must also return the same images and digests from `publish` as from `check`. The release fails after publication if they differ.
 
+### SBOM
+
+The new [`sbom`](docs/usage.md#sbom) configuration key and the [`sbom`](docs/usage.md#sbom-attestations) attestation kind are optional. Releases do not change for a project that uses neither. A workflow of your own that calls `npr prepare`, `actions/attest` and `npr release` needs a second attest step for `sbom`, as [`action.yml`](action.yml) shows.
+
+A custom `ExecutionProvider` needs an `output(name, value)` method for the `sbom` attestation kind. npr calls it with `sbom` and the path of the file, which your attest step needs. Without the method, a release that asks for `sbom` attestations stops before it changes anything. `LocalExecutionProvider` has no such method.
+
+In TypeScript, `AttestationKind` and `ATTESTATION_KINDS` have the new value `sbom`. So the `kind` of the `ReleaseAttestation` in `release.json` can be `sbom`. With both kinds, it is `build-provenance`, and the new `sbom` field has the ID and URL of the other attestation. The error of `npr verify --attestations` now names the kind that is missing.
+
 ## 0.7.0 to 0.8.0
 
 ### Shared Names

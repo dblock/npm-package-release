@@ -8,7 +8,7 @@ export function checkCli(run) {
     assert.match(result.stdout, /npr release \[--config npr\.config\.js\]/u);
     assert.match(result.stdout, /npr prepare \[--config npr\.config\.js\] \[--release-version X\.Y\.Z\|CHANNEL\]/u);
     assert.match(result.stdout, /Verify never publishes\./u);
-    assert.match(result.stdout, /npr verify \[--artifact-directory PATH\] \[--attestations build-provenance \[--repo OWNER\/REPO\]\]/u);
+    assert.match(result.stdout, /npr verify \[--artifact-directory PATH\] \[--attestations "build-provenance sbom" \[--repo OWNER\/REPO\]\]/u);
     assert.match(result.stdout, /npr reserve .*\n\s+npr trust .*\n\s+npr bootstrap /u);
     assert.equal(result.stderr, "");
   }

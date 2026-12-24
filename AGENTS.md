@@ -22,7 +22,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [DESIGN.md](DESIGN.md) before making
 - [Containers](docs/usage.md#container-images) only push images among the retained release assets, without a container runtime. Keep credentials on the registry origin and its HTTPS token realm, never replace a version tag or move `latest` or `X.Y` back, and test against fake registries only.
 - Keep `npr preflight` read-only: no edits, commits, tags, pushes, packs, uploads, or publication, and never use the npm credential its OIDC exchange returns. The reusable workflow's `dry-run` also prepares and uploads the release, and must never push, publish, attest, or create a hosted release.
 - Gate the Actions release on a successful prepublication upload, and keep both Actions interfaces passing its `artifact-id` as `NPR_ARTIFACT_ID`. Keep reusable and composite CLI behavior consistent, preserve failure-aware uploads, and never make a pinned workflow depend on a moving action reference.
-- Keep [attestations](docs/usage.md#build-provenance-attestations) opt-in: a list of kinds, never a boolean. The reusable workflow declares no permissions.
+- Keep [attestations](docs/usage.md#build-provenance-attestations) opt-in: a list of kinds, never a boolean. Never run `actions/attest` with an empty `sbom-path`, which signs build provenance instead. The reusable workflow declares no permissions.
 - Keep semantic releases opt-in and numeric, manual-changelog behavior unchanged. Never restore analysis from downloaded artifacts or cache it on a reusable workflow instance. No eligible changes fail before project edits. See [Semantic Releases](docs/semantic.md).
 
 ## API Invariants

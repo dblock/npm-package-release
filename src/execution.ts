@@ -87,6 +87,8 @@ export interface ExecutionProvider {
   readonly sourceBranch?: string;
   summary(message: string): Promise<void>;
   capture?(inputs: Environment): Promise<Environment>;
+  /** Sets an output of the step that runs the release, such as the path of the SBOM for the step that attests it. The `sbom` attestation kind needs it. */
+  output?(name: string, value: string): Promise<void>;
 }
 
 export class LocalExecutionProvider implements ExecutionProvider {
@@ -145,6 +147,13 @@ export class GitHubExecutionProvider extends LocalExecutionProvider {
     }
     await appendFile(destination, Object.entries(captured).map(([name, value]) => `${name}=${value}\n`).join(""));
     return captured;
+  }
+
+  async output(name: string, value: string): Promise<void> {
+    const destination = this.value("GITHUB_OUTPUT");
+    if (!destination) return;
+    if (/[\r\n]/u.test(value)) throw new Error(`The step output ${name} must be one line.`);
+    await appendFile(destination, `${name}=${value}\n`);
   }
 
   protected override runMetadata(): ExecutionRun {

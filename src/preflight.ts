@@ -2,7 +2,7 @@ import console from "node:console";
 import { realpath } from "node:fs/promises";
 import process from "node:process";
 import { minimatch } from "minimatch";
-import { attestationKinds } from "./attestation.js";
+import { requestedAttestations } from "./attestation.js";
 import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
@@ -73,8 +73,8 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const { branch, remote } = repository;
   report(channel === undefined ? `Verified checkout: clean on release branch ${branch}`
     : `Verified checkout: clean for a ${channel} channel release from ${branch}`);
-  // An unknown attestation kind, such as a typo in the attestations input, fails before anything is built.
-  const attestations = attestationKinds(env.NPR_ATTESTATIONS);
+  // An unknown attestation kind, such as a typo in the attestations input, or an sbom attestation that cannot be made fails before anything is built.
+  const attestations = requestedAttestations(env, config, provider);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
   const manifest = await sharedManifest(await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute)));
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;

@@ -51,7 +51,7 @@ export async function checkActions(t, archive, files = [
     const executable = "npm exec --offline -- npr";
     const preparation = steps.findIndex((step) => step.run?.startsWith(`${executable} prepare `));
     const publicationStep = steps.findIndex((step) => step.run?.startsWith(`${executable} release `));
-    assert.ok(preparation >= 0 && publicationStep === preparation + 3, `Missing prepublication upload in ${file}`);
+    assert.ok(preparation >= 0 && publicationStep === preparation + 4, `Missing prepublication upload in ${file}`);
     const upload = steps[preparation + 1];
     // Opt-in attestation signs the prepared files after the upload, so a failed attestation publishes nothing.
     const attest = steps[preparation + 2];
@@ -60,12 +60,21 @@ export async function checkActions(t, archive, files = [
     assert.equal(attest.if, file === "action.yml" ? "${{ contains(inputs.attestations, 'build-provenance') }}" :
       "${{ contains(inputs.attestations, 'build-provenance') && !inputs.dry-run }}");
     assert.deepEqual(attest.with, { "subject-checksums": "${{ runner.temp }}/npr-release/attestation-subjects.txt" });
+    // An empty sbom-path would sign build provenance instead, so the step also needs the path that preparation returned.
+    const sbom = steps[preparation + 3];
+    assert.equal(sbom.uses, attest.uses);
+    assert.equal(sbom.id, "attest-sbom");
+    assert.equal(sbom.if, "${{ contains(inputs.attestations, 'sbom') && steps.prepare.outputs.sbom != ''" +
+      (file === "action.yml" ? " }}" : " && !inputs.dry-run }}"));
+    assert.deepEqual(sbom.with, { ...attest.with, "sbom-path": "${{ steps.prepare.outputs.sbom }}" });
     // Preflight validates the attestation kinds before anything is built, and publication requires the requested ones.
     for (const step of [steps[preparation - 1], steps[preparation], steps[publicationStep]]) {
       assert.equal((file === "action.yml" ? step.env : releaseDefinition.jobs.release.env).NPR_ATTESTATIONS, "${{ inputs.attestations }}");
     }
     assert.equal(steps[publicationStep].env.NPR_ATTESTATION_ID, "${{ steps.attest.outputs.attestation-id }}");
     assert.equal(steps[publicationStep].env.NPR_ATTESTATION_URL, "${{ steps.attest.outputs.attestation-url }}");
+    assert.equal(steps[publicationStep].env.NPR_SBOM_ATTESTATION_ID, "${{ steps.attest-sbom.outputs.attestation-id }}");
+    assert.equal(steps[publicationStep].env.NPR_SBOM_ATTESTATION_URL, "${{ steps.attest-sbom.outputs.attestation-url }}");
     assert.match(upload.uses, /^actions\/upload-artifact@/u);
     assert.equal(upload.id, "preserve");
     // Publication downloads and checks that upload before it publishes anything.
@@ -77,7 +86,7 @@ export async function checkActions(t, archive, files = [
     assert.equal(steps[publicationStep].if, file === "action.yml" ? undefined : "${{ !inputs.dry-run }}");
     if (file !== "action.yml") {
       assert.deepEqual(steps.filter((step) => step.if?.includes("dry-run")).map((step) => step.name),
-        ["Attest Release Files", "Publish Release", "Run Failure Command", "Preserve Release Artifacts"]);
+        ["Attest Release Files", "Attest SBOM", "Publish Release", "Run Failure Command", "Preserve Release Artifacts"]);
     }
     if (file !== "action.yml") {
       const identity = steps.find((step) => step.name === "Configure Git Identity");

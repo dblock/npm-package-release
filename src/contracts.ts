@@ -3,6 +3,7 @@ import type { WorkflowObserver } from "./workflow.js";
 import type { SemanticPlan } from "./semantic.js";
 import type { LifecycleHooks, LifecycleHookFailure } from "./lifecycle.js";
 import type { ReleaseAssetFile, ReleaseAssets } from "./assets.js";
+import type { ReleaseSbom } from "./sbom.js";
 import type { Download } from "./download.js";
 import type { AttestationKind, ReleaseAttestation } from "./attestation.js";
 import type { Channel } from "./channel.js";
@@ -69,11 +70,13 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly artifact?: Artifact;
   /** Release assets retained in `assets/` of the artifacts directory, ending with their inventory. */
   readonly assets?: readonly ReleaseAssetFile[];
+  /** The SBOM of the release, retained in `assets/` with the release assets, or in `sbom/` without any. */
+  readonly sbom?: ReleaseSbom;
   /** The container repositories and index digests this release publishes, recorded before publication. */
   readonly containers?: readonly PublishedContainer[];
   readonly nextCommit?: string;
   readonly floatingTags?: readonly string[];
-  /** The build provenance attestation of the released files, created before publication when the workflow attests. */
+  /** The attestations of the released files and images, created before publication when the workflow attests. */
   readonly attestation?: ReleaseAttestation;
   readonly verification?: Verification | "failed";
   readonly error?: string;
@@ -121,6 +124,11 @@ export interface Configuration extends Partial<ReleaseServices> {
   readonly floatingTags?: readonly FloatingTag[];
   /** Project-built files attached to the GitHub Release next to the project archives. */
   readonly assets?: ReleaseAssets;
+  /**
+   * The repository-relative path of the software bill of materials (SBOM) that the project builds, such as
+   * `build/release.spdx.json`: SPDX 2 JSON, or CycloneDX JSON with a serial number. It is attached to the GitHub Release.
+   */
+  readonly sbom?: string;
   /** Container repositories that receive the images among the release assets; needs `assets` and a release host. */
   readonly containers?: readonly ContainerTarget[];
   /** Files downloaded after the release commit, before the package command and the project archives. */
@@ -308,7 +316,7 @@ export interface ReleaseServices {
 }
 export interface VerifyOptions extends ReleaseOptions {
   readonly services?: Partial<ReleaseServices>;
-  /** Attestation kinds to check for every released file, such as `["build-provenance"]` with `gh attestation verify`. */
+  /** Attestation kinds to check for every released file, such as `["build-provenance", "sbom"]`, with `gh attestation verify`. */
   readonly attestations?: readonly AttestationKind[];
   /** The `OWNER/REPO` whose attestations to accept; the repository the attestation recorded when omitted. */
   readonly repository?: string;

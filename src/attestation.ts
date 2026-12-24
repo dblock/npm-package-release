@@ -3,15 +3,20 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ASSET_DIRECTORY } from "./assets.js";
+import { retainedSbomPath } from "./sbom.js";
 import type { ContainerPublisher } from "./container.js";
 import { releaseArtifacts } from "./services.js";
 import type { Command, Environment, Log, ReleaseState } from "./contracts.js";
+import type { ExecutionProvider } from "./execution.js";
 
-/** An attestation kind a release can create; `build-provenance` is a SLSA build provenance attestation from `actions/attest`. */
-export type AttestationKind = "build-provenance";
+/**
+ * An attestation kind a release can create with `actions/attest`: `build-provenance` is a SLSA build provenance
+ * attestation, and `sbom` signs the configured SBOM as a statement about the released files and images.
+ */
+export type AttestationKind = "build-provenance" | "sbom";
 
 /** The attestation kinds there are, in order. */
-export const ATTESTATION_KINDS: readonly AttestationKind[] = Object.freeze(["build-provenance"]);
+export const ATTESTATION_KINDS: readonly AttestationKind[] = Object.freeze(["build-provenance", "sbom"]);
 
 /**
  * The attestation kinds of a space- or comma-separated list, such as the `attestations` input, or of an array, without
@@ -31,6 +36,23 @@ export function attestationKinds(value: string | readonly string[] | undefined):
   return Object.freeze([...kinds]);
 }
 
+/**
+ * The kinds that `NPR_ATTESTATIONS` requests. `sbom` needs a configuration that names the SBOM and, until the attest step
+ * ran, a provider that can pass the path of the SBOM to that step.
+ */
+export function requestedAttestations(
+  env: Environment, config: { readonly sbom?: string }, provider: Pick<ExecutionProvider, "name" | "output">,
+): readonly AttestationKind[] {
+  const kinds = attestationKinds(env.NPR_ATTESTATIONS);
+  if (kinds.includes("sbom") && config?.sbom === undefined) {
+    throw new Error("The sbom attestation kind needs an SBOM; set sbom in the configuration to the path of the file.");
+  }
+  if (kinds.includes("sbom") && !provider.output && !env.NPR_SBOM_ATTESTATION_ID?.trim()) {
+    throw new Error(`The sbom attestation kind needs an execution provider with an output method, which passes the path of the SBOM to the attest step; the ${provider.name} provider has none.`);
+  }
+  return kinds;
+}
+
 /** The checksums file the prepared release lists its attestation subjects in, for `actions/attest`. */
 export const ATTESTATION_SUBJECTS = "attestation-subjects.txt";
 
@@ -46,9 +68,15 @@ export interface AttestationSubject {
   readonly sha256: string;
 }
 
-/** The build provenance attestation `actions/attest` created for the release files before publication. */
+/** An attestation that `actions/attest` created: its ID and summary URL. */
+export interface AttestationReference {
+  readonly id: string;
+  readonly url?: string;
+}
+
+/** The attestations `actions/attest` created for the release files and images before publication. */
 export interface ReleaseAttestation {
-  /** The attestation kind. */
+  /** The attestation kind; with both kinds, `build-provenance`. */
   readonly kind: AttestationKind;
   /** The attestation ID, from the `attestation-id` output of `actions/attest`. */
   readonly id: string;
@@ -56,14 +84,26 @@ export interface ReleaseAttestation {
   readonly url?: string;
   /** The `owner/repository` the attestation belongs to. */
   readonly repository?: string;
+  /** The SBOM attestation of a release that also has a build provenance attestation. */
+  readonly sbom?: AttestationReference;
   readonly subjects: readonly AttestationSubject[];
 }
 
-/** The retained path of every file the release publishes or attaches, by released name: project archives, then assets. */
+/** Every attestation of a release with its kind. */
+export function recordedAttestations(attestation: ReleaseAttestation): readonly (AttestationReference & { readonly kind: AttestationKind })[] {
+  const { kind, id, url, sbom } = attestation;
+  return [{ kind, id, ...(url ? { url } : {}) }, ...(sbom ? [{ kind: "sbom" as const, ...sbom }] : [])];
+}
+
+/** The retained path of every file the release publishes or attaches, by released name: project archives, then assets, then an SBOM that is not one of them. */
 export function attestedFiles(directory: string, state: ReleaseState): readonly { readonly name: string; readonly path: string }[] {
+  const assets = (state.assets ?? []).map(({ name }) => ({ name, path: join(directory, ASSET_DIRECTORY, name) }));
+  const { sbom } = state;
   return [
     ...releaseArtifacts(state).map(({ filename }) => ({ name: filename, path: join(directory, filename) })),
-    ...(state.assets ?? []).map(({ name }) => ({ name, path: join(directory, ASSET_DIRECTORY, name) })),
+    ...assets,
+    ...(sbom && !assets.some(({ name }) => name === sbom.name)
+      ? [{ name: sbom.name, path: join(directory, ...retainedSbomPath(state)!.split("/")) }] : []),
   ];
 }
 
@@ -96,12 +136,17 @@ export function subjectCount(subjects: readonly { readonly name: string }[]): st
   return count(subjects.length - images, "file") + (images ? ` and ${count(images, "image")}` : "");
 }
 
-function attestationId(env: Environment): string | undefined {
-  const id = env.NPR_ATTESTATION_ID?.trim();
-  if (!id && attestationKinds(env.NPR_ATTESTATIONS).includes("build-provenance")) {
-    throw new Error("build-provenance attestations were requested, but the attest step produced no attestation ID.");
-  }
-  return id || undefined;
+/** The attestations whose outputs the attest steps passed on, in the order of `ATTESTATION_KINDS`. */
+function createdAttestations(env: Environment): readonly (AttestationReference & { readonly kind: AttestationKind })[] {
+  const outputs = (id?: string, url?: string) => ({ id: id?.trim(), url: url?.trim() });
+  const created: Readonly<Record<AttestationKind, { readonly id?: string; readonly url?: string }>> = {
+    "build-provenance": outputs(env.NPR_ATTESTATION_ID, env.NPR_ATTESTATION_URL),
+    sbom: outputs(env.NPR_SBOM_ATTESTATION_ID, env.NPR_SBOM_ATTESTATION_URL),
+  };
+  return ATTESTATION_KINDS.flatMap((kind) => {
+    const { id, url } = created[kind];
+    return id ? [{ kind, id, ...(url ? { url } : {}) }] : [];
+  });
 }
 
 /**
@@ -114,19 +159,25 @@ export async function writeAttestationSubjects(directory: string, state: Release
     throw new Error(`The release has ${subjects.length} files and images, but GitHub attests at most ${SUBJECT_LIMIT} at once.`);
   }
   // Preparation comes before the attest step, so a missing attestation ID is not an error here.
-  await writeFile(join(directory, ATTESTATION_SUBJECTS), checksums(subjects), { flag: env.NPR_ATTESTATION_ID?.trim() ? "wx" : "w" }).catch((error) => {
+  await writeFile(join(directory, ATTESTATION_SUBJECTS), checksums(subjects), { flag: createdAttestations(env).length ? "wx" : "w" }).catch((error) => {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   });
 }
 
 /**
- * The attestation created for this release before publication, or null when `NPR_ATTESTATION_ID` is unset or empty,
- * unless `NPR_ATTESTATIONS` lists `build-provenance`.
+ * The attestations created for this release before publication, or null without any. Every kind that `NPR_ATTESTATIONS`
+ * lists needs one: `NPR_ATTESTATION_ID` for `build-provenance`, and `NPR_SBOM_ATTESTATION_ID` for `sbom`.
  * The retained files must still have the digests in the checksums file that `actions/attest` signed.
  */
 export async function releaseAttestation(directory: string, state: ReleaseState, env: Environment): Promise<ReleaseAttestation | null> {
-  const id = attestationId(env);
-  if (!id) return null;
+  const created = createdAttestations(env);
+  for (const kind of attestationKinds(env.NPR_ATTESTATIONS)) {
+    if (!created.some((attestation) => attestation.kind === kind)) {
+      throw new Error(`${kind} attestations were requested, but the attest step produced no attestation ID.`);
+    }
+  }
+  const [first, second] = created;
+  if (!first) return null;
   const subjects = await attestationSubjects(directory, state);
   let attested: string;
   try {
@@ -136,9 +187,11 @@ export async function releaseAttestation(directory: string, state: ReleaseState,
     throw error;
   }
   if (attested !== checksums(subjects)) throw new Error("The attested files differ from the release files.");
-  const url = env.NPR_ATTESTATION_URL?.trim();
   const repository = env.GITHUB_REPOSITORY?.trim();
-  return Object.freeze({ kind: "build-provenance" as const, id, ...(url ? { url } : {}), ...(repository ? { repository } : {}), subjects });
+  return Object.freeze({
+    ...first, ...(repository ? { repository } : {}),
+    ...(second ? { sbom: Object.freeze({ id: second.id, ...(second.url ? { url: second.url } : {}) }) } : {}), subjects,
+  });
 }
 
 /**
@@ -166,13 +219,14 @@ function sameSubjects(subjects: readonly AttestationSubject[], attested: readonl
 
 /**
  * Check every file and image the release publishes with `gh attestation verify`, which fails unless GitHub holds a valid
- * build provenance attestation for its digest, of a release that ran in the repository, from an accepted signer.
+ * attestation of each of `kinds` for its digest, of a release that ran in the repository, from an accepted signer.
  * With an attestation in `release.json`, they must be exactly the files and images that it records.
  * The version tag in the registry must hold the recorded image. `gh` gets the index of the image as a file, so it needs
  * no registry login.
  */
-export async function verifyAttestations({ directory, state, repository, run, log, env = {}, publisher }: {
-  readonly directory: string; readonly state: ReleaseState; readonly repository?: string; readonly run: Command; readonly log: Log;
+export async function verifyAttestations({ directory, state, kinds, repository, run, log, env = {}, publisher }: {
+  readonly directory: string; readonly state: ReleaseState; readonly kinds: readonly AttestationKind[];
+  readonly repository?: string; readonly run: Command; readonly log: Log;
   readonly env?: Environment; readonly publisher?: Pick<ContainerPublisher, "index">;
 }): Promise<void> {
   const repo = repository?.trim() || state.attestation?.repository;
@@ -182,13 +236,18 @@ export async function verifyAttestations({ directory, state, repository, run, lo
   const subjects = await attestationSubjects(directory, state);
   if (state.attestation?.subjects) sameSubjects(subjects, state.attestation.subjects);
   const digests = new Map(subjects.map(({ name, sha256 }) => [name, sha256]));
+  if (kinds.includes("sbom") && !state.sbom) throw new Error("The release has no SBOM, so it has no sbom attestations.");
   const check = async (name: string, path: string) => {
-    try {
-      await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo)]);
-    } catch (error) {
-      throw new Error(`${name} has no valid attestation from ${repo}.`, { cause: error });
+    for (const kind of kinds) {
+      try {
+        await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo),
+          // Without a predicate type, gh accepts only build provenance.
+          ...(kind === "sbom" ? ["--predicate-type", state.sbom!.predicateType] : [])]);
+      } catch (error) {
+        throw new Error(`${name} has no valid ${kind} attestation from ${repo}.`, { cause: error });
+      }
     }
-    log(`[npr] verified the attestation of ${name} at sha256:${digests.get(name)}`);
+    log(`[npr] verified the ${kinds.join(" and ")} attestation${kinds.length === 1 ? "" : "s"} of ${name} at sha256:${digests.get(name)}`);
   };
   for (const { name, path } of files) await check(name, path);
   const images = (state.containers ?? []).map((image) => ({ image, name: `${image.registry}/${image.repository}` }));
@@ -209,5 +268,5 @@ export async function verifyAttestations({ directory, state, repository, run, lo
       await rm(temporary, { recursive: true, force: true });
     }
   }
-  log(`[npr] verified attestations of ${subjectCount([...files, ...images])} from ${repo}`);
+  log(`[npr] verified ${kinds.join(" and ")} attestations of ${subjectCount([...files, ...images])} from ${repo}`);
 }
