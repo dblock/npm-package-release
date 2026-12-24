@@ -87,6 +87,26 @@ test("docker save, legacy, gzip, and OCI layout archives give one deterministic 
   assert.equal((await read("layout.tar", tar(layout))).descriptor.digest, plain.descriptor.digest);
 });
 
+test("the same image files always make the same index", async (t) => {
+  const path = await directory(t);
+  // An already compressed layer, since compressed bytes can differ between versions of zlib.
+  const layer = Buffer.from("H4sIAAAAAAAC/0tMSk4BABHNgu0EAAAA", "base64");
+  const images = [];
+  for (const architecture of ["arm64", "amd64"]) {
+    const config = JSON.stringify({ architecture, os: "linux", rootfs: { type: "layers", diff_ids: [digest("abcd")] } });
+    await writeFile(join(path, `${architecture}.tar`), tar([
+      ["manifest.json", JSON.stringify([{ Config: "config.json", Layers: ["layer.tar"] }])], ["config.json", config], ["layer.tar", layer],
+    ]));
+    images.push(await readContainerArchive(join(path, `${architecture}.tar`)));
+  }
+  // The attestation of an image names this digest before the push, and the registry holds these bytes after it.
+  const index = containerIndex(images);
+  assert.equal(index.bytes.toString(), '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[' +
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:a87b30f54c892a5d7ed001f12359b4f6b6724d373219010d998bc0329d3f79d7","size":400,"platform":{"architecture":"amd64","os":"linux"}},' +
+    '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:ac43bc3008bf8e0ad6cb6c43a5eb4b6e85b7bbb18dea31d82d8188b9f2fe4122","size":400,"platform":{"architecture":"arm64","os":"linux"}}]}');
+  assert.equal(index.digest, "sha256:eab9105c34a9686aa300203ecd6676e494b726e3fbac4edff730587a83c0dd3b");
+});
+
 test("several platforms make one index ordered by platform, and a repeated platform fails", async (t) => {
   const path = await directory(t);
   const read = async (options, name = `${options.architecture}-${options.variant}-${options.content}.tar`) => {
@@ -319,6 +339,7 @@ test("the client refuses redirects, foreign origins, insecure realms, and unknow
   await assert.rejects(endless.client.tags(), /too many pages/u);
   await assert.rejects(respond([reply(200, {}, "[")]).client.tags(), /invalid tag listing/u);
   await assert.rejects(respond([reply(200)]).client.manifestDigest("1.0.0"), /no manifest digest/u);
+  await assert.rejects(respond([reply(404)]).client.manifest("sha256:x"), /manifest download failed with HTTP 404\./u);
   await assert.rejects(respond([reply(201, { "docker-content-digest": "sha256:x" })]).client.putManifest("1", "t", Buffer.from("x")), /different manifest/u);
 });
 

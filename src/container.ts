@@ -2,7 +2,7 @@ import { knownOptions } from "./command.js";
 import { join } from "node:path";
 import { Minimatch } from "minimatch";
 import { gt, major, minor, prerelease, valid } from "semver";
-import { INDEX_TYPE, MANIFEST_TYPE, containerIndex, readContainerArchive } from "./container-archive.js";
+import { INDEX_TYPE, MANIFEST_TYPE, containerIndex, digestOf, readContainerArchive } from "./container-archive.js";
 import type { ContainerArchive, ContainerIndex } from "./container-archive.js";
 import { RegistryClient, RegistryCredentials, RegistryError } from "./container-registry.js";
 import type { ContainerRepositoryClient } from "./container-registry.js";
@@ -134,11 +134,16 @@ export interface ContainerPublisher {
    * Returns what the release is going to publish, which is nothing for a prerelease or channel build.
    */
   check(release: ContainerRelease): Promise<readonly PublishedContainer[]>;
-  /** Pushes what each registry lacks and returns what every repository now holds. */
+  /** Pushes what each registry lacks and returns what every repository now holds, which must be what `check` returned. */
   publish(release: ContainerRelease): Promise<readonly PublishedContainer[]>;
   verify(published: readonly PublishedContainer[], options: {
     readonly containers?: readonly ContainerTarget[]; readonly version: string; readonly env: Environment; readonly log: Log;
   }): Promise<Verification>;
+  /**
+   * Read-only: the bytes of the image index that the version tag holds, which must have the recorded digest. Without this
+   * method, `verify` cannot check the attestation of an image.
+   */
+  index?(published: PublishedContainer, options: { readonly version: string; readonly env: Environment }): Promise<Uint8Array>;
   /** Read-only preflight: reads each repository with its credentials and reports what it found. */
   access(containers: readonly ContainerTarget[], version: string | undefined, env: Environment): Promise<readonly string[]>;
 }
@@ -278,19 +283,41 @@ export class OciContainerPublisher implements ContainerPublisher {
     return Object.freeze(published);
   }
 
+  /** Opens the repository of a retained record. */
+  private recorded({ registry, repository, digest }: PublishedContainer, env: Environment, containers?: readonly ContainerTarget[]) {
+    // The record comes from release.json, which may have been downloaded, so it is validated before any login.
+    if (!validRegistry(registry) || !validRepository(repository) || !/^sha256:[a-f0-9]{64}$/u.test(digest)) {
+      throw new Error("Invalid retained container record.");
+    }
+    const name = `${registry}/${repository}`;
+    const configured = containers?.find((image) => image.name === name);
+    // Without the configuration, the GitHub token is sent to GitHub's registry only.
+    const login = configured ? credentials(configured, env)
+      : githubRegistry(registry) ? credentials({ auth: "github-token" }, env) : undefined;
+    return { client: this.client(registry, repository, login), name, configured };
+  }
+
+  async index(published: PublishedContainer, { version, env }: { readonly version: string; readonly env: Environment }): Promise<Uint8Array> {
+    const { client, name } = this.recorded(published, env);
+    const { digest } = published;
+    try {
+      const held = await client.manifestDigest(version);
+      if (held === undefined) throw new Error(`The registry has no tag ${version}.`);
+      if (held !== digest) throw new Error(`${version} holds ${held}, not the image ${digest} of this release.`);
+      if (!client.manifest) throw new Error("The registry client cannot read a manifest.");
+      const bytes = await client.manifest(digest);
+      if (digestOf(bytes) !== digest) throw new Error(`The registry returned other bytes for ${digest}.`);
+      return bytes;
+    } catch (error) {
+      throw new Error(`Cannot check the image ${name}. ${(error as Error).message}`, { cause: error });
+    }
+  }
+
   async verify(published: readonly PublishedContainer[], { containers, version, env, log }: Parameters<ContainerPublisher["verify"]>[1]): Promise<Verification> {
     let verification: Verification = "verified";
-    for (const { registry, repository, digest } of published) {
-      // The record comes from release.json, which may have been downloaded, so it is validated before any login.
-      if (!validRegistry(registry) || !validRepository(repository) || !/^sha256:[a-f0-9]{64}$/u.test(digest)) {
-        throw new Error("Invalid retained container record.");
-      }
-      const name = `${registry}/${repository}`;
-      const configured = containers?.find((image) => image.name === name);
-      // Without the configuration, the GitHub token is sent to GitHub's registry only.
-      const login = configured ? credentials(configured, env)
-        : githubRegistry(registry) ? credentials({ auth: "github-token" }, env) : undefined;
-      const client = this.client(registry, repository, login);
+    for (const image of published) {
+      const { digest } = image;
+      const { client, name, configured } = this.recorded(image, env, containers);
       try {
         for (const tag of containerTags(version, await client.tags())) {
           if (await client.manifestDigest(tag) !== digest) {

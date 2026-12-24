@@ -6,7 +6,7 @@ import { join } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import {
-  attestationSubjects, attestedFiles, fileCount, releaseAttestation, verifyAttestations, writeAttestationSubjects,
+  attestationSubjects, attestedFiles, releaseAttestation, subjectCount, verifyAttestations, writeAttestationSubjects,
 } from "../dist/attestation.js";
 import { ATTESTATION_KINDS, ATTESTATION_SUBJECTS, attestationKinds, DirectoryReleaseStore, RecordAttestation, ReleaseWorkflow, release, verify } from "../dist/index.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
@@ -91,8 +91,38 @@ test("publication records the attestation only for the files that were attested"
   await assert.rejects(releaseAttestation(directory, state, env), /^Error: The attested files differ from the release files\.$/u);
   await writeAttestationSubjects(directory, state);
   assert.equal((await releaseAttestation(directory, state, env)).subjects[2].sha256, sha256("other"));
-  assert.equal(fileCount(1), "1 file");
-  assert.equal(fileCount(4), "4 files");
+  assert.equal(subjectCount(subjects.slice(0, 1)), "1 file");
+  assert.equal(subjectCount(subjects), "4 files");
+  assert.equal(subjectCount([...subjects, { name: "ghcr.io/owner/example" }]), "4 files and 1 image");
+  assert.equal(subjectCount([{ name: "a.tgz" }, { name: "ghcr.io/owner/example" }, { name: "docker.io/owner/example" }]), "1 file and 2 images");
+});
+
+test("container images are attested by the digest of their index, after the files", async (t) => {
+  const directory = await retained(t);
+  const released = { ...state, containers: [
+    { registry: "ghcr.io", repository: "owner/example", digest: `sha256:${"a".repeat(64)}` },
+    { registry: "docker.io", repository: "owner/example", digest: `sha256:${"a".repeat(64)}` },
+  ] };
+  await writeAttestationSubjects(directory, released);
+  assert.equal(await readFile(join(directory, ATTESTATION_SUBJECTS), "utf8"),
+    subjects.map(({ name, sha256: digest }) => `${digest}  ${name}\n`).join("") +
+    `${"a".repeat(64)}  ghcr.io/owner/example\n${"a".repeat(64)}  docker.io/owner/example\n`);
+  assert.equal((await releaseAttestation(directory, released, { NPR_ATTESTATION_ID: "77" })).subjects.length, 6);
+  // An image that differs from the attested one stops the release before publication.
+  const other = { ...released, containers: [{ ...released.containers[0], digest: `sha256:${"b".repeat(64)}` }] };
+  await assert.rejects(releaseAttestation(directory, other, { NPR_ATTESTATION_ID: "77" }), /^Error: The attested files differ from the release files\.$/u);
+});
+
+test("preparation needs no attestation ID and refuses more subjects than one attestation takes", async (t) => {
+  const directory = await retained(t);
+  // The reusable workflow sets NPR_ATTESTATIONS for the whole job, so preparation sees it before the attest step ran.
+  await writeAttestationSubjects(directory, state, { NPR_ATTESTATIONS: "build-provenance" });
+  const containers = Array.from({ length: 1021 }, (_, index) =>
+    ({ registry: "ghcr.io", repository: `owner/image-${index}`, digest: `sha256:${"a".repeat(64)}` }));
+  await writeAttestationSubjects(directory, { ...state, containers: containers.slice(1) }, { NPR_ATTESTATIONS: "build-provenance" });
+  await writeAttestationSubjects(directory, { ...state, containers });
+  await assert.rejects(writeAttestationSubjects(directory, { ...state, containers }, { NPR_ATTESTATIONS: "build-provenance" }),
+    /^Error: The release has 1025 files and images, but GitHub attests at most 1024 at once\.$/u);
 });
 
 test("a release whose files differ from the attested ones publishes nothing", async (t) => {
@@ -166,7 +196,10 @@ test("verification checks each released file with gh attestation verify when ask
   const recorded = { ...state, attestation: { id: "77", repository: "owner/example", subjects } };
   await verifyAttestations({ directory, state: recorded, run, log: (line) => log.push(line) });
   assert.deepEqual(calls, attestedFiles(directory, state).map(({ path }) => ["gh", "attestation", "verify", path, "--repo", "owner/example", "--cert-identity-regex", signer("owner/example")]));
-  assert.deepEqual(log, ["[npr] verified attestations of 4 files from owner/example"]);
+  assert.deepEqual(log, [
+    ...subjects.map(({ name, sha256: digest }) => `[npr] verified the attestation of ${name} at sha256:${digest}`),
+    "[npr] verified attestations of 4 files from owner/example",
+  ]);
   await assert.rejects(verifyAttestations({ directory, state: recorded, repository: "other/example", run, log() {} }), (error) =>
     error.message === "tool.bin has no valid attestation from other/example." && error.cause.message === "no attestation");
   await assert.rejects(verifyAttestations({ directory, state, run, log() {} }),
@@ -175,6 +208,33 @@ test("verification checks each released file with gh attestation verify when ask
     /^Error: Attestations need a GitHub OWNER\/REPO repository\.$/u);
   await assert.rejects(verifyAttestations({ directory, state: { ...state, artifacts: [], assets: undefined }, repository: "o/r", run, log() {} }),
     /^Error: The release has no files to attest\.$/u);
+});
+
+test("verification requires exactly the files and images that were attested", async (t) => {
+  const directory = await retained(t);
+  const calls = [];
+  const run = async (program, args) => { calls.push(args); return ""; };
+  const index = "index";
+  const image = { registry: "ghcr.io", repository: "owner/example", digest: `sha256:${sha256(index)}` };
+  const attestation = { id: "77", repository: "owner/example", subjects: [...subjects, { name: "ghcr.io/owner/example", sha256: sha256(index) }] };
+  const recorded = { ...state, containers: [image], attestation };
+  const check = (changes, bytes = index) =>
+    verifyAttestations({ directory, state: { ...recorded, ...changes }, run, log() {}, publisher: { index: async () => bytes } });
+  await check();
+  assert.equal(calls.length, 5);
+  calls.length = 0;
+  // A release.json that lost its images or a file would otherwise pass without checking them.
+  for (const containers of [undefined, []]) {
+    await assert.rejects(check({ containers }),
+      /^Error: ghcr\.io\/owner\/example was attested, but release\.json no longer lists it as a file or image of the release\.$/u);
+  }
+  await assert.rejects(check({ artifacts: state.artifacts.slice(0, 1) }), /^Error: example-v0\.2\.0\.zip was attested, but/u);
+  await assert.rejects(check({ containers: [image, { ...image, registry: "docker.io" }] }),
+    /^Error: docker\.io\/owner\/example is not among the attested files and images that release\.json records\.$/u);
+  await assert.rejects(check({ containers: [{ ...image, digest: `sha256:${"b".repeat(64)}` }] }),
+    /^Error: ghcr\.io\/owner\/example has the digest sha256:b{64}, but sha256:[0-9a-f]{64} was attested\.$/u);
+  assert.deepEqual(calls, []);
+  await assert.rejects(check({}, "other"), /^Error: The container publisher returned another image for ghcr\.io\/owner\/example than sha256:/u);
 });
 
 test("npr verify checks attestations before the release and leaves them alone by default", async (t) => {

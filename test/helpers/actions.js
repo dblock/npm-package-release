@@ -61,7 +61,7 @@ export async function checkActions(t, archive, files = [
       "${{ contains(inputs.attestations, 'build-provenance') && !inputs.dry-run }}");
     assert.deepEqual(attest.with, { "subject-checksums": "${{ runner.temp }}/npr-release/attestation-subjects.txt" });
     // Preflight validates the attestation kinds before anything is built, and publication requires the requested ones.
-    for (const step of [steps[preparation - 1], steps[publicationStep]]) {
+    for (const step of [steps[preparation - 1], steps[preparation], steps[publicationStep]]) {
       assert.equal((file === "action.yml" ? step.env : releaseDefinition.jobs.release.env).NPR_ATTESTATIONS, "${{ inputs.attestations }}");
     }
     assert.equal(steps[publicationStep].env.NPR_ATTESTATION_ID, "${{ steps.attest.outputs.attestation-id }}");
@@ -237,6 +237,9 @@ if (args[0] === "attestation") {
     const changelog = await readFile(join(fixture.cwd, "CHANGELOG.md"), "utf8").catch(() => null);
     if (channel) await fixture.git("switch", "--quiet", "--detach");
     const remoteRefs = await fixture.git("ls-remote", "origin");
+    // Preparation sees the requested kinds before the attest step ran; maintenance releases don't attest.
+    const attested = branch === "master";
+    if (attested) env.NPR_ATTESTATIONS = "build-provenance";
     await command("bash", ["-euo", "pipefail", "-c", steps[preparation].run], { cwd: fixture.cwd, env });
     // Preparation, the last thing a dry run does before uploading, pushes and publishes nothing.
     assert.equal(await fixture.git("ls-remote", "origin"), remoteRefs);
@@ -249,9 +252,8 @@ if (args[0] === "attestation") {
     // The attest step signs exactly the files the release publishes or attaches, as sha256sum lines.
     assert.equal(await readFile(join(durable, "attestation-subjects.txt"), "utf8"),
       `${createHash("sha256").update(bytes).digest("hex")}  ${prepared.artifacts[0].filename}\n`);
-    // As the attest step would output them, for the publication step's environment; maintenance releases don't attest.
-    const attested = branch === "master";
-    if (attested) Object.assign(env, { NPR_ATTESTATIONS: "build-provenance", NPR_ATTESTATION_ID: "77", NPR_ATTESTATION_URL: "https://github.com/npr-test/example/attestations/77" });
+    // As the attest step would output them, for the publication step's environment.
+    if (attested) Object.assign(env, { NPR_ATTESTATION_ID: "77", NPR_ATTESTATION_URL: "https://github.com/npr-test/example/attestations/77" });
     await assert.rejects(readFile(join(durable, "checkpoint.json")), { code: "ENOENT" });
     for (const line of (await readFile(env.GITHUB_ENV, "utf8")).trim().split("\n")) {
       const equals = line.indexOf("=");

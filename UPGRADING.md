@@ -1,5 +1,17 @@
 # Upgrading
 
+## 0.8.0 to 0.9.0
+
+### Image Attestations
+
+`attestations: build-provenance` now also attests the [container images](docs/usage.md#container-images) that a stable release publishes. Workflows and `npr.config.js` need no change.
+
+`npr verify --attestations build-provenance` checks the images too. It fails for a release made before 0.9.0 that published images, because they were not attested. Check the files of such a release with `gh attestation verify`, as [Build Provenance Attestations](docs/usage.md#build-provenance-attestations) shows.
+
+For a custom `ContainerPublisher`, add an `index` method that returns the bytes of the image index under the version tag. With a custom registry client, add a `manifest` method that returns the bytes of a manifest by digest. Without them, only this check of the images fails.
+
+A custom `ContainerPublisher` must also return the same images and digests from `publish` as from `check`. The release fails after publication if they differ.
+
 ## 0.7.0 to 0.8.0
 
 ### Shared Names

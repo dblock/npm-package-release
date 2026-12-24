@@ -14,7 +14,7 @@ import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { currentExecutionProvider } from "./execution.js";
 import { attestationKinds, verifyAttestations } from "./attestation.js";
 import { channelOptions } from "./channel.js";
-import { containerOptions } from "./container.js";
+import { containerOptions, OciContainerPublisher } from "./container.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { Configuration, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
@@ -135,7 +135,10 @@ export async function verify(options: VerifyOptions = {}): Promise<ReleaseState>
   const store = services.store || new DirectoryReleaseStore(await artifactDirectory(cwd, execute, directory));
   const state = await store.read();
   if (kinds.includes("build-provenance")) {
-    await verifyAttestations({ directory: store.directory, state, repository, run: execute, log });
+    await verifyAttestations({
+      directory: store.directory, state, repository, run: execute, log, env,
+      publisher: services.containerPublisher ?? new OciContainerPublisher(),
+    });
   }
   const npm = new NpmPackage(cwd, execute);
   const publisher = state.registry === false ? null : services.publisher || npm;

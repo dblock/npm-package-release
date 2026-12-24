@@ -50,6 +50,8 @@ export interface ContainerRepositoryClient {
   hasBlob(digest: string): Promise<boolean>;
   putBlob(digest: string, bytes: Uint8Array): Promise<void>;
   manifestDigest(reference: string): Promise<string | undefined>;
+  /** The bytes of a manifest, which verification needs to check the attestation of an image. */
+  manifest?(digest: string): Promise<Uint8Array>;
   putManifest(reference: string, mediaType: string, bytes: Uint8Array): Promise<void>;
 }
 
@@ -180,6 +182,12 @@ export class RegistryClient implements ContainerRepositoryClient {
     const digest = response.headers.get("docker-content-digest");
     if (!digest) throw new RegistryError("The container registry reported no manifest digest.");
     return digest;
+  }
+
+  async manifest(digest: string): Promise<Uint8Array> {
+    const response = await this.request(`/v2/${this.repository}/manifests/${digest}`, { headers: { Accept: MANIFEST_ACCEPT } });
+    if (response.status !== 200) await this.expect(response, 200, "manifest download");
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   async putManifest(reference: string, mediaType: string, bytes: Uint8Array): Promise<void> {

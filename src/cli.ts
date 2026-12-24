@@ -18,7 +18,7 @@ export const help = `Usage: npr [--help | --version]
        npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
 
 Release publishes to npm, unless configured without a registry, and pushes Git commits/tags.
-Verify never publishes. With --attestations build-provenance, it also checks each released file with gh attestation verify.
+Verify never publishes. With --attestations build-provenance, it also checks each released file and image with gh attestation verify.
 Preflight checks the checkout, npm Trusted Publishing, push access, and repository rules without changing anything.
 Prepare validates and preserves artifacts without publishing. Release reconciles the current checkout.
 Release runs the configured successCommand or failureCommand; notify-failure runs failureCommand for an earlier failure.

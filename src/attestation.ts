@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ASSET_DIRECTORY } from "./assets.js";
+import type { ContainerPublisher } from "./container.js";
 import { releaseArtifacts } from "./services.js";
 import type { Command, Environment, Log, ReleaseState } from "./contracts.js";
 
@@ -32,7 +34,13 @@ export function attestationKinds(value: string | readonly string[] | undefined):
 /** The checksums file the prepared release lists its attestation subjects in, for `actions/attest`. */
 export const ATTESTATION_SUBJECTS = "attestation-subjects.txt";
 
-/** A file the release publishes or attaches, as an attestation subject: its released name and SHA-256 digest. */
+/** The most subjects that `actions/attest` accepts for one attestation. */
+const SUBJECT_LIMIT = 1024;
+
+/**
+ * An attestation subject: a file the release publishes or attaches, by its released name and SHA-256 digest, or a
+ * container image it pushes, by its `registry/repository` and the digest of its index in the registry.
+ */
 export interface AttestationSubject {
   readonly name: string;
   readonly sha256: string;
@@ -59,7 +67,10 @@ export function attestedFiles(directory: string, state: ReleaseState): readonly 
   ];
 }
 
-/** The released name and digest of every file the release publishes or attaches, read from the retained copies. */
+/**
+ * The name and digest of every file the release publishes or attaches, read from the retained copies, then of every
+ * container image it pushes. `CheckContainers` computed the image digests from the retained files before any push.
+ */
 export async function attestationSubjects(directory: string, state: ReleaseState): Promise<readonly AttestationSubject[]> {
   const subjects: AttestationSubject[] = [];
   for (const { name, path } of attestedFiles(directory, state)) {
@@ -67,6 +78,9 @@ export async function attestationSubjects(directory: string, state: ReleaseState
     subjects.push(Object.freeze({ name, sha256: createHash("sha256").update(await readFile(path)).digest("hex") }));
   }
   if (!subjects.length) throw new Error("The release has no files to attest.");
+  for (const { registry, repository, digest } of state.containers ?? []) {
+    subjects.push(Object.freeze({ name: `${registry}/${repository}`, sha256: digest.replace(/^sha256:/u, "") }));
+  }
   return Object.freeze(subjects);
 }
 
@@ -74,9 +88,12 @@ function checksums(subjects: readonly AttestationSubject[]): string {
   return subjects.map(({ name, sha256 }) => `${sha256}  ${name}\n`).join("");
 }
 
-/** The number of files as words, such as `1 file` or `4 files`. */
-export function fileCount(count: number): string {
-  return `${count} ${count === 1 ? "file" : "files"}`;
+/** The number of files and images as words, such as `1 file` or `4 files and 2 images`. */
+export function subjectCount(subjects: readonly { readonly name: string }[]): string {
+  const count = (number: number, noun: string) => `${number} ${noun}${number === 1 ? "" : "s"}`;
+  // Only an image has a slash in its name.
+  const images = subjects.filter(({ name }) => name.includes("/")).length;
+  return count(subjects.length - images, "file") + (images ? ` and ${count(images, "image")}` : "");
 }
 
 function attestationId(env: Environment): string | undefined {
@@ -92,8 +109,12 @@ function attestationId(env: Environment): string | undefined {
  * Publication after an attestation keeps the file that was attested, so `releaseAttestation` compares the files with it.
  */
 export async function writeAttestationSubjects(directory: string, state: ReleaseState, env: Environment = {}): Promise<void> {
-  const subjects = checksums(await attestationSubjects(directory, state));
-  await writeFile(join(directory, ATTESTATION_SUBJECTS), subjects, { flag: attestationId(env) ? "wx" : "w" }).catch((error) => {
+  const subjects = await attestationSubjects(directory, state);
+  if (attestationKinds(env.NPR_ATTESTATIONS).length && subjects.length > SUBJECT_LIMIT) {
+    throw new Error(`The release has ${subjects.length} files and images, but GitHub attests at most ${SUBJECT_LIMIT} at once.`);
+  }
+  // Preparation comes before the attest step, so a missing attestation ID is not an error here.
+  await writeFile(join(directory, ATTESTATION_SUBJECTS), checksums(subjects), { flag: env.NPR_ATTESTATION_ID?.trim() ? "wx" : "w" }).catch((error) => {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   });
 }
@@ -130,24 +151,63 @@ function attestationSigner(repo: string): string {
   return `(?i)^https://github\\.com/(${repo.replaceAll(".", "\\.")}/|dblock/npm-package-release/\\.github/workflows/release\\.yml@(refs/.*|[0-9a-f]+)$)`;
 }
 
+/** Refuse a release whose files and images are not exactly the ones that `release.json` records as attested. */
+function sameSubjects(subjects: readonly AttestationSubject[], attested: readonly AttestationSubject[]): void {
+  const released = new Map(subjects.map(({ name, sha256 }) => [name, sha256]));
+  const recorded = new Map(attested.map(({ name, sha256 }) => [name, sha256]));
+  for (const name of recorded.keys()) {
+    if (!released.has(name)) throw new Error(`${name} was attested, but release.json no longer lists it as a file or image of the release.`);
+  }
+  for (const [name, digest] of released) {
+    if (!recorded.has(name)) throw new Error(`${name} is not among the attested files and images that release.json records.`);
+    if (recorded.get(name) !== digest) throw new Error(`${name} has the digest sha256:${digest}, but sha256:${recorded.get(name)} was attested.`);
+  }
+}
+
 /**
- * Check every file the release publishes or attaches with `gh attestation verify`, which fails unless GitHub holds a
- * valid build provenance attestation for its digest, of a release that ran in the repository, from an accepted signer.
+ * Check every file and image the release publishes with `gh attestation verify`, which fails unless GitHub holds a valid
+ * build provenance attestation for its digest, of a release that ran in the repository, from an accepted signer.
+ * With an attestation in `release.json`, they must be exactly the files and images that it records.
+ * The version tag in the registry must hold the recorded image. `gh` gets the index of the image as a file, so it needs
+ * no registry login.
  */
-export async function verifyAttestations({ directory, state, repository, run, log }: {
+export async function verifyAttestations({ directory, state, repository, run, log, env = {}, publisher }: {
   readonly directory: string; readonly state: ReleaseState; readonly repository?: string; readonly run: Command; readonly log: Log;
+  readonly env?: Environment; readonly publisher?: Pick<ContainerPublisher, "index">;
 }): Promise<void> {
   const repo = repository?.trim() || state.attestation?.repository;
   if (!repo) throw new Error("Name the repository whose attestations to verify with --repo OWNER/REPO.");
   if (!/^[\w.-]+\/[\w.-]+$/u.test(repo)) throw new Error("Attestations need a GitHub OWNER/REPO repository.");
   const files = attestedFiles(directory, state);
-  if (!files.length) throw new Error("The release has no files to attest.");
-  for (const { name, path } of files) {
+  const subjects = await attestationSubjects(directory, state);
+  if (state.attestation?.subjects) sameSubjects(subjects, state.attestation.subjects);
+  const digests = new Map(subjects.map(({ name, sha256 }) => [name, sha256]));
+  const check = async (name: string, path: string) => {
     try {
       await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo)]);
     } catch (error) {
       throw new Error(`${name} has no valid attestation from ${repo}.`, { cause: error });
     }
+    log(`[npr] verified the attestation of ${name} at sha256:${digests.get(name)}`);
+  };
+  for (const { name, path } of files) await check(name, path);
+  const images = (state.containers ?? []).map((image) => ({ image, name: `${image.registry}/${image.repository}` }));
+  if (images.length) {
+    if (!publisher?.index) throw new Error("The container publisher cannot read images, so their attestations cannot be checked.");
+    const temporary = await mkdtemp(join(tmpdir(), "npr-images-"));
+    try {
+      for (const { image, name } of images) {
+        const path = join(temporary, "index.json");
+        const bytes = await publisher.index(image, { version: state.version, env });
+        if (createHash("sha256").update(bytes).digest("hex") !== digests.get(name)) {
+          throw new Error(`The container publisher returned another image for ${name} than ${image.digest}.`);
+        }
+        await writeFile(path, bytes);
+        await check(name, path);
+      }
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
   }
-  log(`[npr] verified attestations of ${fileCount(files.length)} from ${repo}`);
+  log(`[npr] verified attestations of ${subjectCount([...files, ...images])} from ${repo}`);
 }
