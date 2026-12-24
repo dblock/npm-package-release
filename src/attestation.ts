@@ -121,8 +121,18 @@ export async function releaseAttestation(directory: string, state: ReleaseState,
 }
 
 /**
- * Check every file the release publishes or attaches with `gh attestation verify FILE --repo OWNER/REPO`, which fails
- * unless GitHub holds a valid build provenance attestation for its digest from a workflow in that repository.
+ * The workflows that may sign an attestation, as a pattern for `gh attestation verify --cert-identity-regex`.
+ * The composite action signs as the workflow of `repo` that runs it, and the reusable workflow as itself. With `--repo`
+ * alone, `gh` accepts only the first. `--repo` still requires that the release ran in `repo`. The end of the pattern is
+ * a Git reference or commit, so that no other file whose name starts with `release.yml@` matches.
+ */
+function attestationSigner(repo: string): string {
+  return `(?i)^https://github\\.com/(${repo.replaceAll(".", "\\.")}/|dblock/npm-package-release/\\.github/workflows/release\\.yml@(refs/.*|[0-9a-f]+)$)`;
+}
+
+/**
+ * Check every file the release publishes or attaches with `gh attestation verify`, which fails unless GitHub holds a
+ * valid build provenance attestation for its digest, of a release that ran in the repository, from an accepted signer.
  */
 export async function verifyAttestations({ directory, state, repository, run, log }: {
   readonly directory: string; readonly state: ReleaseState; readonly repository?: string; readonly run: Command; readonly log: Log;
@@ -134,7 +144,7 @@ export async function verifyAttestations({ directory, state, repository, run, lo
   if (!files.length) throw new Error("The release has no files to attest.");
   for (const { name, path } of files) {
     try {
-      await run("gh", ["attestation", "verify", path, "--repo", repo]);
+      await run("gh", ["attestation", "verify", path, "--repo", repo, "--cert-identity-regex", attestationSigner(repo)]);
     } catch (error) {
       throw new Error(`${name} has no valid attestation from ${repo}.`, { cause: error });
     }
