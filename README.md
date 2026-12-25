@@ -97,13 +97,38 @@ This publishes the checked-in version and prepares the next patch version; pass 
 
 For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-the-placeholder) after the first release if `npr reserve` could not.
 
-## Extending the Workflow
+## Features
 
-Add [lifecycle hooks](docs/hooks.md) to run your own steps between release stages, or compose [custom classes and services](docs/workflows.md). [Test a custom workflow](docs/testing.md) locally before releasing with it.
+- [Trusted Publishing](docs/usage.md#5-configure-trusted-publishing) publishes to npm without a stored token, and [`npr bootstrap`](docs/usage.md#new-project-setup) sets up a new package.
+- [Changelogs](docs/changelogs.md) in Keep a Changelog or Intridea format become the notes of the release. You can use [GitHub's generated notes](docs/changelogs.md#github-release-notes) instead.
+- [Dry Runs](docs/usage.md#dry-run) build and check a release without publishing it.
+- [Recovery](docs/recovery.md) continues a failed release without publishing twice.
+- [Several Packages per Release](docs/usage.md#several-packages) share one version. A release can also [combine projects](docs/usage.md#several-projects), such as a GitHub Action and an npm package.
+- [Version and Release References](docs/usage.md#version-references) keep the version in other files current.
+- [Markdown Section Editing](docs/markdown.md) changes one section of a file from a hook.
+- [Next Development Version](docs/workflows.md#replace-services) is set after a release, or turned off.
+- [Floating Tags](docs/usage.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
+- [Semantic Releases](docs/semantic.md) choose versions from commit messages.
+- [Maintenance Branches](docs/usage.md#patch-branches) release patches of older versions.
+- [Prerelease Versions](docs/usage.md#prerelease-versions), such as `1.2.0-rc.1`, are marked as prereleases.
+- [Prerelease Channels](docs/usage.md#pre-release-channels) release a build after each passing CI run.
+- [GitHub-Only Releases](docs/usage.md#releases-without-a-registry) skip npm. They can ship [zip archives](docs/usage.md#zip-archives), such as browser extensions, and [JavaScript GitHub Actions](docs/usage.md#github-actions-releases).
+- [Release Assets](docs/usage.md#release-assets), such as binaries or installers, are attached to the GitHub Release.
+- [Files Built Elsewhere](docs/usage.md#download-files-built-elsewhere), in other jobs, in earlier releases or on the web, become part of a release.
+- [Archive Checks](docs/usage.md#package-contents) compare the files in the npm package with Git before it is published.
+- [Container Images](docs/usage.md#container-images) publish to registries with a stable release.
+- [Build Provenance](docs/usage.md#build-provenance-attestations) can be signed for packages and release files and, from 0.9.0, container images.
+- [SBOMs](docs/usage.md#sbom) list what is in a release. From 0.9.0, npr attaches one to the GitHub Release. It [generates one](docs/usage.md#generate-an-sbom) for npm packages, or [uses yours](docs/usage.md#publish-your-own-sbom), which can also cover release assets and container images. npr can [sign the SBOM](docs/usage.md#sbom-attestations) for every published file and image.
+- [Verification](docs/recovery.md#verify) checks a published release. From 0.9.0, it can also check the signatures of its [build provenance](docs/usage.md#build-provenance-attestations) and [SBOM](docs/usage.md#sbom-attestations), including those made by the reusable workflow.
+- [Hooks](docs/hooks.md) and [Project Commands](docs/usage.md#success-and-failure-commands) run your code between release stages, or after a release succeeds or fails. [Custom classes and services](docs/workflows.md) replace or reorder the stages.
+- [Testing a Release](docs/testing.md) runs your release configuration against a temporary repository, with local publication. Use it before you release with a custom workflow.
+- [Pinned Runners and Containers](docs/usage.md#run-on-a-pinned-runner-or-container) replace the default runner.
+- [Custom Jobs](docs/usage.md#composite-action) use the composite action in your own workflow.
 
 ## Documentation
 
 - [Detailed Usage](docs/usage.md): setup, CLI, API, configuration, and defaults, including [Version References](docs/usage.md#version-references), [Releases Without a Registry](docs/usage.md#releases-without-a-registry), [Zip Archives](docs/usage.md#zip-archives), [GitHub Actions Releases](docs/usage.md#github-actions-releases), [Floating Tags](docs/usage.md#floating-tags), [Patch Branches](docs/usage.md#patch-branches), and [Container Images](docs/usage.md#container-images).
+- SBOMs: [configure or generate one](docs/usage.md#sbom), [sign it](docs/usage.md#sbom-attestations), and [verify it](docs/usage.md#sbom-attestations).
 - [Changelog Templates](docs/changelogs.md): contribution prompts and categories.
 - [Semantic Releases](docs/semantic.md): opt-in Conventional Commits versioning and generated notes.
 - [Lifecycle Hooks](docs/hooks.md) and the [Lifecycle Hook Example](examples/lifecycle-hooks/README.md): ordered stage extensions.

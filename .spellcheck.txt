@@ -7,6 +7,7 @@ Intridea
 Lifecycle
 LCOV
 OIDC
+SBOMs
 SVG
 dblock
 gemspec
