@@ -80,6 +80,31 @@ test("packed bytes must match the blob at the release commit", async (t) => {
   await assert.rejects(manifest.audit({ generated: ["dist/**"], downloads: ["vendor"] }), /differ from Git at [0-9a-f]{12}: package\.json\./u);
 });
 
+test("a leading ! or # in generatedFiles is an ordinary character", async (t) => {
+  const { audit } = await packed(t, async (cwd) => {
+    await writeFile(join(cwd, "index.js"), "export const changed = true;\n");
+    await writeFile(join(cwd, "lib", "binary.bin"), "changed");
+    for (const name of ["!built.js", "#built.js", "built.js"]) await writeFile(join(cwd, name), "built\n");
+  }, {
+    before: (cwd) => writeFile(join(cwd, "package.json"), JSON.stringify({
+      name: "audit-example", version: "1.0.0", files: ["index.js", "lib/", "dist/", "?built.js", "built.js"],
+    })),
+  });
+  const rejected = (generated, missing, differing = "index.js, lib/binary.bin") => assert.rejects(audit({ generated: ["dist/**", ...generated] }), (error) => {
+    assert.equal(/not in Git at [0-9a-f]{12}: (.*?)\. Commit/u.exec(error.message)?.[1], missing, generated.join());
+    assert.equal(/differ from Git at [0-9a-f]{12}: (.*?)\. Commit/u.exec(error.message)?.[1], differing, generated.join());
+    return true;
+  });
+  await rejected([], "!built.js, #built.js, built.js");
+  for (const pattern of ["!foo.js", "!lib/foo.js", "!**/foo.js", "!!index.js", "!index.js", "#foo.js"]) {
+    await rejected([pattern], "!built.js, #built.js, built.js");
+  }
+  await rejected(["!built.js"], "#built.js, built.js");
+  await rejected(["!*.js"], "#built.js, built.js");
+  await rejected(["#built.js"], "!built.js, built.js");
+  await rejected(["!built.js", "#*.js", "built.js", "index.js"], undefined, "lib/binary.bin");
+});
+
 test("line endings that Git converts on checkout and SHA-256 repositories still match", async (t) => {
   const converted = await packed(t, async () => {}, {
     before: async (cwd) => {
@@ -137,6 +162,11 @@ test("a release fails before tagging or publishing when the package holds files 
     /npm package files are not in Git at [0-9a-f]{12}: dist\/built\.js\./u);
   assert.equal(fixture.published.length, 0);
   assert.equal((await fixture.git("tag", "--list")).trim(), "");
+  const negated = await buildOutputFixture(t);
+  await assert.rejects(release(new ReleaseWorkflow({ ...negated.config, generatedFiles: ["!foo.js"] }), negated),
+    /npm package files are not in Git at [0-9a-f]{12}: dist\/built\.js\./u);
+  assert.equal(negated.published.length, 0);
+  assert.equal((await negated.git("tag", "--list")).trim(), "");
   const generated = await buildOutputFixture(t);
   await generated.assertReleased(await release(new ReleaseWorkflow({ ...generated.config, generatedFiles: ["dist/**"] }), generated));
 });
