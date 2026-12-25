@@ -8,6 +8,7 @@
 - [#123](https://github.com/dblock/npm-package-release/pull/123): Publish the SBOM that your project builds with `sbom: "build/release.spdx.json"`, sign it for every published file and container image with `attestations: sbom`, and check it with `npr verify --attestations sbom` - [@dblock](https://github.com/dblock).
 - [#125](https://github.com/dblock/npm-package-release/pull/125): Generate the SBOM of the released npm packages with `sbom: { generate: "cyclonedx" }`, which runs `npm sbom` and takes the versions from the lockfile - [@dblock](https://github.com/dblock).
 - [#126](https://github.com/dblock/npm-package-release/pull/126): Check with `npr verify --attestations sbom` that the SBOM signed for each file and container image is the one of the release - [@dblock](https://github.com/dblock).
+- [#127](https://github.com/dblock/npm-package-release/pull/127): A leading `!` or `#` in a `generatedFiles` glob is an ordinary character. An entry such as `!foo.js` exempted almost every packed file from the comparison with Git, and now usually matches nothing; see [UPGRADING](UPGRADING.md#generated-files) - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

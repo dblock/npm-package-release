@@ -20,6 +20,12 @@ A custom `ExecutionProvider` needs an `output(name, value)` method for the `sbom
 
 In TypeScript, the `sbom` key of `Configuration` is a `string` or a `GeneratedSbom`. `AttestationKind` and `ATTESTATION_KINDS` have the new value `sbom`. So the `kind` of the `ReleaseAttestation` in `release.json` can be `sbom`. With both kinds, it is `build-provenance`, and the new `sbom` field has the ID and URL of the other attestation. The error of `npr verify --attestations` now names the kind that is missing.
 
+### Generated Files
+
+A leading `!` in a [`generatedFiles`](docs/usage.md#package-contents) glob no longer negates it. An entry such as `!foo.js` exempted almost every packed file from the comparison with Git. Now it matches only a file with that exact name, so it usually matches nothing, and npr does not report that. Remove such entries, and list only the files that your build writes. Also replace an entry such as `!(foo.js)`, which still matches every top-level file except `foo.js`. A release that depended on one now fails before tagging and names the files that are not in Git or differ from it.
+
+A leading `#` made an entry a comment. Now `#foo.js` matches a file with that name.
+
 ## 0.7.0 to 0.8.0
 
 ### Shared Names

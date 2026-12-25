@@ -15,6 +15,9 @@ export function generatedPatterns(generated: unknown): readonly string[] | undef
   return Object.freeze([...generated]);
 }
 
+/** A leading `!` or `#` is an ordinary character: a negated glob would exempt nearly every file from the check. */
+const MATCH_OPTIONS = { dot: true, nonegate: true, nocomment: true } as const;
+
 async function packedFiles(root: string, prefix = ""): Promise<string[]> {
   const files: string[] = [];
   for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
@@ -46,7 +49,7 @@ export async function auditPackage(archive: string, { run, commit, generated = [
     const [mode, type, object] = info.split(" ");
     if (type === "blob" && mode !== "120000") tree.set(path, object);
   }
-  const allowed = (path: string, repository: string) => generated.some((pattern) => minimatch(path, pattern, { dot: true })) ||
+  const allowed = (path: string, repository: string) => generated.some((pattern) => minimatch(path, pattern, MATCH_OPTIONS)) ||
     downloads.some((directory) => repository.startsWith(`${directory.replace(/\/+$/u, "")}/`));
   const temporary = await mkdtemp(join(tmpdir(), "npr-audit-"));
   try {

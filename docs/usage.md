@@ -344,7 +344,7 @@ import { ReleaseWorkflow } from "npm-package-release";
 export default new ReleaseWorkflow({ generatedFiles: ["dist/**"] });
 ```
 
-Patterns use `/` separators and match paths inside the package, such as `dist/**` or `types/*.d.ts`. Files under a [`download`](#download-files-built-elsewhere) directory are always allowed. Line endings that Git converts on checkout, such as with `core.autocrlf`, still match.
+Patterns use `/` separators and match paths inside the package, such as `dist/**` or `types/*.d.ts`. A leading `!` or `#` is an ordinary character, so `!foo.js` does not exclude `foo.js`. Files under a [`download`](#download-files-built-elsewhere) directory are always allowed. Line endings that Git converts on checkout, such as with `core.autocrlf`, still match.
 
 A package packed from a [GitHub Action's build commit](#several-projects) is checked against that commit, which already holds the build output. A package in a subdirectory of the repository is checked against the files in that directory. Zip archives and action build commits are not audited.
 
