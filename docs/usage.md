@@ -372,7 +372,7 @@ export default new ReleaseWorkflow({
 Rules:
 
 - Paths are relative to the repository root with `/` separators. Absolute paths, `..`, backslashes, and `.git` paths are rejected.
-- A literal path must be an existing file. A glob (`*`, `?`, `[...]`, `{a,b}`) matches tracked files, including hidden ones, and may match nothing.
+- A literal path must be an existing file. A glob (`*`, `?`, `[...]`, `{a,b}`) matches tracked files, including hidden ones, and may match nothing. It does not match a file that a [hook](hooks.md) deleted.
 - Every pattern must match at least once in every selected UTF-8 file. Only the `version` captures change; all other bytes are kept.
 - A capture followed by `-` or `+` and a letter or digit fails, because it would leave a prerelease suffix such as `-rc.1` behind. If your versions can be prereleases, capture the suffix with `(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`.
 - Files selected by several entries get all their patterns, `versionReferences` first.

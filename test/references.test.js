@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import test from "node:test";
-import { prepare, release, InitializeRelease, PatchDevelopment, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
+import { prepare, release, InitializeRelease, LifecycleHooks, PatchDevelopment, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
 const manifestVersion = /"version": "(?<version>\d+\.\d+\.\d+)"/u;
@@ -119,6 +119,43 @@ test("missing, unmatched, uncaptured, non-text, and escaping references fail bef
   await reset();
   await assert.rejects(new InitializeRelease({ ...fixture.config, versionReferences: { "/etc/passwd": [manifestVersion] } })
     .run(fixture), /paths must be relative/u);
+});
+
+const deleting = (step, ...paths) => new LifecycleHooks().before(step, {
+  id: "delete-files", run: async ({ context }) => { for (const path of paths) await rm(join(context.cwd, path)); },
+});
+
+test("a glob does not match a file that a hook deletes before the release commit", async (t) => {
+  const fixture = await referencesFixture(t);
+  const workflow = new ReleaseWorkflow({ ...fixture.config, ...references, hooks: deleting("prepare", "docs/.hidden.md") });
+  const result = await release(workflow, { ...fixture, version: "0.2.0" });
+  assert.equal(result.verification, "verified");
+  assert.equal((await fixture.git("ls-tree", "-r", "--name-only", "v0.2.0", "docs")).trim(), "docs/guides/install.md");
+  assert.match(await fixture.git("show", "v0.2.0:docs/guides/install.md"), /example@0\.2\.0 or/u);
+  assert.equal(await fixture.git("status", "--porcelain"), "");
+});
+
+test("a glob does not match a file that a hook deletes before the next-development commit", async (t) => {
+  const fixture = await referencesFixture(t);
+  const workflow = new ReleaseWorkflow({ ...fixture.config, ...references,
+    versionReferences: { "public/*.json": [manifestVersion] }, hooks: deleting("next", "docs/.hidden.md", "public/manifest.json") });
+  const result = await release(workflow, { ...fixture, version: "0.2.0" });
+  assert.equal(result.verification, "verified");
+  assert.match(await fixture.git("show", "v0.2.0:docs/.hidden.md"), /example@0\.2\.0/u);
+  assert.equal((await fixture.git("ls-tree", "-r", "--name-only", "origin/master", "docs", "public")).trim(), "docs/guides/install.md");
+  assert.equal(await fixture.git("status", "--porcelain"), "");
+});
+
+test("a deleted file with a literal path and a file outside a sparse checkout still stop the release", async (t) => {
+  const fixture = await referencesFixture(t);
+  await assert.rejects(prepare(new ReleaseWorkflow({ ...fixture.config, ...references, hooks: deleting("prepare", "README.md") }), fixture),
+    /Version reference file is missing: README\.md/u);
+  await fixture.git("reset", "--hard", "-q", "origin/master");
+  await fixture.git("update-index", "--skip-worktree", "docs/.hidden.md");
+  await rm(join(fixture.cwd, "docs", ".hidden.md"));
+  await assert.rejects(prepare(new ReleaseWorkflow({ ...fixture.config, ...references }), fixture),
+    /Version reference file is missing: docs\/\.hidden\.md/u);
+  assert.equal(fixture.published.length, 0);
 });
 
 test("reference options are validated and copied when workflows are constructed", () => {

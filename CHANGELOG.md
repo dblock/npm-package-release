@@ -10,6 +10,7 @@
 - [#126](https://github.com/dblock/npm-package-release/pull/126): Check with `npr verify --attestations sbom` that the SBOM signed for each file and container image is the one of the release - [@dblock](https://github.com/dblock).
 - [#127](https://github.com/dblock/npm-package-release/pull/127): A leading `!` or `#` in a `generatedFiles` glob is an ordinary character. An entry such as `!foo.js` exempted almost every packed file from the comparison with Git, and now usually matches nothing; see [UPGRADING](UPGRADING.md#generated-files) - [@dblock](https://github.com/dblock).
 - [#128](https://github.com/dblock/npm-package-release/pull/128): The README lists what npr can do, with links to the documentation, including how to generate, sign and verify an SBOM - [@dblock](https://github.com/dblock).
+- [#129](https://github.com/dblock/npm-package-release/pull/129): A glob in `versionReferences` or `releaseReferences` no longer matches a file that a hook deleted, which stopped the release, sometimes after publication - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)
