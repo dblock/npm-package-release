@@ -86,9 +86,13 @@ export async function updateReferences(
     const matcher = new Minimatch(normalizedSelector(selector), MATCH_OPTIONS);
     return matcher.hasMagic() ? matcher : null;
   });
-  const tracked = matchers.some(Boolean)
-    ? (await run("git", ["ls-files", "-z", "--cached"])).split("\0").filter(Boolean)
-    : [];
+  const list = async (kind: string) => (await run("git", ["ls-files", "-z", kind])).split("\0").filter(Boolean);
+  let tracked: readonly string[] = [];
+  if (matchers.some(Boolean)) {
+    // Git lists a file that a hook deleted without staging. One outside a sparse checkout is not listed as deleted.
+    const deleted = new Set(await list("--deleted"));
+    tracked = (await list("--cached")).filter((path) => !deleted.has(path));
+  }
   const files = new Map<string, { path: string; selections: Selection[] }>();
   for (const [index, selection] of plan.entries()) {
     const matcher = matchers[index];
