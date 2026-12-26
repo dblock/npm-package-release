@@ -52,14 +52,14 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@cspell/dict-en_us": "4.4.43",
-    "@cspell/dict-software-terms": "5.4.11",
+    "@cspell/dict-en_us": "4.4.46",
+    "@cspell/dict-software-terms": "5.4.16",
     "@eslint/js": "10.0.1",
-    "@eslint/markdown": "9.0.0",
+    "@eslint/markdown": "9.1.0",
     "@types/node": "22.20.7",
     "@types/semver": "7.8.0",
     "c8": "12.0.0",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "eslint-plugin-markdown-preferences": "0.44.0",
     "eslint-plugin-markdown-preferences-paragraph": "0.3.0",
     "eslint-plugin-prose-spellcheck": "0.2.0",
@@ -67,7 +67,7 @@
     "testlanes": "0.3.0",
     "title-case": "4.3.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.77.0"
   },
   "overrides": {
     "micromark-extension-math": {
