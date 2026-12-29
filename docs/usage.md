@@ -262,6 +262,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `defaultBranch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `defaultBranch` or `branches`, not both. |
 | `branchUpdates` | `"push"` | `"push"` pushes the release and next-version commits to the branch. `"pull-request"` brings them there with a [pull request](#releases-through-pull-requests). `"none"` pushes only the release tag; see [Tag-Only Releases](#tag-only-releases). |
+| `tagUpdates` | `"commit"` | `"commit"` puts the release tag on a commit with the version, references, changelog and other prepared files. `"none"` [tags the source commit as it is](#tag-the-source-commit). |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
 | `channels` | None | [Pre-release channels](#pre-release-channels) by name, such as `{ next: new Channel() }`. A `version` that names one releases a build of it. |
@@ -274,7 +275,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `releaseReferences` | None | Files kept at the released version; see [Version References](#version-references). |
 | `floatingTags` | None | `["major", "minor"]` or `["major"]`; see [Floating Tags](#floating-tags). |
 | `prepare` | None | Extra release edits after version and changelog updates. |
-| `validator` | `new HookValidator()` | A `ReleaseValidator`. `HookValidator({ validate, validateArtifact })` adds checks; the default runs `npm test` and `npm run lint` on release and next-version files. |
+| `validator` | `new HookValidator()` | A `ReleaseValidator`. `HookValidator({ validate, validateArtifact })` adds checks; the default runs `npm test` and `npm run lint` on release and next-version files. Its programs get `NPR_RELEASE_VERSION`, except for the next version. |
 | `next` | None | Extra next-version edits. Requires `development`. |
 | `successCommand`, `failureCommand` | None | A program and its arguments, such as `["node", "scripts/notify.js"]`, run after a release succeeds or fails; see [Success and Failure Commands](#success-and-failure-commands). |
 | `verifier` | `RegistryVisibility` | A `RegistryVerifier`. `new RegistryVisibility(publisher, { attempts: 30, delay: 10000 })` sets lookups (at most 60 attempts, delay at most 60000 ms). The default is 60 lookups, 10 seconds apart, because npm can take minutes to list a new version. Omit or `null` when `publisher` is `null`. |
@@ -289,7 +290,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `generatedFiles` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
 | `provider` | Local/GitHub detection | An `ExecutionProvider`; per-run selection wins. |
 
-Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds, `0` for no limit). The default `npm test` and `npm run lint` validation has no limit. See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
+Hooks receive a frozen context with `cwd`, `version`, `releasedVersion`, `previousVersion`, `date` (`YYYY-MM-DD`), `phase`, `execution`, and `run(program, argumentArray, options)`, plus `archive` and `consumer` for artifact hooks. In next-version hooks, `version` is the development version and `PACKAGE_ARCHIVE` is empty. Programs that other hooks run get the released version in `NPR_RELEASE_VERSION`. `run` returns standard output, rejects nonzero exits, and accepts `cwd`, `env`, and `timeout` (default 120 seconds, `0` for no limit). The default `npm test` and `npm run lint` validation has no limit. See [Execution Providers and Contexts](execution.md) for `execution` and `observer` notifications.
 
 The changelog class selects the format; it is not detected from the file. `KeepAChangelog` (default) reads notes under `## [Unreleased]`. `IntrideaChangelog` reads them under `## 0.1.0 (Next)`, with a `- Your contribution here.` placeholder. See [Changelog Templates](changelogs.md) for headings, prompts, categories and custom classes.
 
@@ -864,6 +865,32 @@ Date the changelog section in an ordinary pull request, such as `## [1.2.0] - 20
 
 A custom `repository` must have the same `branchUpdates` value and implement `pushTag`.
 
+### Tag the Source Commit
+
+A tag-only release can also leave every file alone, so its tag is on the commit of the branch that you release. Set `tagUpdates` to `"none"`:
+
+```js
+import { ReleaseWorkflow, ZipArchive } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  branchUpdates: "none",
+  tagUpdates: "none",
+  project: new ZipArchive({ build: ["npm", "run", "build"], directory: "build" }),
+  publisher: null,
+});
+```
+
+- **Archives:** `package.json` can keep a placeholder, such as `0.0.0`, when every project is a [`ZipArchive`](#zip-archives). The file names, the GitHub Release and the tag have the released version. Your build gets it in `NPR_RELEASE_VERSION`, for example as `process.env.NPR_RELEASE_VERSION || manifest.version`. A build from the tag without the variable shows the version in `package.json`.
+- **Commands:** validation, artifact checks, `packageCommand` and hooks get `NPR_RELEASE_VERSION` too, also without this setting. Validation of the next development version does not.
+- **npm packages:** an npm package takes its version from `package.json`. So a release with one stops before it pushes or publishes, unless `package.json` already has the released version. This includes packages that are only attached to the GitHub Release.
+- **Prepared files:** the release stops before it builds if a [reference](#version-references), a `prepare` hook or anything else changes a tracked file, or adds one that Git does not ignore.
+- **Channel builds:** a [channel](#pre-release-channels) needs a project whose packages are all `ZipArchive`s. The tag is on the tested commit.
+- **Date:** `NPR_RELEASE_DATE` and the `date` of hooks are the day of the source commit, so a rerun on a later day builds the same files.
+- **Semantic releases:** they need `changelog: null`, because the notes have no commit to go to.
+- **GitHub Actions:** a [`GitHubAction`](#github-actions-releases) is refused, because its tag needs a commit with the build output.
+
+A custom `repository` must have the same `tagUpdates` value, and stop when preparation changes a file.
+
 ## Floating Tags
 
 Set `floatingTags` to move `vX` and `vX.Y` tags to each release, so users can reference `owner/example@v1`. It is off by default; `SemanticReleaseWorkflow` also accepts it.
@@ -976,7 +1003,7 @@ Names and versions:
 
 What a build changes:
 
-- The release commit holds the version in `package.json`, the lockfile and `versionReferences`, plus `prepare` hook edits. Only its tag is pushed, and the checkout is left detached there. Branches, the changelog, `releaseReferences` and [floating tags](#floating-tags) don't change.
+- The release commit holds the version in `package.json`, the lockfile and `versionReferences`, plus `prepare` hook edits. Only its tag is pushed, and the checkout is left detached there. With [`tagUpdates: "none"`](#tag-the-source-commit), there is no such commit, and the tag is on the tested one. Branches, the changelog, `releaseReferences` and [floating tags](#floating-tags) don't change.
 - The notes list the commits since the last stable `vX.Y.Z` tag, or come from [`GitHubReleaseNotes`](changelogs.md#github-release-notes).
 - With `github`, the GitHub Release is a prerelease with the same [release assets](#release-assets), [downloads](#download-files-built-elsewhere) and [attestations](#build-provenance-attestations) as a release. `ArtifactDownload` reads artifacts of the release run, not of the CI run that triggered it.
 - Add `npm` to `destinations` to publish to npm with the channel as the dist-tag, never `latest`. A build from a patch branch uses `CHANNEL-BRANCH`, such as `next-1-stable`, so it never moves the channel's dist-tag back to an older line. A custom `publisher` is used as given. Manual [prereleases](#prerelease-versions) also use `next` by default, so with a channel named `next`, set `prereleaseDistTag` to another tag, such as `rc`.
@@ -987,7 +1014,8 @@ Where and how builds run:
 - Builds come from the default branch or, with [`branches`](#patch-branches), only from the branches it lists, so include the default branch to keep building from it. A detached commit that the remote branch contains also works, such as the one CI tested. Outside Actions, a detached commit builds only as the default branch, so the list must include it. Other branches are rejected.
 - With `keep`, builds of every branch count together by version, so builds of an older line are deleted first. The highest build of each base version always stays, because it numbers the next one. Prereleases tagged on any release branch are manual and stay.
 - A new build of an older commit fails once a stable release on its branch is not lower than the build. With `branchUpdates: "none"`, it fails when the commit does not have the changes of that release.
-- A rerun for the same commit finds the tag built from it and finishes that build. It keeps the version, even after a newer stable release. Matching hosted assets are reused, and differing ones fail.
+- Builds of a declared channel never stop a release with a lower version. Keep the channel in `channels` while its tags exist, because builds of a removed channel count as ordinary prereleases. With `tagUpdates: "none"`, a manual prerelease named like a build counts as a build, so give those another name.
+- A rerun for the same commit finds the tag built from it and finishes that build. It keeps the version, even after a newer stable release. After a change of `tagUpdates`, the commit gets a new build. After a change back to `"commit"`, `keep` does not delete the builds tagged on source commits, so delete those yourself. Matching hosted assets are reused, and differing ones fail.
 - The tag is pushed before npm publication and claims the number. If another run pushes it first, the release fails before publishing. Run it again for the next number.
 - `SemanticReleaseWorkflow` rejects `channels` and channel versions.
 

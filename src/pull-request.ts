@@ -9,7 +9,7 @@ export const PULL_REQUEST_ADVICE = 'Or set branchUpdates: "none" to release with
  * Stops a new release until the pull request of the last release from the same branch is merged. Until then the branch
  * has the old version and changelog, so another release could publish the same changelog entries again.
  */
-export async function checkMerged(host: PullRequestHost, git: GitCommand, target: RemoteBranch): Promise<void> {
+export async function checkMerged(host: PullRequestHost, git: GitCommand, target: RemoteBranch & { readonly channels?: readonly string[] }): Promise<void> {
   const release = await unmergedRelease(git, target);
   if (!release) return;
   const { version, tag, commit, placement } = release;
@@ -42,7 +42,7 @@ export async function checkMerged(host: PullRequestHost, git: GitCommand, target
 }
 
 /** Stops a channel build, whose version comes from the branch, while the pull request of the last release is open. */
-export async function checkChannel(host: PullRequestHost, git: GitCommand, target: RemoteBranch): Promise<void> {
+export async function checkChannel(host: PullRequestHost, git: GitCommand, target: RemoteBranch & { readonly channels?: readonly string[] }): Promise<void> {
   const version = (await unmergedRelease(git, target))?.version;
   if (version === undefined) return;
   const open = (await host.find(pullRequestBranch(version))).find(({ base, state }) => base === target.branch && state === "open");

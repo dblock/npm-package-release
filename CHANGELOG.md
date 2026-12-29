@@ -16,6 +16,8 @@
 - [#133](https://github.com/dblock/npm-package-release/pull/133): Release through a pull request with `branchUpdates: "pull-request"`. The release pushes only its tag, and opens a pull request with the release commit and the next version - [@dblock](https://github.com/dblock).
 - [#135](https://github.com/dblock/npm-package-release/pull/135): Recommend `branchUpdates: "pull-request"` or `"none"` when the rules of the release branch refuse a direct push. Preflight does so in its error, and `npr trust` and `npr bootstrap` do so at setup - [@dblock](https://github.com/dblock).
 - [#136](https://github.com/dblock/npm-package-release/pull/136): With `branchUpdates: "none"`, take the version of a channel build from the last stable release when `package.json` has no higher one, so `package.json` can keep a placeholder such as `0.0.0` - [@dblock](https://github.com/dblock).
+- [#137](https://github.com/dblock/npm-package-release/pull/137): Tag the source commit itself with `tagUpdates: "none"`. The release changes no file, and your build gets the released version as `NPR_RELEASE_VERSION` - [@dblock](https://github.com/dblock).
+- [#137](https://github.com/dblock/npm-package-release/pull/137): Give `NPR_RELEASE_VERSION` to validation, artifact checks, builds and hooks too, except for the next development version - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

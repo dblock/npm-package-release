@@ -43,7 +43,8 @@ import { checkChannel, checkMerged, openPullRequest } from "./pull-request.js";
 export function scopedCommand(cwd: string, run: Command, timezone: string, phase: string, env: Environment): Command {
   return (program, args, options = {}) => run(program, args, {
     cwd, ...options,
-    env: { ...env, TZ: timezone, ...(phase === "next" ? { PACKAGE_ARCHIVE: "" } : {}), ...options.env },
+    // The next development version is not the released one.
+    env: { ...env, TZ: timezone, ...(phase === "next" ? { PACKAGE_ARCHIVE: "", NPR_RELEASE_VERSION: undefined } : {}), ...options.env },
   });
 }
 
@@ -166,7 +167,7 @@ function isReleaseContext(value: unknown): value is ReleaseContext<string> {
 
 // The type requires every configuration key here, so a new setting cannot be rejected as unknown.
 const CONFIGURATION: Record<keyof Configuration, true> = {
-  hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, branchUpdates: true, distTag: true, prereleaseDistTag: true,
+  hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, branchUpdates: true, tagUpdates: true, distTag: true, prereleaseDistTag: true,
   channels: true, remote: true, timezone: true, versionReferences: true, releaseReferences: true, floatingTags: true,
   assets: true, sbom: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
   successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, pullRequests: true, repository: true,
@@ -212,6 +213,7 @@ function validateConfig(config: Configuration): void {
   referenceOptions(config);
   floatingTagOptions(config);
   branchUpdateOptions(config);
+  tagUpdateOptions(config);
   developmentOptions(config);
   branchOptions(config);
   prereleaseOptions(config);
@@ -257,6 +259,37 @@ export function branchOptions(config: Configuration): Pick<Configuration, "branc
   if (config.defaultBranch !== undefined) throw new Error("Configure defaultBranch or branches, not both.");
   if (config.distTag !== undefined) distTag(config.distTag);
   return { branches: Object.freeze([...branches]) };
+}
+
+/** Whether a project builds an archive that does not take its version from package.json. */
+const archives = (project: PackageProject) => project instanceof GitHubAction || project instanceof ZipArchive;
+
+/** The validated `tagUpdates` setting, checked against the settings that need a commit with the released version. */
+export function tagUpdateOptions(config: Configuration): Pick<Configuration, "tagUpdates"> {
+  if (!config || typeof config !== "object" || config.tagUpdates === undefined) return {};
+  const { tagUpdates } = config;
+  if (tagUpdates !== "commit" && tagUpdates !== "none") throw new Error('tagUpdates must be "commit" or "none".');
+  if (tagUpdates === "commit") return { tagUpdates };
+  const source = 'tagUpdates: "none" releases the source commit as it is, so';
+  if (config.branchUpdates !== "none") throw new Error(`${source} branchUpdates must be "none".`);
+  const projects = configuredProjects(config);
+  if (projects.some((project) => project instanceof GitHubAction)) {
+    throw new Error(`${source} it cannot tag the build commit of a GitHubAction; use tagUpdates: "commit".`);
+  }
+  const [channel] = Object.keys(config.channels ?? {});
+  if (channel !== undefined && !(projects.length && projects.every(archives))) {
+    throw new Error(`Channel ${channel} builds an npm package, which needs the version of each build in package.json, so tagUpdates must be "commit".`);
+  }
+  return { tagUpdates };
+}
+
+/** Fails when an npm package would have another version than the release, because `tagUpdates: "none"` writes none into package.json. */
+export function checkSourceVersion(config: Configuration, manifest: PackageManifest, version: string): void {
+  if (config.tagUpdates !== "none" || manifest.version === version) return;
+  const projects = configuredProjects(config);
+  if (projects.length && projects.every(archives)) return;
+  throw new Error(`An npm package takes its version from package.json, which has ${manifest.version}, and tagUpdates: "none" does not write ${version} into it. ` +
+    "Set the version on the branch first.");
 }
 
 export function floatingTagOptions(config: Configuration): Pick<Configuration, "floatingTags"> {
@@ -326,15 +359,14 @@ export function configuredProjects(config: Configuration): readonly PackageProje
 export function validateDestinations(config: Configuration): void {
   if (!config || typeof config !== "object") return;
   const projects = configuredProjects(config);
-  const zip = (project: PackageProject) => project instanceof GitHubAction || project instanceof ZipArchive;
-  if (projects.some(zip) && config.host === null) {
+  if (projects.some(archives) && config.host === null) {
     throw new Error("A ZIP archive needs a release host to attach it to; omit host: null.");
   }
-  if (projects.length && projects.every(zip) && config.publisher !== null) {
+  if (projects.length && projects.every(archives) && config.publisher !== null) {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
   validateSbom(config);
-  if (typeof config.sbom === "object" && (config.publisher === null || projects.some(zip) || config.assets !== undefined || config.containers !== undefined)) {
+  if (typeof config.sbom === "object" && (config.publisher === null || projects.some(archives) || config.assets !== undefined || config.containers !== undefined)) {
     throw new Error("sbom: { generate: \"cyclonedx\" } describes only npm packages that are published to a registry, so a release with publisher: null, " +
       "archives, assets or container images needs the path of an SBOM that your project builds.");
   }
@@ -449,11 +481,12 @@ export async function releaseRepository(config: Configuration, cwd: string, exec
   if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
     throw new Error("Run releases from the repository root.");
   }
-  const { branchUpdates = "push" } = config;
+  const { branchUpdates = "push", tagUpdates = "commit" } = config;
   const repository = config.repository ||
     new Git(execute, {
       defaultBranch: config.defaultBranch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
-      sourceBranch: provider.sourceBranch, branchUpdates, userName: config.gitUserName, userEmail: config.gitUserEmail,
+      sourceBranch: provider.sourceBranch, branchUpdates, tagUpdates, channels: Object.keys(config.channels ?? {}),
+      userName: config.gitUserName, userEmail: config.gitUserEmail,
     });
   if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
     throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
@@ -462,6 +495,7 @@ export async function releaseRepository(config: Configuration, cwd: string, exec
   if ((repository.branchUpdates ?? "push") !== branchUpdates || required.some((method) => typeof repository[method] !== "function")) {
     throw new Error(`branchUpdates: "${branchUpdates}" requires a repository with the same branchUpdates${required.length ? ` that implements ${required.join(" and ")}` : ""}.`);
   }
+  if ((repository.tagUpdates ?? "commit") !== tagUpdates) throw new Error(`tagUpdates: "${tagUpdates}" requires a repository with the same tagUpdates.`);
   await repository.initialize(sourceCommit);
   provider.validateReleaseBranch(repository.branch, { channel });
   return repository;
@@ -478,14 +512,14 @@ export function checkRequestedVersion(config: Configuration, requested: string |
  * Stops a new release through a pull request that is not made from the head of its branch, or while the pull request of the
  * last release waits. A rerun finishes its own release. It may start before the tag is pushed, after the branch moved.
  */
-export async function checkNewRelease(host: PullRequestHost, run: Command, { branch, remote, initialCommit }: ReleaseRepository,
+export async function checkNewRelease(host: PullRequestHost, run: Command, { branch, remote, initialCommit, channels }: ReleaseRepository,
   { version, rerun }: { readonly version?: string; readonly rerun: boolean }): Promise<boolean> {
   const git = (...args: string[]) => run("git", args);
   if (version !== undefined && await releasedAt(git, version, initialCommit, remote)) return false;
   if (!rerun && await branchHead(git, { remote, branch }) !== initialCommit) {
     throw new Error(`${version === undefined ? "A release" : `Release ${version}`} must start from the latest commit of ${branch}; update the checkout, or start a new run.`);
   }
-  await checkMerged(host, git, { remote, branch });
+  await checkMerged(host, git, { remote, branch, channels });
   return true;
 }
 
@@ -582,6 +616,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     }
     await repository.current(repository.initialCommit, version);
     await repository.checkVersion?.(version);
+    checkSourceVersion(config, manifest, version);
     if (channel === undefined) await checkDatedChangelog(config, version, cwd);
     // Channel releases and prereleases never move floating tags.
     if (config.floatingTags && channel === undefined && !isPrerelease(version)) {
@@ -591,7 +626,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const date = env.NPR_RELEASE_DATE ? today : await repository.releaseDate?.(version) ?? today;
     const captured = await this.capture(execute, provider, env, repository.initialCommit,
       await repository.sourceOf?.(version) ?? repository.initialCommit, manifest.version, date);
-    env = captured.env;
+    env = Object.freeze({ ...captured.env, NPR_RELEASE_VERSION: version });
     const { previousVersion } = captured;
     execute = scopedCommand(cwd, run, timezone, "release", env);
     const configured: Changelog | null = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
@@ -625,6 +660,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
       verificationOptions: verification, ...(publisher ? {} : { registry: false as const }),
       ...(config.branchUpdates === undefined || config.branchUpdates === "push" ? {} : { branchUpdates: config.branchUpdates }),
+      ...(config.tagUpdates === "none" ? { tagUpdates: config.tagUpdates } : {}),
       ...(channel === undefined ? {} : { channel }), phase: "started",
     });
     await store.initialize(state);
@@ -650,7 +686,9 @@ export class PrepareRelease implements Step<InitializedRelease, PreparedRelease>
     const preparedTree = await repository.stage(async () => {
       const before = runtime.hook("prepare", execution);
       await runtime.lifecycle?.invoke("prepare", "before", before, before.execution);
-      await project.setVersion(state.version);
+      // With tagUpdates: "none", the repository stops the release when preparation changes package.json or another file.
+      const writesVersion = state.tagUpdates !== "none";
+      if (writesVersion) await project.setVersion(state.version);
       await updateVersionReferences(runtime, "prepare", state.version, execution);
       const generated = runtime.generatedNotes;
       notes = changelog ? await changelog.release({ ...input.release, cwd: runtime.cwd, ...(generated === undefined ? {} : { notes: generated }) }) || ""
@@ -659,7 +697,7 @@ export class PrepareRelease implements Step<InitializedRelease, PreparedRelease>
       await runtime.config.prepare?.(runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes))));
       const after = runtime.hook("prepare", execution?.withRelease(input.release.withNotes(notes)));
       await runtime.lifecycle?.invoke("prepare", "after", after, after.execution);
-      if ((await project.read()).version !== state.version) throw new Error("Preparation changed the selected version.");
+      if (writesVersion && (await project.read()).version !== state.version) throw new Error("Preparation changed the selected version.");
       await project.lockfile(await project.read());
     });
     return Object.freeze({

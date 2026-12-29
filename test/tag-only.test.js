@@ -1,42 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { Channel, Git, GitHubReleaseNotes, KeepAChangelog, preflight, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
 import { releaseCommitMessage } from "../dist/branch-updates.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
-
-const tip = async (fixture) => (await fixture.git("ls-remote", "origin", "refs/heads/master")).split("\t")[0];
-const remoteTags = async (fixture) => (await fixture.git("ls-remote", "--tags", "origin")).split("\n").filter(Boolean).map((line) => line.split("\t")[1]);
-
-async function change(fixture, message, edit = {}) {
-  await fixture.git("switch", "--quiet", "master");
-  for (const [path, text] of Object.entries(edit)) await writeFile(join(fixture.cwd, path), text);
-  await fixture.git("add", ".");
-  await fixture.git("commit", "--quiet", "--allow-empty", "-m", message);
-  await fixture.git("push", "--quiet", "origin", "master");
-  return fixture.commit();
-}
-
-const dated = (...versions) => ({
-  "CHANGELOG.md": ["# Changelog", ...versions.map((version) => `## ${version} (2026/01/02)\n\n- Changes of ${version}.`)].join("\n\n") + "\n",
-});
-
-/** A project whose branch keeps version 0.1.0 and whose changelog dates the versions to release. */
-async function tagOnlyFixture(t, versions = ["1.2.0"], settings = {}) {
-  const fixture = await releaseFixture(t, { ...settings, intercept: async (program, args, options, context) => {
-    const handled = await settings.intercept?.(program, args, options, context);
-    if (handled !== undefined) return handled;
-    if (program === "gh" && args[0] === "release" && args[1] === "create") (context.created ??= []).push(args);
-  } });
-  delete fixture.config.next;
-  fixture.config.branchUpdates = "none";
-  await change(fixture, "Date the changelog", dated(...versions));
-  return fixture;
-}
-
-const release = (fixture, version, config = {}) =>
-  new ReleaseWorkflow({ ...fixture.config, host: null, ...config }).run({ ...fixture, version });
+import { change, channelVersions, dated, release, remoteTags, tagOnlyFixture, tip } from "./helpers/tag-only.js";
 
 test("a tag-only release pushes only its tag, and a rerun finishes it", async (t) => {
   const fixture = await tagOnlyFixture(t);
@@ -272,19 +241,6 @@ test("a rerun on a later day keeps the date of the release", async (t) => {
   assert.equal(rerun.version, "1.0.0");
   assert.equal(rerun.date, "2026-01-02");
 });
-
-/** Prepares channel builds, as an earlier job would, and returns their versions without keeping them. */
-function channelVersions(fixture, options = {}) {
-  return async (source) => {
-    await fixture.git("switch", "--quiet", "--detach", source);
-    const repository = new Git((program, args) => fixture.run(program, args, { cwd: fixture.cwd }),
-      { defaultBranch: "master", channel: "next", branchUpdates: "none", ...options });
-    await repository.initialize();
-    const version = await repository.channelVersion(JSON.parse(await fixture.git("show", `${source}:package.json`)).version, "next");
-    await repository.checkVersion(version);
-    return version;
-  };
-}
 
 const packageVersion = (version) => ({ "package.json": JSON.stringify({ name: "example", version }) });
 

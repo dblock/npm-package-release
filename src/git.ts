@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, placements, pullRequestBranch, releaseCommitMessage, resumeRelease } from "./branch-updates.js";
-import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
+import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, pullRequestBranch, releaseCommitMessage, resumeRelease, sourceBuild, taggedReleases } from "./branch-updates.js";
+import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository, TagUpdates } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
 export function buildCommitMessage(version: string): string {
@@ -57,6 +57,9 @@ export class Git implements ReleaseRepository {
   /** The channel this repository builds, such as `next`: tagged on a detached commit, never pushed to a branch. */
   readonly channel: string | undefined;
   readonly branchUpdates: BranchUpdates;
+  readonly tagUpdates: TagUpdates;
+  /** The declared channels, whose builds never count as releases of a branch. */
+  readonly channels: readonly string[];
   /** The files the last `stage` edited, until they are committed or restored. */
   private edits?: PreparedEdits;
   /** The branch a detached channel checkout was built from, when the execution provider knows it. */
@@ -70,9 +73,9 @@ export class Git implements ReleaseRepository {
    */
   constructor(run: Command,
     options: { defaultBranch?: string; branches?: readonly string[]; remote?: string; channel?: string; sourceBranch?: string;
-      branchUpdates?: BranchUpdates; userName?: string; userEmail?: string } = {}) {
-    knownOptions("Git", options, ["defaultBranch", "branches", "remote", "channel", "sourceBranch", "branchUpdates", "userName", "userEmail"]);
-    const { defaultBranch = "", branches, remote = "origin", channel, sourceBranch, branchUpdates = "push", userName, userEmail } = options;
+      branchUpdates?: BranchUpdates; tagUpdates?: TagUpdates; channels?: readonly string[]; userName?: string; userEmail?: string } = {}) {
+    knownOptions("Git", options, ["defaultBranch", "branches", "remote", "channel", "sourceBranch", "branchUpdates", "tagUpdates", "channels", "userName", "userEmail"]);
+    const { defaultBranch = "", branches, remote = "origin", channel, sourceBranch, branchUpdates = "push", tagUpdates = "commit", channels = [], userName, userEmail } = options;
     // Without an identity, commits and tags use the one from the Git configuration.
     const identity = [["user.name", userName], ["user.email", userEmail]]
       .flatMap(([key, value]) => value === undefined ? [] : ["-c", `${key}=${value}`]);
@@ -83,6 +86,8 @@ export class Git implements ReleaseRepository {
     this.channel = channel === undefined ? undefined : channelName(channel);
     this.sourceBranch = sourceBranch;
     this.branchUpdates = branchUpdates;
+    this.tagUpdates = tagUpdates;
+    this.channels = Object.freeze([...channels]);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(remote)) throw new Error("Invalid Git remote name.");
   }
 
@@ -197,7 +202,7 @@ export class Git implements ReleaseRepository {
     if (this.tagOnly) {
       if (await this.ancestor(expected, remote)) return;
       // A rerun from the tagged release itself: its release commit's only parent is on the branch.
-      if (version && await this.existingRelease(version) === expected) {
+      if (version && this.tagUpdates === "commit" && await this.existingRelease(version) === expected) {
         const [parent, ...others] = (await this.run("show", "-s", "--format=%P", expected)).trim().split(/\s+/u);
         if (parent && !others.length && await this.ancestor(parent, remote)) return;
       }
@@ -213,7 +218,7 @@ export class Git implements ReleaseRepository {
    * Fails unless the version is higher than every release tagged on the history of the release source, so a maintenance
    * branch can still release an older line. The source of a release that pushed only its tag stands for it. A rerun of
    * the same release passes. A channel build is compared with stable releases only, so a manual prerelease such as
-   * `1.2.0-rc.1` doesn't block `1.2.0-next.N`, which sorts below it.
+   * `1.2.0-rc.1` doesn't block `1.2.0-next.N`, which sorts below it. A build of a declared channel never blocks a release.
    */
   async checkVersion(version: string): Promise<void> {
     releaseVersion(version);
@@ -230,23 +235,24 @@ export class Git implements ReleaseRepository {
       return commit ? [[`v${other}`, commit] as const] : [];
     })));
     const commits = new Map<string, string>();
-    for (const other of tagged) commits.set(other, remote.get(`v${other}`)?.commit ?? (await this.tagCommit(other))!);
-    const placed = await placements(this.run, [...commits.values()]);
+    for (const other of tagged) commits.set(`v${other}`, remote.get(`v${other}`)?.commit ?? (await this.tagCommit(other))!);
+    const releases = (await taggedReleases(this.run, commits)).toReversed();
     // A channel or tag-only release may be of an older commit, so it is compared with everything released on the branch since.
     const history = this.tagOnly ? await this.remoteHead() : this.initialCommit;
-    for (const other of tagged) {
+    for (const { version: other, commit, placement, tag } of releases) {
+      if (other !== version && sourceBuild({ tag, version: other, commit, placement }, this.channels)) continue;
       if (other === version) {
-        const release = await this.releaseOf(commits.get(other)!, other);
+        const release = await this.releaseOf(commit, other);
         if (release === this.initialCommit) return;
         const [parents, subject] = (await this.run("show", "-s", "--format=%P%n%s", release)).split("\n");
-        if (parents.trim() === this.initialCommit && subject === `Prepare release ${version}`) return;
+        if (this.tagUpdates === "commit" && parents.trim() === this.initialCommit && subject === `Prepare release ${version}`) return;
         if (this.tagOnly) {
           throw new Error(remote.has(`v${version}`) ? `Version ${version} is already released from another commit; choose a higher version.` :
             `Release tag v${version} is only in this checkout, at a commit that is not this release. ` +
             `Check that the version is not published, then delete the tag with git tag --delete v${version}.`);
         }
       }
-      if (await this.ancestor(placed.get(commits.get(other)!)!.branch, history)) {
+      if (await this.ancestor(placement.branch, history)) {
         throw new Error(other === version ? `Version ${version} is already released on this branch; choose a higher version.` :
           `Version ${version} is not higher than ${other}, which is released on this branch.`);
       }
@@ -264,11 +270,20 @@ export class Git implements ReleaseRepository {
     try {
       await edits();
       await this.run("add", "--all", "--", ".");
+      if (this.tagUpdates === "none") await this.unedited();
       return (await this.run("write-tree")).trim();
     } finally {
       // Kept for `restore`; an error here must not replace one of the edits.
       this.edits = await this.preparedEdits().catch(() => undefined);
     }
+  }
+
+  /** Fails when preparation changed a file, because the tag goes to the source commit. */
+  private async unedited(): Promise<void> {
+    const paths = (await this.run("diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")).split("\0").filter(Boolean);
+    if (!paths.length) return;
+    const listed = [...paths.slice(0, 20).map((path) => `  ${JSON.stringify(path)}`), ...(paths.length > 20 ? [`  ... ${paths.length - 20} more paths`] : [])];
+    throw new Error(`tagUpdates: "none" releases the source commit as it is, but preparing the release changed these files:\n${listed.join("\n")}`);
   }
 
   private async preparedEdits(): Promise<PreparedEdits> {
@@ -343,10 +358,12 @@ export class Git implements ReleaseRepository {
       if (moved) throw new Error(`Release tag ${tag} points at another commit on the remote.`);
     };
     // A rerun for the same source finishes its build, whatever was released since and whatever version the branch has now.
-    // A manual prerelease that is named like a build belongs to a branch, so it is not one.
-    const made = builds.filter(({ placement }) => placement.updates === undefined &&
-      (placement.source === this.initialCommit || placement.release === this.initialCommit));
-    const branch = made.length ? await this.releaseBranchCommits() : new Set<string>();
+    // A manual prerelease that is named like a build belongs to a branch, so it is not one. After a change of tagUpdates, the
+    // builds of the other setting do not count, so the source gets a new one.
+    const onSource = this.tagUpdates === "none";
+    const made = builds.filter(({ commit, placement }) => onSource ? commit === this.initialCommit && placement.version === undefined
+      : placement.updates === undefined && (placement.source === this.initialCommit || placement.release === this.initialCommit));
+    const branch = made.length && !onSource ? await this.releaseBranchCommits() : new Set<string>();
     const existing = made.find(({ placement }) => !branch.has(placement.release));
     if (existing) {
       unmoved(existing);
@@ -370,10 +387,13 @@ export class Git implements ReleaseRepository {
     // A build belongs to no branch, so a tag that belongs to one is a manual prerelease, such as v1.2.0-beta.1, also when
     // that release pushed only its tag. Any release branch counts, so a build of one line never prunes another line's.
     const branch = await this.releaseBranchCommits();
-    const tags = [...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && !branch.has(commit));
-    await fetchTags(this.run, this.remote, new Map(tags.map(([tag, { commit }]) => [tag, commit])));
-    const placed = await placements(this.run, tags.map(([, { commit }]) => commit));
-    return tags.filter(([, { commit }]) => !branch.has(placed.get(commit)!.branch)).map(([tag]) => tag.slice(1));
+    // With tagUpdates: "none", builds are tagged on commits of the branch too.
+    const onSource = this.tagUpdates === "none";
+    const tags = new Map([...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && (onSource || !branch.has(commit)))
+      .map(([tag, { commit }]) => [tag, commit]));
+    await fetchTags(this.run, this.remote, tags);
+    return (await taggedReleases(this.run, tags))
+      .filter((release) => !branch.has(release.placement.branch) || (onSource && sourceBuild(release, [channel]))).map(({ version }) => version);
   }
 
   private async releaseBranchCommits(): Promise<Set<string>> {
@@ -392,18 +412,23 @@ export class Git implements ReleaseRepository {
 
   /** The source of `version`: the captured commit, or its parent when the run captured the release commit itself. */
   async sourceOf(version: string): Promise<string> {
+    if (this.tagUpdates === "none") return this.initialCommit;
     const [parents, subject] = (await this.run("show", "-s", "--format=%P%n%s", this.initialCommit)).split("\n");
     const parent = parents!.trim();
     if (subject?.trim() !== `Prepare release ${version}` || !parent || parent.includes(" ")) return this.initialCommit;
     return await this.existingRelease(version) === this.initialCommit ? parent : this.initialCommit;
   }
 
-  /** The day of the commit that already released `version`, in the time zone of the release. */
+  /**
+   * The day of the commit that already released `version`, in the time zone of the release. Without a release commit, it is
+   * the day of the source commit, also for the first run, so that a rerun on a later day builds the same files.
+   */
   async releaseDate(version: string): Promise<string | undefined> {
-    const release = await this.existingRelease(version);
+    const onSource = this.tagUpdates === "none";
+    const release = onSource ? this.initialCommit : await this.existingRelease(version);
     if (!release) return undefined;
     const [subject, date] = (await this.run("show", "-s", "--format=%s%n%cd", "--date=format-local:%Y-%m-%d", release)).split("\n");
-    return subject!.trim() === `Prepare release ${version}` ? date!.trim() : undefined;
+    return onSource || subject!.trim() === `Prepare release ${version}` ? date!.trim() : undefined;
   }
 
   async commitNext(version: string, tree: string, releasedVersion?: string) {
