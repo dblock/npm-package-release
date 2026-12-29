@@ -66,7 +66,7 @@ Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, an
 
 ## Recovery Limits
 
-The checkout of a [tag-only release](usage.md#tag-only-releases) may be behind its branch. A run with the same version from the same source commit finishes it, and a run from another commit fails. A release [through a pull request](usage.md#releases-through-pull-requests) can be finished from any later commit of its branch, with its version.
+The checkout of a [tag-only release](usage.md#tag-only-releases) may be behind its branch. A run with the same version from the same source commit finishes it, and a run from another commit fails. A run from the tagged release commit finishes it too, but a tag on any other commit off the branch fails. A release [through a pull request](usage.md#releases-through-pull-requests) can be finished from any later commit of its branch, with its version.
 
 A new dispatch does not resume an old release. It uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery. Never edit checksums or move release tags to hide a mismatch.
 

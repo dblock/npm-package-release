@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { Channel, Git, GitHubReleaseNotes, KeepAChangelog, preflight, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
@@ -91,6 +91,29 @@ test("a tag-only release stops on a tag that only its checkout has, and on a sou
   await assert.rejects(release(fixture, "1.2.0"), new RegExp(`^Error: Tag-only release source ${await fixture.commit()} is not on the remote master branch\\.$`, "u"));
   await fixture.git("switch", "--quiet", "-c", "feature", "master");
   await assert.rejects(release(fixture, "1.2.0"), /^Error: Tag-only releases run from the default branch or a detached commit on it\.$/u);
+});
+
+test("a tag-only release stops on a tagged commit off the branch that no release made, and still finishes its own", async (t) => {
+  for (const pushed of [false, true]) {
+    const fixture = await tagOnlyFixture(t, ["0.1.0"]);
+    await fixture.git("switch", "--quiet", "--detach");
+    await writeFile(join(fixture.cwd, "off-branch.txt"), "Not reviewed.\n");
+    await fixture.git("add", ".");
+    // The version needs no file change, so the release would not make a commit of its own.
+    for (const message of ["Unreviewed change", "Prepare release 0.1.0", "Prepare release 0.2.0\n\nBranch-Updates: none"]) {
+      await fixture.git("commit", "--quiet", "--allow-empty", ...(message === "Unreviewed change" ? [] : ["--amend"]), "-m", message);
+      await fixture.git("tag", "--force", "v0.1.0");
+      if (pushed) await fixture.git("push", "--quiet", "--force", "origin", "v0.1.0");
+      await assert.rejects(release(fixture, "0.1.0"), new RegExp(`^Error: Tag-only release source ${await fixture.commit()} is not on the remote master branch\\.$`, "u"));
+      assert.equal(fixture.published.length, 0);
+    }
+  }
+  const fixture = await tagOnlyFixture(t);
+  const { releaseCommit } = await release(fixture, "1.2.0");
+  await change(fixture, "Fix a bug");
+  await fixture.git("switch", "--quiet", "--detach", "v1.2.0");
+  assert.equal((await release(fixture, "1.2.0")).releaseCommit, releaseCommit);
+  assert.equal(fixture.published.length, 1);
 });
 
 test("a rerun of a release that a higher one followed is not marked as the latest", async (t) => {
