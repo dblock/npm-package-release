@@ -91,6 +91,8 @@ Have an authorized administrator change the default branch's rules so the workfl
 
 This allows fast-forward direct pushes by **all writers**, not only Actions; keep using PRs for ordinary development. The tool never changes repository protections itself.
 
+If the rules must stay, use a [tag-only release](#tag-only-releases), which pushes only its tag.
+
 ### 5. Configure Trusted Publishing
 
 Authenticate to npm, then add and inspect the publisher:
@@ -242,6 +244,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, [`GitHubReleaseNotes()`](changelogs.md#github-release-notes) for GitHub's generated notes without a file, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. With `null`, the release notes are the single line `Release X.Y.Z.`. |
 | `defaultBranch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `defaultBranch` or `branches`, not both. |
+| `branchUpdates` | `"push"` | `"push"` pushes the release and next-version commits to the branch. `"none"` pushes only the release tag; see [Tag-Only Releases](#tag-only-releases). |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
 | `channels` | None | [Pre-release channels](#pre-release-channels) by name, such as `{ next: new Channel() }`. A `version` that names one releases a build of it. |
@@ -259,7 +262,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `successCommand`, `failureCommand` | None | A program and its arguments, such as `["node", "scripts/notify.js"]`, run after a release succeeds or fails; see [Success and Failure Commands](#success-and-failure-commands). |
 | `verifier` | `RegistryVisibility` | A `RegistryVerifier`. `new RegistryVisibility(publisher, { attempts: 30, delay: 10000 })` sets lookups (at most 60 attempts, delay at most 60000 ms). The default is 60 lookups, 10 seconds apart, because npm can take minutes to list a new version. Omit or `null` when `publisher` is `null`. |
 | `versions` | `NumericPatchVersions` | A `VersionPolicy` selecting the release version. |
-| `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` for the next version; `null` skips the next-version commit (the `SemanticReleaseWorkflow` default). |
+| `development` | `new PatchDevelopment()` | A `DevelopmentPolicy` for the next version; `null` skips the next-version commit (the default of `SemanticReleaseWorkflow` and of [tag-only releases](#tag-only-releases)). |
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
@@ -781,6 +784,31 @@ jobs:
 
 The earlier jobs build the dispatched commit, before the release commit, so release the version already in `package.json`, and do not let their files depend on what the release edits, such as the changelog. The release retains and checks the downloaded files, but cannot prove which source an earlier job built them from. Give the files of different artifacts different names. A release fails when two artifacts of the run share a name, so upload with `overwrite: true`: re-running all jobs then replaces each artifact instead of adding another.
 
+## Tag-Only Releases
+
+Set `branchUpdates` to `"none"` to push only the release tag. The release needs no permission to push to the branch, so rules that require pull requests can stay. The [shared rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#tag-only-releases) apply.
+
+```js
+import { KeepAChangelog, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  changelog: new KeepAChangelog(),
+  branchUpdates: "none",
+});
+```
+
+Date the changelog section in an ordinary pull request, such as `## [1.2.0] - 2026-12-29`, then dispatch the release with `version: 1.2.0`.
+
+- **Version:** a release needs an exact version, whatever `package.json` says. It never takes one from `package.json` or the changelog. A [semantic release](semantic.md) and a [channel build](#pre-release-channels) choose their own.
+- **Commit:** the version, references and other prepared files are committed on top of the source commit, and only the tag points to that commit. If nothing changes, the tag points to the source commit. The commit message ends with `Branch-Updates: none`.
+- **Changelog:** the release stops before it edits anything when the changelog has no dated section for the version, because the branch would keep the entries as unreleased. This does not apply to [GitHub Release Notes](changelogs.md#github-release-notes), to `changelog: null`, or to a semantic release. A custom `Changelog` that reads a file must implement `checkDated`.
+- **Next version:** the branch keeps its version until a pull request changes it. `development` is `null`, and a `development` policy or `next` hook is refused.
+- **Branch:** it may move before or during the release. The checkout may be the branch or a commit in its history. The version must be higher than the releases made from the branch up to its tip.
+- **Several versions:** one commit can be released as `1.2.0-rc.1` and then as `1.2.0`. Only the same version is a rerun.
+- **Workflow files:** [`versionReferences`](#version-references) may select files in `.github/workflows/`, but the release stops before publication if one does not have the version already.
+
+A custom `repository` must have the same `branchUpdates` value and implement `pushTag`.
+
 ## Floating Tags
 
 Set `floatingTags` to move `vX` and `vX.Y` tags to each release, so users can reference `owner/example@v1`. It is off by default; `SemanticReleaseWorkflow` also accepts it.
@@ -825,7 +853,7 @@ export default new ReleaseWorkflow({
 - [Floating tags](#floating-tags) never move backwards.
 - `SemanticReleaseWorkflow` rejects `branches` and `distTag`.
 
-Create the branch from the last release tag of the line and push it. Commit the next patch version and its changelog section there, then dispatch from it:
+Create the branch from the last release tag of the line, or from a commit before the source commit of the next line's first release, and push it. A branch that contains the source commit of a [tag-only release](#tag-only-releases) also has that release, so it cannot release a lower version. Commit the next patch version and its changelog section there, then dispatch from it:
 
 ```sh
 git switch -c 1-stable v1.4.2
@@ -841,7 +869,7 @@ When preparation, validation or the release commit fails, `npr` restores the fil
 
 ## Release Versions
 
-A new version must be higher than every release tagged on the current branch's history, so a [maintenance branch](#patch-branches) can still release an older line. This covers explicit versions and [prereleases](#prerelease-versions), and fails before anything changes. A rerun of the same release is allowed. A [channel build](#pre-release-channels) keeps its numbering and is compared with stable releases only. The check needs the full history, so check out with `fetch-depth: 0`.
+A new version must be higher than every release tagged on the current branch's history, so a [maintenance branch](#patch-branches) can still release an older line. This covers explicit versions and [prereleases](#prerelease-versions), and fails before anything changes. A rerun of the same release is allowed. A [channel build](#pre-release-channels) keeps its numbering and is compared with stable releases only. A [tag-only release](#tag-only-releases) belongs to the branch that has its source commit, and is compared with the releases up to the tip of the branch. The check needs the full history, so check out with `fetch-depth: 0`.
 
 Unknown or misspelled settings, such as a configuration key or a service option, fail by name.
 
@@ -1020,7 +1048,8 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. This does not prove the login can push.
 - **SBOM:** with [`sbom: { generate: "cyclonedx" }`](#generate-an-sbom), npm can generate it, and the lockfile has the dependencies of the packages.
 - **Attestations:** the kinds are valid, and `sbom` has an [SBOM](#sbom) configured.
-- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels) checks its tag instead and skips the branch rules.
+- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels) or a [tag-only release](#tag-only-releases) checks its tag instead and skips the branch rules.
+- **Tag-only releases:** the version is given, and the changelog has a dated section for it.
 - **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.
 
 It cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection only produces a warning, because reading it needs admin access. [Semantic releases](semantic.md) skip the release tag rules, because the version is chosen later. Run `npr preflight` locally to check your checkout and push access.

@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { compare, inc, rcompare, valid } from "semver";
+import { inc, rcompare, valid } from "semver";
 import { isPrerelease, releaseVersion, knownOptions } from "./command.js";
-import { releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
+import { datedSection, releaseChangelog, nextChangelog, changelogTemplate, meaningfulNotes } from "./changelog.js";
+import { previousRelease } from "./branch-updates.js";
 import type { ChangelogTemplate } from "./changelog.js";
 import { matchingPublication } from "./package.js";
 import { semanticPlan } from "./semantic.js";
@@ -84,6 +85,13 @@ export abstract class MarkdownChangelog implements Changelog {
     return updated.notes;
   }
 
+  async checkDated({ version, cwd }: { version: string; cwd?: string }): Promise<void> {
+    if (!datedSection(await readFile(resolve(cwd || ".", this.path), "utf8"), { version, format: this.format })) {
+      throw new Error(`${this.path} has no dated section for ${version}, and a tag-only release does not date it on the branch. ` +
+        "Date it in a pull request first.");
+    }
+  }
+
   async next(identity: { version: string; releasedVersion: string; cwd?: string }): Promise<void> {
     const path = resolve(identity.cwd || ".", this.path);
     await writeFile(path, nextChangelog(await readFile(path, "utf8"), { ...identity, ...this.template, format: this.format }));
@@ -148,8 +156,8 @@ export class GitHubReleaseNotes implements Changelog {
     Object.freeze(this);
   }
 
-  /** Asks GitHub to generate notes for the source, starting at the highest stable release tag it contains. */
-  async generate({ cwd, commit, version, run }: ReleaseNotesSource): Promise<string> {
+  /** Asks GitHub to generate notes for the source, starting at the highest stable release it follows. */
+  async generate({ cwd, commit, version, remote, run }: ReleaseNotesSource): Promise<string> {
     releaseVersion(version);
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error("GitHub release notes require a captured commit SHA.");
     const repository = this.repository ??
@@ -159,9 +167,7 @@ export class GitHubReleaseNotes implements Changelog {
     if ((await git("rev-parse", "--is-shallow-repository")).trim() === "true") {
       throw new Error("GitHub release notes require full history and tags, not a shallow checkout.");
     }
-    const previous = (await git("tag", "--merged", commit)).trim().split(/\r?\n/u)
-      .filter((tag) => /^v\d+\.\d+\.\d+$/u.test(tag) && valid(tag.slice(1)) && compare(tag.slice(1), version) < 0)
-      .sort((a, b) => compare(a.slice(1), b.slice(1))).at(-1);
+    const previous = (await previousRelease(git, commit, { remote, below: version }))?.tag;
     const output = await run("gh", ["api", "--include", "--method", "POST", `repos/${repository}/releases/generate-notes`,
       "-f", `tag_name=v${version}`, "-f", `target_commitish=${commit}`,
       ...(previous ? ["-f", `previous_tag_name=${previous}`] : [])], { cwd });

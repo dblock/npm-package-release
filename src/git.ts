@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import type { Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
+import { fetchRefs, placements, releaseCommitMessage } from "./branch-updates.js";
+import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
 export function buildCommitMessage(version: string): string {
@@ -55,6 +56,7 @@ export class Git implements ReleaseRepository {
   readonly remote: string;
   /** The channel this repository builds, such as `next`: tagged on a detached commit, never pushed to a branch. */
   readonly channel: string | undefined;
+  readonly branchUpdates: BranchUpdates;
   /** The files the last `stage` edited, until they are committed or restored. */
   private edits?: PreparedEdits;
   /** The branch a detached channel checkout was built from, when the execution provider knows it. */
@@ -63,13 +65,14 @@ export class Git implements ReleaseRepository {
 
   /**
    * With `branches`, the checked-out branch is released when listed, and `defaultBranch` names the default branch. With
-   * `channel`, the checkout may also be a detached commit that the remote release branch contains.
+   * `channel` or `branchUpdates: "none"`, only the release tag is pushed, so the checkout may also be a detached commit
+   * that the remote release branch contains.
    */
   constructor(run: Command,
     options: { defaultBranch?: string; branches?: readonly string[]; remote?: string; channel?: string; sourceBranch?: string;
-      userName?: string; userEmail?: string } = {}) {
-    knownOptions("Git", options, ["defaultBranch", "branches", "remote", "channel", "sourceBranch", "userName", "userEmail"]);
-    const { defaultBranch = "", branches, remote = "origin", channel, sourceBranch, userName, userEmail } = options;
+      branchUpdates?: BranchUpdates; userName?: string; userEmail?: string } = {}) {
+    knownOptions("Git", options, ["defaultBranch", "branches", "remote", "channel", "sourceBranch", "branchUpdates", "userName", "userEmail"]);
+    const { defaultBranch = "", branches, remote = "origin", channel, sourceBranch, branchUpdates = "push", userName, userEmail } = options;
     // Without an identity, commits and tags use the one from the Git configuration.
     const identity = [["user.name", userName], ["user.email", userEmail]]
       .flatMap(([key, value]) => value === undefined ? [] : ["-c", `${key}=${value}`]);
@@ -79,7 +82,13 @@ export class Git implements ReleaseRepository {
     this.remote = remote;
     this.channel = channel === undefined ? undefined : channelName(channel);
     this.sourceBranch = sourceBranch;
+    this.branchUpdates = branchUpdates;
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(remote)) throw new Error("Invalid Git remote name.");
+  }
+
+  /** The kind of a release that pushes only its tag, whose commit is on no branch, or `undefined` for one that pushes it. */
+  private get tagOnly(): "Channel" | "Tag-only" | undefined {
+    return this.channel !== undefined ? "Channel" : this.branchUpdates === "none" ? "Tag-only" : undefined;
   }
 
   async initialize(sourceCommit?: string) {
@@ -94,19 +103,19 @@ export class Git implements ReleaseRepository {
       .slice(`refs/remotes/${this.remote}/`.length);
     await this.run("check-ref-format", "--branch", this.branch);
     const branch = (await this.run("branch", "--show-current")).trim();
-    // A channel release builds a release branch, often a detached commit CI tested; current() checks the remote branch
-    // has it. Listed branches replace the default branch.
-    if (this.channel !== undefined && this.branches) {
+    // A channel or tag-only release builds a release branch, often a detached commit CI tested; current() checks the
+    // remote branch has it. Listed branches replace the default branch.
+    if (this.tagOnly && this.branches) {
       this.defaultBranch ??= this.branch;
       const listed = (name: string) => this.branches!.includes(name);
       const source = branch || (this.sourceBranch && listed(this.sourceBranch) ? this.sourceBranch : this.defaultBranch);
       if (!listed(source)) {
-        throw new Error(`Channel releases run from a listed release branch (${this.branches.join(", ")}), ` +
+        throw new Error(`${this.tagOnly} releases run from a listed release branch (${this.branches.join(", ")}), ` +
           "or a detached commit on one.");
       }
       this.branch = source;
-    } else if (this.channel !== undefined) {
-      if (branch && branch !== this.branch) throw new Error("Channel releases run from the default branch or a detached commit on it.");
+    } else if (this.tagOnly) {
+      if (branch && branch !== this.branch) throw new Error(`${this.tagOnly} releases run from the default branch or a detached commit on it.`);
     } else if (this.branches) {
       if (!this.branches.includes(branch)) {
         throw new Error(`Release checkout must be on a listed release branch: ${this.branches.join(", ")}.`);
@@ -158,14 +167,14 @@ export class Git implements ReleaseRepository {
   async current(expected: string, version?: string) {
     const remote = await this.remoteHead();
     if (remote === expected) return;
-    if (this.channel !== undefined) {
+    if (this.tagOnly) {
       if (await this.ancestor(expected, remote)) return;
-      // A rerun from the tagged build itself: its release commit's only parent is on the branch.
+      // A rerun from the tagged release itself: its release commit's only parent is on the branch.
       if (version && await this.existingRelease(version) === expected) {
         const [parent, ...others] = (await this.run("show", "-s", "--format=%P", expected)).trim().split(/\s+/u);
         if (parent && !others.length && await this.ancestor(parent, remote)) return;
       }
-      throw new Error(`Channel release source ${expected} is not on the remote ${this.branch} branch.`);
+      throw new Error(`${this.tagOnly} release source ${expected} is not on the remote ${this.branch} branch.`);
     }
     const release = version ? await this.existingRelease(version) : null;
     if (release && (await this.ancestor(release, remote) ||
@@ -175,8 +184,9 @@ export class Git implements ReleaseRepository {
 
   /**
    * Fails unless the version is higher than every release tagged on the history of the release source, so a maintenance
-   * branch can still release an older line. A rerun of the same release passes. A channel build is compared with stable
-   * releases only, so a manual prerelease such as `1.2.0-rc.1` doesn't block `1.2.0-next.N`, which sorts below it.
+   * branch can still release an older line. The source of a release that pushed only its tag stands for it. A rerun of
+   * the same release passes. A channel build is compared with stable releases only, so a manual prerelease such as
+   * `1.2.0-rc.1` doesn't block `1.2.0-next.N`, which sorts below it.
    */
   async checkVersion(version: string): Promise<void> {
     releaseVersion(version);
@@ -188,22 +198,28 @@ export class Git implements ReleaseRepository {
       .map((tag) => tag.slice(1)).sort((a, b) => compare(a, b));
     if (!tagged.length) return;
     // A tag only on the remote, such as one on a build commit, is fetched to find the release it belongs to.
-    const missing: string[] = [];
-    for (const other of tagged) {
+    await this.fetchTags(tagged.flatMap((other) => {
       const commit = remote.get(`v${other}`)?.commit;
-      if (commit && !await this.present(commit)) missing.push(`refs/tags/v${other}`);
-    }
-    if (missing.length) await this.run("fetch", "--no-tags", this.remote, ...missing);
-    // A channel build may be of an older commit, so it is compared with everything released on the branch since.
-    const history = this.channel === undefined ? this.initialCommit : await this.remoteHead();
+      return commit ? [[`v${other}`, commit] as const] : [];
+    }));
+    const commits = new Map<string, string>();
+    for (const other of tagged) commits.set(other, remote.get(`v${other}`)?.commit ?? (await this.tagCommit(other))!);
+    const placed = await placements(this.run, [...commits.values()]);
+    // A channel or tag-only release may be of an older commit, so it is compared with everything released on the branch since.
+    const history = this.tagOnly ? await this.remoteHead() : this.initialCommit;
     for (const other of tagged) {
-      const release = await this.releaseOf(remote.get(`v${other}`)?.commit ?? (await this.tagCommit(other))!, other);
       if (other === version) {
+        const release = await this.releaseOf(commits.get(other)!, other);
         if (release === this.initialCommit) return;
         const [parents, subject] = (await this.run("show", "-s", "--format=%P%n%s", release)).split("\n");
         if (parents.trim() === this.initialCommit && subject === `Prepare release ${version}`) return;
+        if (this.tagOnly) {
+          throw new Error(remote.has(`v${version}`) ? `Version ${version} is already released from another commit; choose a higher version.` :
+            `Release tag v${version} is only in this checkout, at a commit that is not this release. ` +
+            `Check that the version is not published, then delete the tag with git tag --delete v${version}.`);
+        }
       }
-      if (await this.present(release) && await this.ancestor(release, history)) {
+      if (await this.ancestor(placed.get(commits.get(other)!)!.branch, history)) {
         throw new Error(other === version ? `Version ${version} is already released on this branch; choose a higher version.` :
           `Version ${version} is not higher than ${other}, which is released on this branch.`);
       }
@@ -214,8 +230,13 @@ export class Git implements ReleaseRepository {
     }
   }
 
-  private async present(commit: string): Promise<boolean> {
-    try { await this.run("cat-file", "-e", `${commit}^{commit}`); return true; } catch { return false; }
+  // Fetches the commits of remote tags that this checkout lacks, and creates no tag.
+  private async fetchTags(tags: readonly (readonly [tag: string, commit: string])[]): Promise<void> {
+    const missing: string[] = [];
+    for (const [tag, commit] of tags) {
+      try { await this.run("cat-file", "-e", `${commit}^{commit}`); } catch { missing.push(`refs/tags/${tag}`); }
+    }
+    await fetchRefs(this.run, this.remote, missing);
   }
 
   async stage(edits: () => Promise<void>) {
@@ -283,8 +304,8 @@ export class Git implements ReleaseRepository {
   async commitRelease(version: string, tree: string) {
     releaseVersion(version);
     await this.unchanged(tree);
-    // A channel release commit is only tagged, so committing or reusing it leaves the checked-out branch where it is.
-    if (this.channel !== undefined) await this.run("switch", "--quiet", "--detach");
+    // A channel or tag-only release commit is only tagged, so committing or reusing it leaves the checked-out branch where it is.
+    if (this.tagOnly) await this.run("switch", "--quiet", "--detach");
     const existing = await this.existingRelease(version);
     const head = (await this.run("rev-parse", "HEAD")).trim();
     if (existing) {
@@ -294,7 +315,8 @@ export class Git implements ReleaseRepository {
       return this.reuseCommit(existing, tree, head);
     }
     if (head !== this.initialCommit) throw new Error("Checkout advanced beyond the captured release source.");
-    return this.commit(`Prepare release ${version}`, tree);
+    // A build of a channel belongs to no branch, so its commit does not say what the channel does to one.
+    return this.commit(releaseCommitMessage(version, this.channel === undefined ? this.branchUpdates : "push"), tree);
   }
 
   async channelVersion(base: string, channel: string): Promise<string> {
@@ -327,10 +349,13 @@ export class Git implements ReleaseRepository {
   async channelBuilds(channel: string): Promise<string[]> {
     channelName(channel);
     const pattern = new RegExp(`^v(\\d+\\.\\d+\\.\\d+-${channel}\\.(?:0|[1-9]\\d*))$`, "u");
-    // A build is tagged on a detached commit, so a tag on the branch is a manual prerelease, such as v1.2.0-beta.1.
-    // A tag on any release branch is a manual prerelease, so a build of one line never prunes another line's.
+    // A build belongs to no branch, so a tag that belongs to one is a manual prerelease, such as v1.2.0-beta.1, also when
+    // that release pushed only its tag. Any release branch counts, so a build of one line never prunes another line's.
     const branch = await this.releaseBranchCommits();
-    return [...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && !branch.has(commit)).map(([tag]) => tag.slice(1));
+    const tags = [...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && !branch.has(commit));
+    await this.fetchTags(tags.map(([tag, { commit }]) => [tag, commit]));
+    const placed = await placements(this.run, tags.map(([, { commit }]) => commit));
+    return tags.filter(([, { commit }]) => !branch.has(placed.get(commit)!.branch)).map(([tag]) => tag.slice(1));
   }
 
   private async releaseBranchCommits(): Promise<Set<string>> {
@@ -353,6 +378,14 @@ export class Git implements ReleaseRepository {
     const parent = parents!.trim();
     if (subject?.trim() !== `Prepare release ${version}` || !parent || parent.includes(" ")) return this.initialCommit;
     return await this.existingRelease(version) === this.initialCommit ? parent : this.initialCommit;
+  }
+
+  /** The day of the commit that already released `version`, in the time zone of the release. */
+  async releaseDate(version: string): Promise<string | undefined> {
+    const release = await this.existingRelease(version);
+    if (!release) return undefined;
+    const [subject, date] = (await this.run("show", "-s", "--format=%s%n%cd", "--date=format-local:%Y-%m-%d", release)).split("\n");
+    return subject!.trim() === `Prepare release ${version}` ? date!.trim() : undefined;
   }
 
   async commitNext(version: string, tree: string) {
@@ -519,7 +552,7 @@ export class Git implements ReleaseRepository {
       } catch (error) {
         if (await this.remoteTag(version)) {
           throw new Error(`Release tag v${version} appeared on the remote meanwhile; another run released it. ` +
-            "Serialize channel releases with a concurrency group, then run again.", { cause: error });
+            `Serialize ${this.channel === undefined ? "" : "channel "}releases with a concurrency group, then run again.`, { cause: error });
         }
         throw error;
       }

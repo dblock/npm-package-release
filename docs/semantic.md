@@ -16,7 +16,7 @@ The CLI and Actions workflow use it with no new commands or flags; set up publis
 
 ## Version Selection
 
-The baseline is the highest `vX.Y.Z` tag, annotated or not, reachable from the release commit; prerelease tags are ignored. The checkout must not be shallow. Tags are fetched from the remote without replacing local ones, and a tag is not taken as proof of publication.
+The baseline is the highest `vX.Y.Z` tag, annotated or not, that [belongs to the branch](usage.md#tag-only-releases); prerelease tags are ignored. The checkout must not be shallow. Tags that only the remote has count too, and a tag is not taken as proof of publication.
 
 | Commits Since the Baseline | Release |
 | --- | --- |
@@ -35,6 +35,10 @@ The baseline is the highest `vX.Y.Z` tag, annotated or not, reachable from the r
 Headers use `type(scope): subject` or `type(scope)!: subject`; the scope is optional. Breaking-change footers may span several lines and are included in the notes.
 
 A revert with `This reverts commit SHA.` cancels its original when both are in the analyzed range, and reverting that revert restores the original. Reverting a commit from before the baseline is a patch. Ambiguous abbreviated SHAs fail.
+
+## Tag-Only Releases
+
+With `branchUpdates: "none"`, a semantic release pushes only its [tag](usage.md#tag-only-releases). It still chooses its version from the commits since the last release, and the branch does not get the generated changelog section. Running it again from the same commit without a version finishes the release already made from that commit.
 
 ## Release Notes
 

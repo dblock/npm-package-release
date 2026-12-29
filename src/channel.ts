@@ -1,6 +1,6 @@
-import { compare, valid } from "semver";
 import { releaseVersion, knownOptions } from "./command.js";
 import { distTag } from "./package.js";
+import { previousRelease } from "./branch-updates.js";
 import type { Configuration, ReleaseNotesSource } from "./contracts.js";
 
 /** The commits listed in channel release notes before the rest are summarized. */
@@ -117,16 +117,15 @@ export function channelBuild(tag: string, base: string, channel: string): number
 
 /**
  * Notes for a channel release of a changelog that doesn't generate them: the commit subjects since the highest stable
- * release tag the source contains, or all commits without one. The changelog file is never read or changed.
+ * release that the source follows, or all commits without one. The changelog file is never read or changed.
  */
 export class ChannelNotes {
-  async generate({ cwd, commit, version, run }: ReleaseNotesSource): Promise<string> {
+  async generate({ cwd, commit, version, remote, run }: ReleaseNotesSource): Promise<string> {
     releaseVersion(version);
     const git = (...args: string[]) => run("git", args, { cwd });
-    const previous = (await git("tag", "--merged", commit)).trim().split(/\r?\n/u)
-      .filter((tag) => /^v\d+\.\d+\.\d+$/u.test(tag) && valid(tag.slice(1)) && compare(tag.slice(1), version) < 0)
-      .sort((a, b) => compare(a.slice(1), b.slice(1))).at(-1);
-    const subjects = (await git("log", "--no-merges", "--format=%s", previous ? `${previous}..${commit}` : commit))
+    const release = await previousRelease(git, commit, { remote, below: version });
+    const previous = release?.tag;
+    const subjects = (await git("log", "--no-merges", "--format=%s", release ? `${release.commit}..${commit}` : commit))
       .split(/\r?\n/u).map((subject) => subject.trim()).filter(Boolean);
     const listed = subjects.slice(0, NOTES_LIMIT).map((subject) => `- ${subject}`);
     if (subjects.length > NOTES_LIMIT) listed.push(`- And ${subjects.length - NOTES_LIMIT} more.`);

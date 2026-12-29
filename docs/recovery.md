@@ -40,7 +40,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
-| Git push | The remote branch contains the intended commit. | Push missing refs atomically and fast-forward only; divergent work fails. |
+| Git push | The remote branch contains the intended commit. A [tag-only release](usage.md#tag-only-releases) looks only at the tag. | Push missing refs atomically and fast-forward only; divergent work fails. |
 | GitHub Release | Title, notes, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
 | Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
@@ -56,6 +56,8 @@ A failed npm upload or GitHub Release change may still have been accepted, so th
 Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, and `PrepareNextVersion` each reconcile their typed input independently. Custom preparation, hooks, and notifications may run again, so make their effects idempotent; see [Composable Workflows](workflows.md#compose-a-release).
 
 ## Recovery Limits
+
+The checkout of a [tag-only release](usage.md#tag-only-releases) may be behind its branch. A run with the same version from the same source commit finishes it, and a run from another commit fails.
 
 A new dispatch does not resume an old release. It uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery. Never edit checksums or move release tags to hide a mismatch.
 

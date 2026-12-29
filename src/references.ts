@@ -23,6 +23,7 @@ function workflowError(subject: string): Error {
     `${WORKFLOWS}, so the release push would be rejected. Keep versions out of workflow files and read them at run time.`);
 }
 
+/** A tag-only release accepts workflow files that already have the version, because its commit then leaves them alone. */
 function rejectWorkflowSelector(path: string, option: string): void {
   const selector = normalizedSelector(path);
   const matcher = new Minimatch(selector, MATCH_OPTIONS);
@@ -43,7 +44,7 @@ function hasVersionGroup(pattern: RegExp): boolean {
   return !!groups && Object.hasOwn(groups, "version");
 }
 
-export function versionReferences(value: unknown, option: string): VersionReferenceMap | undefined {
+export function versionReferences(value: unknown, option: string, { tagOnly = false } = {}): VersionReferenceMap | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${option} must map file paths or globs to arrays of regular expressions.`);
@@ -51,7 +52,7 @@ export function versionReferences(value: unknown, option: string): VersionRefere
   const references: Record<string, readonly RegExp[]> = Object.create(null);
   for (const [path, patterns] of Object.entries(value)) {
     selectorPath(path, option);
-    rejectWorkflowSelector(path, option);
+    if (!tagOnly) rejectWorkflowSelector(path, option);
     if (!Array.isArray(patterns) || !patterns.length || !patterns.every((pattern) => pattern instanceof RegExp)) {
       throw new Error(`${option} for ${path} must be a nonempty array of regular expressions.`);
     }
@@ -72,11 +73,11 @@ interface Selection { readonly selector: string; readonly patterns: readonly Reg
 
 export async function updateReferences(
   selections: readonly { readonly references?: VersionReferenceMap; readonly version: string; readonly option: string }[],
-  cwd: string, run: Command,
+  cwd: string, run: Command, { tagOnly = false } = {},
 ): Promise<void> {
   const plan: Selection[] = [];
   for (const { references, version, option } of selections) {
-    for (const [selector, patterns] of Object.entries(versionReferences(references, option) || {})) {
+    for (const [selector, patterns] of Object.entries(versionReferences(references, option, { tagOnly }) || {})) {
       plan.push({ selector, patterns, version });
     }
   }
@@ -98,7 +99,7 @@ export async function updateReferences(
     const matcher = matchers[index];
     const paths = matcher ? tracked.filter((path) => matcher.match(path)) : [normalizedSelector(selection.selector)];
     for (const path of paths) {
-      if (workflowFile(path)) throw workflowError(`Version reference ${selection.selector} must not update ${path}`);
+      if (workflowFile(path) && !tagOnly) throw workflowError(`Version reference ${selection.selector} must not update ${path}`);
       const file = files.get(path) || { path, selections: [] };
       file.selections.push(selection);
       files.set(path, file);
@@ -135,6 +136,7 @@ export async function updateReferences(
         }
       }
     }
+    if (updated !== source && workflowFile(path)) throw workflowError(`Version references must not update ${path}`);
     updates.push({ path: canonical, source, updated });
   }
   for (const { path, source, updated } of updates) if (updated !== source) await writeFile(path, updated);

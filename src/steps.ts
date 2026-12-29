@@ -9,6 +9,7 @@ import { meaningfulNotes } from "./changelog.js";
 import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
+import { branchUpdateOptions, higherRelease } from "./branch-updates.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
@@ -163,7 +164,7 @@ function isReleaseContext(value: unknown): value is ReleaseContext<string> {
 
 // The type requires every configuration key here, so a new setting cannot be rejected as unknown.
 const CONFIGURATION: Record<keyof Configuration, true> = {
-  hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, distTag: true, prereleaseDistTag: true,
+  hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, branchUpdates: true, distTag: true, prereleaseDistTag: true,
   channels: true, remote: true, timezone: true, versionReferences: true, releaseReferences: true, floatingTags: true,
   assets: true, sbom: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
   successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, repository: true,
@@ -208,6 +209,7 @@ function validateConfig(config: Configuration): void {
   validateDestinations(config);
   referenceOptions(config);
   floatingTagOptions(config);
+  branchUpdateOptions(config);
   developmentOptions(config);
   branchOptions(config);
   prereleaseOptions(config);
@@ -224,7 +226,11 @@ export function prereleaseOptions(config: Configuration): Pick<Configuration, "p
 
 export function developmentOptions(config: Configuration,
   fallback: DevelopmentPolicy | null = new PatchDevelopment()): { readonly development: DevelopmentPolicy | null } {
-  const development = config?.development === undefined ? fallback : config.development;
+  const tagOnly = config?.branchUpdates === "none";
+  if (tagOnly && (config.development || config.next !== undefined)) {
+    throw new Error('branchUpdates: "none" leaves the branch alone, so it prepares no next development version; omit development and next.');
+  }
+  const development = config?.development === undefined ? (tagOnly ? null : fallback) : config.development;
   if (development !== null && (typeof development !== "object" || typeof development.next !== "function")) {
     throw new Error("development must implement next, or be null.");
   }
@@ -264,8 +270,9 @@ export function floatingTagOptions(config: Configuration): Pick<Configuration, "
 export function referenceOptions(config: Configuration): Pick<Configuration, "versionReferences" | "releaseReferences"> {
   if (!config || typeof config !== "object") return {};
   const options: { versionReferences?: Configuration["versionReferences"]; releaseReferences?: Configuration["releaseReferences"] } = {};
+  const tagOnly = config.branchUpdates === "none";
   for (const option of ["versionReferences", "releaseReferences"] as const) {
-    const references = versionReferences(config[option], option);
+    const references = versionReferences(config[option], option, { tagOnly });
     if (references) options[option] = references;
   }
   return options;
@@ -273,14 +280,14 @@ export function referenceOptions(config: Configuration): Pick<Configuration, "ve
 
 function updateVersionReferences(runtime: ReleaseRuntime, phase: string, version: string,
   execution?: ExecutionContext): Promise<void> {
-  const { versionReferences: references, releaseReferences } = runtime.config;
+  const { versionReferences: references, releaseReferences, branchUpdates } = runtime.config;
   return updateReferences([
     { references, version, option: "versionReferences" },
     // Release references, such as install snippets, keep pointing at the last stable release during prereleases.
     ...(isPrerelease(runtime.identity.version) ? [] : [
       { references: releaseReferences, version: runtime.identity.version, option: "releaseReferences" },
     ]),
-  ], runtime.cwd, runtime.hook(phase, execution).run);
+  ], runtime.cwd, runtime.hook(phase, execution).run, { tagOnly: branchUpdates === "none" });
 }
 
 /** The validated `download` list as a frozen copy. */
@@ -372,10 +379,10 @@ export async function sharedManifest(projects: readonly PackageProject[]): Promi
   return manifest;
 }
 
-function releaseHost(config: Configuration, run: Command, manifest: PackageManifest, maintenance: boolean) {
-  // A release from a maintenance branch never replaces the latest GitHub Release.
+function releaseHost(config: Configuration, run: Command, manifest: PackageManifest, older: boolean) {
+  // A release from a maintenance branch, or one that a higher release followed, never replaces the latest GitHub Release.
   return config.host !== undefined ? config.host :
-    new GitHubReleaseHost(run, githubRepository(manifest) || "", maintenance ? { latest: false } : {});
+    new GitHubReleaseHost(run, githubRepository(manifest) || "", older ? { latest: false } : {});
 }
 
 /** Invocation state saved by an earlier command of the same Actions invocation, such as preparation. */
@@ -423,6 +430,47 @@ function releaseServices(config: Configuration,
   });
 }
 
+/** The initialized repository of a release, checked to support its channel or tag-only release. */
+export async function releaseRepository(config: Configuration, cwd: string, execute: Command, provider: ExecutionProvider,
+  { channel, sourceCommit }: { readonly channel?: string; readonly sourceCommit?: string } = {}): Promise<ReleaseRepository> {
+  if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
+    throw new Error("Run releases from the repository root.");
+  }
+  const { branchUpdates = "push" } = config;
+  const repository = config.repository ||
+    new Git(execute, {
+      defaultBranch: config.defaultBranch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
+      sourceBranch: provider.sourceBranch, branchUpdates, userName: config.gitUserName, userEmail: config.gitUserEmail,
+    });
+  if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
+    throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
+  }
+  if ((repository.branchUpdates ?? "push") !== branchUpdates || (branchUpdates === "none" && typeof repository.pushTag !== "function")) {
+    throw new Error(`branchUpdates: "${branchUpdates}" requires a repository with the same branchUpdates${branchUpdates === "none" ? " that implements pushTag" : ""}.`);
+  }
+  await repository.initialize(sourceCommit);
+  provider.validateReleaseBranch(repository.branch, { channel });
+  return repository;
+}
+
+/** Fails without the exact version that a tag-only release needs, because its branch does not keep the released one. */
+export function checkRequestedVersion(config: Configuration, requested: string | undefined, channel: string | undefined): void {
+  if (config.branchUpdates === "none" && channel === undefined && !requested?.trim()) {
+    throw new Error('A release with branchUpdates: "none" needs an exact version, such as 1.2.0, because the branch does not keep the released version.');
+  }
+}
+
+/** Fails for a tag-only release whose changelog file has no dated section, before anything is edited. */
+export async function checkDatedChangelog(config: Configuration, version: string, cwd: string): Promise<boolean> {
+  const changelog: Changelog | null = config.changelog === undefined ? new KeepAChangelog() : config.changelog;
+  if (config.branchUpdates !== "none" || !changelog || changelog.generate) return false;
+  if (typeof changelog.checkDated !== "function") {
+    throw new Error('branchUpdates: "none" requires a changelog that implements checkDated or generates its notes, or null.');
+  }
+  await changelog.checkDated({ version, cwd });
+  return true;
+}
+
 export class InitializeRelease implements Step<ReleaseOptions, InitializedRelease> {
   readonly id = "capture";
   constructor(readonly config: Configuration = {}) {}
@@ -435,24 +483,6 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       ["year", "month", "day"].map((type) => parts.find((part) => part.type === type)!.value).join("-");
     if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error("Invalid release date.");
     return date;
-  }
-
-  private async repository(cwd: string, execute: Command, provider: ExecutionProvider, env: Environment,
-    channel: string | undefined): Promise<ReleaseRepository> {
-    if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
-      throw new Error("Run releases from the repository root.");
-    }
-    const repository = this.config.repository ||
-      new Git(execute, {
-        defaultBranch: this.config.defaultBranch || provider.defaultBranch, branches: this.config.branches, remote: this.config.remote, channel,
-        sourceBranch: provider.sourceBranch, userName: this.config.gitUserName, userEmail: this.config.gitUserEmail,
-      });
-    if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
-      throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
-    }
-    await repository.initialize(env.NPR_SOURCE_COMMIT);
-    provider.validateReleaseBranch(repository.branch, { channel });
-    return repository;
   }
 
   private async capture(execute: Command, provider: ExecutionProvider, env: Environment,
@@ -479,15 +509,16 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const provider = options.provider || injectedProvider || config.provider || currentExecutionProvider(env);
     requestedAttestations(env, config, provider);
     const timezone = config.timezone || provider.timezone || "UTC";
-    const date = this.date(timezone, env);
+    const today = this.date(timezone, env);
     const verification = verificationOptions(config.verifier?.options);
     let execute = scopedCommand(cwd, run, timezone, "release", env);
     // A version that names a declared channel, such as next, releases a build of that channel.
     const selection = selectedChannel(config, options.version);
     const channel = selection?.name;
+    checkRequestedVersion(config, options.version, channel);
     const publish = !selection || selection.channel.destinations.includes("npm");
     const hosted = !selection || selection.channel.destinations.includes("github");
-    const repository = await this.repository(cwd, execute, provider, env, channel);
+    const repository = await releaseRepository(config, cwd, execute, provider, { channel, sourceCommit: env.NPR_SOURCE_COMMIT });
     const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
     const manifest = await sharedManifest(projects);
     if (typeof config.sbom === "object") await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces });
@@ -505,10 +536,13 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     }
     await repository.current(repository.initialCommit, version);
     await repository.checkVersion?.(version);
+    if (channel === undefined) await checkDatedChangelog(config, version, cwd);
     // Channel releases and prereleases never move floating tags.
     if (config.floatingTags && channel === undefined && !isPrerelease(version)) {
       await repository.checkFloatingTags?.(version, config.floatingTags);
     }
+    // A rerun on a later day dates its files like the release that it finishes.
+    const date = env.NPR_RELEASE_DATE ? today : await repository.releaseDate?.(version) ?? today;
     const captured = await this.capture(execute, provider, env, repository.initialCommit,
       await repository.sourceOf?.(version) ?? repository.initialCommit, manifest.version, date);
     env = captured.env;
@@ -518,7 +552,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     // A channel release never changes the changelog: its notes are generated, by the changelog if it can.
     const changelog = channel === undefined ? configured : new ChannelNotes();
     const notes = await generatedNotes(channel !== undefined && configured?.generate ? configured : changelog, saved,
-      env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, run: execute }, repository);
+      env.NPR_STATE_FILE, { cwd, commit: repository.initialCommit, version, remote: repository.remote, run: execute }, repository);
     // A listed branch other than the default is a maintenance branch: its releases keep `latest` where it is.
     const maintenance = repository.defaultBranch !== undefined && repository.branch !== repository.defaultBranch;
     // A prerelease goes to its own dist-tag from any branch, so it moves neither `latest` nor a maintenance tag.
@@ -529,7 +563,10 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
         : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined;
     const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
     const publisher = !publish ? null : config.publisher === undefined ? npm : config.publisher;
-    const host = hosted ? releaseHost(config, execute, manifest, maintenance) : null;
+    // The branch of a tag-only release may have a higher release by the time that a rerun finishes this one.
+    const superseded = config.branchUpdates === "none" && channel === undefined &&
+      await higherRelease((...args) => execute("git", args), version, repository);
+    const host = hosted ? releaseHost(config, execute, manifest, maintenance || superseded) : null;
     for (const name of config.workspaces ?? [manifest.name]) {
       const published = await publisher?.view(name, version);
       if (published && (!published.dist?.integrity || !published.dist.shasum)) {
@@ -541,6 +578,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       name: manifest.name, version, previousVersion, ...(nextVersion === undefined ? {} : { nextVersion }),
       date, timezone, branch: repository.branch, remote: repository.remote, initialCommit: repository.initialCommit,
       verificationOptions: verification, ...(publisher ? {} : { registry: false as const }),
+      ...(config.branchUpdates === undefined || config.branchUpdates === "push" ? {} : { branchUpdates: config.branchUpdates }),
       ...(channel === undefined ? {} : { channel }), phase: "started",
     });
     await store.initialize(state);
@@ -846,8 +884,8 @@ export class PushRelease implements Step<PublishedRelease, PushedRelease> {
     const { runtime, state } = input;
     const { repository } = runtime.services;
     const tagCommit = buildCommit(releaseArtifacts(state));
-    // A channel release pushes only its tag; the release commit stays off every branch.
-    if (state.channel !== undefined) await repository.pushTag!(state.version, tagCommit ?? state.releaseCommit);
+    // A channel or tag-only release pushes only its tag; the release commit stays off every branch.
+    if (state.channel !== undefined || state.branchUpdates === "none") await repository.pushTag!(state.version, tagCommit ?? state.releaseCommit);
     else await repository.push(state.releaseCommit, state.version, tagCommit);
     return Object.freeze({ ...input, kind: "pushed", state: await runtime.report(state, "pushed") });
   }
