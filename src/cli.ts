@@ -22,7 +22,7 @@ Verify never publishes. With --attestations, it also checks each released file a
 Preflight checks the checkout, npm Trusted Publishing, push access, and repository rules without changing anything.
 Prepare validates and preserves artifacts without publishing. Release reconciles the current checkout.
 Release runs the configured successCommand or failureCommand; notify-failure runs failureCommand for an earlier failure.
-A --release-version naming a declared channel, such as next, makes a build such as X.Y.Z-next.N that is tagged but not committed.
+A --release-version naming a declared channel, such as next, or its build X.Y.Z-next.N, makes a build that is tagged but not committed.
 Reserve publishes an empty, deprecated 0.0.0 placeholder for an unpublished npm name.
 Trust configures GitHub Actions Trusted Publishing for an existing npm package.
 Bootstrap reserves a new name, then configures Trusted Publishing.

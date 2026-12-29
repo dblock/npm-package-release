@@ -32,6 +32,12 @@ A leading `!` in a [`generatedFiles`](docs/usage.md#package-contents) glob no lo
 
 A leading `#` made an entry a comment. Now `#foo.js` matches a file with that name.
 
+### Exact Channel Versions
+
+A `version` input or `--release-version` that is a build of a declared [channel](docs/usage.md#pre-release-channels), such as `1.2.0-next.14` with a channel named `next`, now releases that build. Before, it was an ordinary prerelease, which was pushed to the branch and published to npm. It must be the next build of the commit. For a manual prerelease, use a name that is not a channel, such as `1.2.0-rc.1`.
+
+A custom `repository` gets the exact version as a new third argument of `channelVersion`. The release stops if the method returns another version.
+
 ## 0.7.0 to 0.8.0
 
 ### Shared Names

@@ -2,7 +2,7 @@ import console from "node:console";
 import process from "node:process";
 import { valid } from "semver";
 import { requestedAttestations } from "./attestation.js";
-import { channelBase, selectedChannel } from "./channel.js";
+import { channelBuildVersion, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
@@ -62,7 +62,7 @@ export async function preflight(config: Configuration, options: PreflightOptions
     report(`Verified SBOM generation: ${await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces, published: config.publisher !== null })}`);
   }
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
-  const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
+  const version = selected === undefined || selection === undefined ? selected : await channelBuildVersion(repository, selection, selected);
   const tag = version === undefined ? undefined : `v${version}`;
   // The analysis chooses the version of a semantic release, but a given version may name one to finish.
   const requested = options.version?.trim();

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, placements, pullRequestBranch, releaseCommitMessage, resumeRelease, sourceBuild, taggedReleases } from "./branch-updates.js";
+import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, placements, pullRequestBranch, releaseCommitMessage, resumeRelease, sourceBuild, taggedReleases, wasBase } from "./branch-updates.js";
 import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository, TagUpdates } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
@@ -62,6 +62,8 @@ export class Git implements ReleaseRepository {
   readonly channels: readonly string[];
   /** The files the last `stage` edited, until they are committed or restored. */
   private edits?: PreparedEdits;
+  /** The channel build that an earlier job chose before a stable release of the branch. */
+  private chosen?: string;
   /** The branch a detached channel checkout was built from, when the execution provider knows it. */
   readonly sourceBranch: string | undefined;
   initialCommit = "";
@@ -224,9 +226,12 @@ export class Git implements ReleaseRepository {
    * branch can still release an older line. The source of a release that pushed only its tag stands for it. A rerun of
    * the same release passes. A channel build is compared with stable releases only, so a manual prerelease such as
    * `1.2.0-rc.1` doesn't block `1.2.0-next.N`, which sorts below it. A build of a declared channel never blocks a release.
+   * A build that an earlier job chose may be lower than a stable release made since then.
    */
   async checkVersion(version: string): Promise<void> {
     releaseVersion(version);
+    // `channelVersion` compared it with the releases below it. A later one does not stop it.
+    if (version === this.chosen) return;
     const remote = await this.remoteTags();
     const local = (await this.run("tag", "--list", "v*")).split(/\r?\n/u).map((tag) => tag.trim());
     const tagged = [...new Set([...remote.keys(), ...local])]
@@ -357,7 +362,7 @@ export class Git implements ReleaseRepository {
     return this.commit(releaseCommitMessage(version, this.channel === undefined ? this.branchUpdates : "push"), tree);
   }
 
-  async channelVersion(base: string, channel: string): Promise<string> {
+  async channelVersion(base: string, channel: string, requested?: string): Promise<string> {
     const builds = await channelTags(this.run, this.remote, (tag) => channelBuild(tag, channel) !== undefined);
     const unmoved = ({ tag, moved }: { readonly tag: string; readonly moved: boolean }) => {
       if (moved) throw new Error(`Release tag ${tag} points at another commit on the remote.`);
@@ -374,16 +379,24 @@ export class Git implements ReleaseRepository {
       unmoved(existing);
       return existing.version;
     }
+    const next = (stable: string) => {
+      const numbered = builds.filter(({ tag }) => channelBuild(tag, channel)!.base === stable);
+      numbered.forEach(unmoved);
+      return `${stable}-${channel}.${numbered.length ? channelBuild(numbered[0]!.tag, channel)!.build + 1 : 1}`;
+    };
     let stable = channelBase(base);
     if (this.branchUpdates === "none") {
+      const earlier = requested === undefined ? undefined : channelBuild(`v${requested}`, channel)?.base;
+      if (earlier !== undefined && next(earlier) === requested && await wasBase(this.run, stable, earlier, this.initialCommit, this)) {
+        this.chosen = requested;
+        return requested;
+      }
       stable = await baseAfterReleases(this.run, stable, this.initialCommit, this);
       if (await this.remoteTagObject(stable)) {
         throw new Error(`v${stable} is already released from another branch; set a higher version in package.json before building on the ${channel} channel.`);
       }
     }
-    const numbered = builds.filter(({ tag }) => channelBuild(tag, channel)!.base === stable);
-    numbered.forEach(unmoved);
-    return `${stable}-${channel}.${numbered.length ? channelBuild(numbered[0]!.tag, channel)!.build + 1 : 1}`;
+    return next(stable);
   }
 
   async channelBuilds(channel: string): Promise<string[]> {

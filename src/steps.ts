@@ -7,7 +7,7 @@ import { gt, valid } from "semver";
 import { command, isPrerelease, knownOptions, releaseVersion } from "./command.js";
 import { unmoved } from "./checkout.js";
 import { meaningfulNotes } from "./changelog.js";
-import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
+import { ChannelNotes, channelBuildVersion, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
 import { branchContains, branchHead, branchUpdateOptions, higherRelease, pullRequestBranch, releasedAt } from "./branch-updates.js";
@@ -580,7 +580,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const today = this.date(timezone, env);
     const verification = verificationOptions(config.verifier?.options);
     let execute = scopedCommand(cwd, run, timezone, "release", env);
-    // A version that names a declared channel, such as next, releases a build of that channel.
+    // A version that names a declared channel, such as next, or is a build of one releases a build of that channel.
     const selection = selectedChannel(config, options.version);
     const channel = selection?.name;
     checkRequestedVersion(config, options.version, channel);
@@ -601,7 +601,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
       throw new Error("VersionPolicy selects only the release version; choose the next version with development.");
     }
     // A channel release numbers builds of the next stable version, such as 1.2.0-next.14, and prepares no next version.
-    const version = channel === undefined ? selected.version : await repository.channelVersion!(channelBase(selected.version), channel);
+    const version = selection === undefined ? selected.version : await channelBuildVersion(repository, selection, selected.version);
     const development = channel === undefined ? developmentOptions(config).development : null;
     const nextVersion = development?.next(version);
     if (nextVersion !== undefined && (typeof nextVersion !== "string" || !valid(nextVersion) || !gt(nextVersion, version))) {

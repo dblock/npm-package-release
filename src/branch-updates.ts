@@ -196,15 +196,45 @@ export async function higherRelease(git: GitCommand, version: string, { remote, 
  * commit to build does not have the source of that release, because the build would sort after it without its changes.
  */
 export async function baseAfterReleases(git: GitCommand, version: string, commit: string, { remote, branch }: RemoteBranch): Promise<string> {
+  await fullHistory(git);
+  const released = await previousRelease(git, await branchHead(git, { remote, branch }), { remote });
+  await hasChanges(git, released, commit, branch);
+  return nextBase(version, released);
+}
+
+/**
+ * Whether builds came before the stable version `base` until a later stable release of the branch, so an earlier job may
+ * have chosen such a build. Fails when the commit to build does not have the source of the highest release below `base`.
+ */
+export async function wasBase(git: GitCommand, version: string, base: string, commit: string, { remote, branch }: RemoteBranch): Promise<boolean> {
+  await fullHistory(git);
+  const head = await branchHead(git, { remote, branch });
+  const latest = await previousRelease(git, head, { remote });
+  if (!latest || compare(latest.version, base) < 0) return false;
+  // Another branch may have released it.
+  const taken = (await stableReleases(git, { remote })).find((release) => release.version === base);
+  if (taken && !await ancestor(git, taken.placement.branch, head)) return false;
+  const before = await previousRelease(git, head, { remote, below: base });
+  if (nextBase(version, before) !== base) return false;
+  await hasChanges(git, before, commit, branch);
+  return true;
+}
+
+function nextBase(version: string, released: BranchRelease | undefined): string {
+  return released === undefined || compare(version, released.version) > 0 ? version : inc(released.version, "patch")!;
+}
+
+async function fullHistory(git: GitCommand): Promise<void> {
   if ((await git("rev-parse", "--is-shallow-repository")).trim() === "true") {
     throw new Error('Choosing the version of a channel build with branchUpdates: "none" requires full history, not a shallow checkout; with actions/checkout, set fetch-depth: 0.');
   }
-  const released = await previousRelease(git, await branchHead(git, { remote, branch }), { remote });
+}
+
+async function hasChanges(git: GitCommand, released: BranchRelease | undefined, commit: string, branch: string): Promise<void> {
   if (released && !await ancestor(git, released.placement.source, commit)) {
     throw new Error(`Commit ${commit} does not have the changes of ${released.version}, which was released from ${released.placement.source}; ` +
       `build the channel from that commit of ${branch} or a later one.`);
   }
-  return released === undefined || compare(version, released.version) > 0 ? version : inc(released.version, "patch")!;
 }
 
 /** The builds that `select` accepts, highest version first, from the tags of this checkout and the remote. */

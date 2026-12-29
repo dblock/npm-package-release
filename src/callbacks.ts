@@ -1,5 +1,6 @@
 import console from "node:console";
 import process from "node:process";
+import { declaredChannel } from "./channel.js";
 import { command } from "./command.js";
 import type { Configuration, ReleaseOptions, ReleaseState } from "./contracts.js";
 import { lifecycleFor, lifecycleOptions } from "./lifecycle.js";
@@ -50,7 +51,7 @@ function identity(state: ReleaseState | undefined, config: Configuration, option
     NPR_RELEASE_VERSION: state?.version ?? "",
     NPR_NEXT_VERSION: state?.nextVersion ?? "",
     // A release may fail because the version names no channel, so this only looks the name up.
-    NPR_CHANNEL: state?.channel ?? (Object.hasOwn(config.channels ?? {}, options.version ?? "") ? options.version! : ""),
+    NPR_CHANNEL: state?.channel ?? declaredChannel(config, options.version) ?? "",
   };
 }
 
