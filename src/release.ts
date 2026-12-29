@@ -25,7 +25,7 @@ import {
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
   VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, VerifyPublishedRelease, OpenPullRequest, ReleaseObserver,
-  artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained, configurationKeys, renamedRunOptions,
+  artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, tagUpdateOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained, configurationKeys, renamedRunOptions,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
 
@@ -57,7 +57,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...branchUpdateOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...workspaceOptions(config),
+      ...branchOptions(config), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...workspaceOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

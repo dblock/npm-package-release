@@ -20,7 +20,7 @@ import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, prereleaseVersion, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
-  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, releaseRepository, scopedCommand, validateDestinations, configurationKeys, unlistedNotes,
+  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, tagUpdateOptions, referenceOptions, releaseRepository, scopedCommand, validateDestinations, configurationKeys, unlistedNotes,
 } from "./steps.js";
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
@@ -106,6 +106,12 @@ function numericNotesOnly(config: SemanticReleaseConfig): void {
   }
 }
 
+function unchangedChangelog(config: SemanticReleaseConfig): void {
+  if (config?.tagUpdates === "none" && config.changelog === undefined) {
+    throw new Error('tagUpdates: "none" releases the source commit as it is, so a semantic release cannot write its notes to the changelog; set changelog: null.');
+  }
+}
+
 function defaultBranchOnly(config: SemanticReleaseConfig): void {
   if (config && typeof config === "object" && (config.branches !== undefined || config.distTag !== undefined)) {
     throw new Error("SemanticReleaseWorkflow does not support branches: it releases only from the default branch.");
@@ -124,6 +130,7 @@ export class InitializeSemanticRelease implements Step<AnalyzedReleaseOptions, I
   async run(options: AnalyzedReleaseOptions, execution?: ExecutionContext, provider?: ExecutionProvider): Promise<InitializedRelease> {
     defaultBranchOnly(this.config);
     numericNotesOnly(this.config);
+    unchangedChangelog(this.config);
     rejectChannel(options.version);
     const { analysis } = options;
     if (!analysis.releasable) throw new Error("Nothing to release: no release-eligible commits.");
@@ -175,12 +182,13 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
     validateDestinations(config);
     defaultBranchOnly(config);
     numericNotesOnly(config);
+    unchangedChangelog(config);
     if (configuredProjects(config).some((project) => project instanceof GitHubAction)) {
       throw new Error("SemanticReleaseWorkflow does not support GitHubAction: its release tags are not on the default branch history.");
     }
     if (config.workspaces !== undefined) throw new Error("SemanticReleaseWorkflow does not support workspaces.");
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...branchUpdateOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

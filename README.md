@@ -107,7 +107,7 @@ For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-t
 - [Version and Release References](docs/usage.md#version-references) keep the version in other files current.
 - [Markdown Section Editing](docs/markdown.md) changes one section of a file from a hook.
 - [Next Development Version](docs/workflows.md#replace-services) is set after a release, or turned off.
-- [Releases Through Tags and Pull Requests](docs/usage.md#releases-through-pull-requests) do not push to the release branch. From 0.9.0, a release can open a pull request with its version and changelog, or push [only its tag](docs/usage.md#tag-only-releases).
+- [Releases Through Tags and Pull Requests](docs/usage.md#releases-through-pull-requests) do not push to the release branch. From 0.9.0, a release can open a pull request with its version and changelog, or push [only its tag](docs/usage.md#tag-only-releases), also on [the source commit itself](docs/usage.md#tag-the-source-commit).
 - [Floating Tags](docs/usage.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
 - [Semantic Releases](docs/semantic.md) choose versions from commit messages.
 - [Maintenance Branches](docs/usage.md#patch-branches) release patches of older versions.

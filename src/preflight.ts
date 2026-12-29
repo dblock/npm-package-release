@@ -13,7 +13,7 @@ import { buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { checkSbomGenerator } from "./sbom-generator.js";
 import { NumericPatchVersions } from "./services.js";
-import { checkDatedChangelog, checkNewRelease, checkRequestedVersion, configuredReleaseProjects, continuesRelease, pullRequestHost, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
+import { checkDatedChangelog, checkNewRelease, checkRequestedVersion, checkSourceVersion, configuredReleaseProjects, continuesRelease, pullRequestHost, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
 import type { Command, Environment, Configuration, PullRequestHost, ReleaseOptions, ReleaseRepository } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
@@ -79,6 +79,8 @@ export async function preflight(config: Configuration, options: PreflightOptions
     await repository.checkVersion?.(version);
     report(`Verified version: ${version} can be released from this commit of ${branch}`);
   }
+  if (version !== undefined) checkSourceVersion(config, manifest, version);
+  if (config.tagUpdates === "none") report("Verified tag: it goes to the source commit, which the release does not change");
   if (version !== undefined && channel === undefined && await checkDatedChangelog(config, version, cwd)) {
     report(`Verified changelog: a dated section for ${version}`);
   }

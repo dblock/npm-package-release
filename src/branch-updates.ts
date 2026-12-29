@@ -1,4 +1,5 @@
 import { compare, inc, valid } from "semver";
+import { channelBuild } from "./channel.js";
 import type { BranchUpdates, Configuration } from "./contracts.js";
 
 export type GitCommand = (...args: string[]) => Promise<string>;
@@ -37,6 +38,8 @@ export interface Placement {
   readonly release: string;
   /** The setting that kept the release commit off its branch, absent for a release that pushed it. */
   readonly updates?: Exclude<BranchUpdates, "push">;
+  /** The version that the message of the release commit names, absent for a commit that no release made. */
+  readonly version?: string;
 }
 
 /**
@@ -61,7 +64,8 @@ export async function placements(git: GitCommand, commits: readonly string[]): P
       if (made && valid(subject.slice(BUILD.length)) && subject.startsWith(BUILD)) builds.set(commit, parent);
       const released = made && subject.startsWith(RELEASE) && valid(subject.slice(RELEASE.length));
       placed.set(commit, Object.freeze({
-        branch: released && updates ? parent : commit, source: released ? parent : commit, release: commit, ...(released && updates ? { updates } : {}),
+        branch: released && updates ? parent : commit, source: released ? parent : commit, release: commit,
+        ...(released && updates ? { updates } : {}), ...(released ? { version: subject.slice(RELEASE.length) } : {}),
       }));
     }
   }
@@ -136,11 +140,26 @@ async function pushedTags(git: GitCommand, remote: string, select: (tag: string)
   return tags;
 }
 
-/** Places tagged releases, highest version first. */
-async function taggedReleases(git: GitCommand, tags: ReadonlyMap<string, string>): Promise<readonly BranchRelease[]> {
+/**
+ * Places tagged releases, highest version first. A tag on the release commit of another version, which `tagUpdates: "none"`
+ * allows, is a release of that commit itself.
+ */
+export async function taggedReleases(git: GitCommand, tags: ReadonlyMap<string, string>): Promise<readonly BranchRelease[]> {
   const placed = await placements(git, [...tags.values()]);
-  return [...tags].map(([tag, commit]) => ({ tag, version: tag.slice(1), commit, placement: placed.get(commit)! }))
-    .sort((a, b) => compare(b.version, a.version));
+  return [...tags].map(([tag, commit]) => {
+    const version = tag.slice(1);
+    const placement = placed.get(commit)!;
+    const made = placement.version === undefined || placement.version === version;
+    return { tag, version, commit, placement: made ? placement : Object.freeze({ branch: commit, source: commit, release: commit }) };
+  }).sort((a, b) => compare(b.version, a.version));
+}
+
+/**
+ * Whether a release is a build of a declared channel that is tagged on its source commit. It belongs to no branch, although
+ * a branch has the commit.
+ */
+export function sourceBuild({ tag, commit, placement }: BranchRelease, channels: readonly string[] = []): boolean {
+  return placement.version === undefined && placement.release === commit && channels.some((channel) => channelBuild(tag, channel) !== undefined);
 }
 
 async function ancestor(git: GitCommand, commit: string, descendant: string): Promise<boolean> {
@@ -248,8 +267,9 @@ export async function resumeRelease(git: GitCommand, version: string, remote: st
  * The last release that belongs to a branch, when only a pull request brings it there: one made with `pull-request` whose
  * release commit the branch does not have. Older releases do not count, and a channel build belongs to no branch.
  */
-export async function unmergedRelease(git: GitCommand, branch: RemoteBranch): Promise<BranchRelease | undefined> {
-  const releases = await taggedReleases(git, await pushedTags(git, branch.remote, (tag) => valid(tag.slice(1)) === tag.slice(1)));
+export async function unmergedRelease(git: GitCommand, branch: RemoteBranch & { readonly channels?: readonly string[] }): Promise<BranchRelease | undefined> {
+  const releases = (await taggedReleases(git, await pushedTags(git, branch.remote, (tag) => valid(tag.slice(1)) === tag.slice(1))))
+    .filter((release) => !sourceBuild(release, branch.channels));
   if (!releases.length) return undefined;
   const history = new Set((await git("rev-list", await branchHead(git, branch))).split(/\r?\n/u).map((line) => line.trim()));
   for (const release of releases) {

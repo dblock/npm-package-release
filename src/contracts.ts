@@ -60,6 +60,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly registry?: false;
   /** What the release does to its branch, absent for `push`. */
   readonly branchUpdates?: BranchUpdates;
+  /** Set to `none` when the tag is on the source commit, absent for `commit`. */
+  readonly tagUpdates?: "none";
   /** The pre-release channel of a channel release, which is tagged but never committed to a branch. */
   readonly channel?: string;
   readonly phase: string;
@@ -110,6 +112,8 @@ export type ChangelogFormat = "intridea" | "keep-a-changelog";
  * the release tag points at the release commit.
  */
 export type BranchUpdates = "push" | "pull-request" | "none";
+/** Where a release puts its tag: on a commit with the released version, `commit`, or on the source commit itself, `none`. */
+export type TagUpdates = "commit" | "none";
 export interface Configuration extends Partial<ReleaseServices> {
   readonly hooks?: LifecycleHooks;
   readonly observer?: WorkflowObserver;
@@ -120,6 +124,11 @@ export interface Configuration extends Partial<ReleaseServices> {
   readonly branches?: readonly string[];
   /** What a release does to its branch; `push` when omitted. */
   readonly branchUpdates?: BranchUpdates;
+  /**
+   * `commit`, the default, tags a commit that has the released version, or `none` tags the source commit as it is, which
+   * needs `branchUpdates: "none"`. A build then gets the version from `NPR_RELEASE_VERSION`.
+   */
+  readonly tagUpdates?: TagUpdates;
   /** The npm dist-tag for a release from a listed branch other than the default; `release-BRANCH` when omitted. */
   readonly distTag?: string;
   /** The npm dist-tag for a prerelease version such as `1.2.0-rc.1`, on any branch; `next` when omitted, never `latest`. */
@@ -189,6 +198,10 @@ export interface ReleaseRepository {
    * implements `pushTag`, and for `pull-request` also `pushReleaseBranch`.
    */
   readonly branchUpdates?: BranchUpdates;
+  /** What the repository tags; it must match the configuration. Absent for `commit`. */
+  readonly tagUpdates?: TagUpdates;
+  /** The declared channels, whose builds never count as releases of a branch. */
+  readonly channels?: readonly string[];
   readonly initialCommit: string;
   initialize(sourceCommit?: string): Promise<void>;
   /** Moves the checkout back to the source of a pushed release of `version` that the branch moved past, to finish it. */
@@ -234,7 +247,7 @@ export interface ReleaseRepository {
   channelVersion?(base: string, channel: string): Promise<string>;
   /**
    * The versions of the channel's builds on the remote: `BASE-CHANNEL.N` tags whose commit the remote branch doesn't
-   * contain, so manual prereleases on the branch never count. Required for a channel with `keep`.
+   * contain, so manual prereleases on the branch never count. With `tagUpdates: "none"`, the branch contains the commits of builds too. Required for a channel with `keep`.
    */
   channelBuilds?(channel: string): Promise<readonly string[]>;
   /** Pushes only the release tag, for a channel build or a release that does not push its branch, failing when the tag appeared on the remote meanwhile. */
