@@ -208,6 +208,8 @@ export interface ReleaseRepository {
   /** Moves the checkout back to the source of a pushed release of `version` that the branch moved past, to finish it. */
   resume?(version: string): Promise<void>;
   clean(): Promise<void>;
+  /** The commit that is checked out. Optional; without it, a commit that a hook or command makes during the release is not refused. */
+  head?(): Promise<string>;
   current(expected: string, version?: string): Promise<void>;
   /**
    * The source of `version`, whose committer time sets `SOURCE_DATE_EPOCH`: the captured commit, or its parent when a

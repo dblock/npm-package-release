@@ -196,6 +196,10 @@ export class Git implements ReleaseRepository {
         ignores.join("\n") : ""));
   }
 
+  async head(): Promise<string> {
+    return (await this.run("rev-parse", "HEAD")).trim();
+  }
+
   async current(expected: string, version?: string) {
     const remote = await this.remoteHead();
     if (remote === expected) return;

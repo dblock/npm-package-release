@@ -76,7 +76,7 @@ Useful values by stage:
 
 ## Edits, Failures, and Recovery
 
-Only `prepare` and `next` hooks may edit files. They run in the same trusted staging as the version and changelog updates, around those edits, and are captured in the same commit after version and lockfile checks. Other hooks' file or index edits are rejected.
+Only `prepare` and `next` hooks may edit files. They run in the same trusted staging as the version and changelog updates, around those edits, and are captured in the same commit after version and lockfile checks. Other hooks' file or index edits are rejected. No hook, package script or build command may commit or check out another commit. npr stops when one does, because the released files may not come from the tagged commit. A commit made before or during `build` stops the release before the tag, and one made by a `before publish` hook stops it before publication. A commit made later stops it at that point and is not pushed. Fix the hook, check out the release source again, and [rerun the release](recovery.md#rerun-the-release) to finish it.
 
 A failed hook stops the release and preserves the original error. Before the release commit, the release files are [restored](usage.md#failures-before-the-release-commit). Failure observers receive `event.hook` (stage, timing, ID, and index), also saved as `failedHook` in `release.json`.
 
