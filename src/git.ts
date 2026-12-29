@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, pullRequestBranch, releaseCommitMessage, resumeRelease, sourceBuild, taggedReleases } from "./branch-updates.js";
+import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, placements, pullRequestBranch, releaseCommitMessage, resumeRelease, sourceBuild, taggedReleases } from "./branch-updates.js";
 import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository, TagUpdates } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
@@ -207,8 +207,9 @@ export class Git implements ReleaseRepository {
       if (await this.ancestor(expected, remote)) return;
       // A rerun from the tagged release itself: its release commit's only parent is on the branch.
       if (version && this.tagUpdates === "commit" && await this.existingRelease(version) === expected) {
-        const [parent, ...others] = (await this.run("show", "-s", "--format=%P", expected)).trim().split(/\s+/u);
-        if (parent && !others.length && await this.ancestor(parent, remote)) return;
+        const { source, updates, version: made } = (await placements(this.run, [expected])).get(expected)!;
+        // The message of a channel build has no trailer. Any other commit without one was not made by such a release.
+        if (made === version && (updates || this.channel !== undefined) && await this.ancestor(source, remote)) return;
       }
       throw new Error(`${this.tagOnly} release source ${expected} is not on the remote ${this.branch} branch.`);
     }
