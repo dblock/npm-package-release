@@ -44,6 +44,7 @@ npm configures Trusted Publishing only for an existing package, so npr provides 
 - The first real release publishes its exact version with `latest` from the default branch, so the placeholder neither blocks it nor stays `latest`.
 - The commands run npm attached to the terminal, so npm owns authentication and 2FA.
 - Staging is not supported. A pending stage blocks direct publication of that version.
+- After setup, `npr trust` and `npr bootstrap` import the release configuration for `branchUpdates` and the branches, and read the rules through `gh`. The result is only advice, so whatever cannot be read is logged and the command still succeeds.
 
 ## Release Steps
 

@@ -52,7 +52,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
   readonly workflow: Workflow<ReleaseOptions, ReleaseState>;
   readonly preparation: Workflow<ReleaseOptions, BuiltRelease>;
 
-  constructor(private readonly config: Configuration = {}) {
+  constructor(readonly config: Configuration = {}) {
     configurationKeys(config);
     validateDestinations(config);
     config = Object.freeze({

@@ -1,6 +1,5 @@
 import console from "node:console";
 import process from "node:process";
-import { minimatch } from "minimatch";
 import { valid } from "semver";
 import { requestedAttestations } from "./attestation.js";
 import { channelBase, selectedChannel } from "./channel.js";
@@ -8,7 +7,8 @@ import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
 import { earlierSource, pullRequestBranch, releasedAt, releasedFrom } from "./branch-updates.js";
-import { checkChannel, PULL_REQUEST_ADVICE } from "./pull-request.js";
+import { checkChannel } from "./pull-request.js";
+import { pullRequestRules, repositoryRules } from "./rules.js";
 import { buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { checkSbomGenerator } from "./sbom-generator.js";
@@ -30,25 +30,6 @@ export interface PreflightReport {
 
 const REGISTRY = "https://registry.npmjs.org";
 const TIMEOUT = 30_000;
-// Rule types that reject a direct push of a release or development commit to the branch.
-const BRANCH_BLOCKERS = ["pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue"];
-// Rule types that reject creating an unsigned release tag, or creating or moving a floating tag.
-const TAG_BLOCKERS = ["creation", "required_signatures"];
-const FLOATING_TAG_BLOCKERS = ["creation", "update", "non_fast_forward", "required_signatures"];
-// Rule types that reject creating the branch of the release pull request.
-const CREATED_BRANCH_BLOCKERS = ["creation", "required_signatures", "required_status_checks", "required_deployments"];
-const BYPASS = ["always", "exempt"];
-
-interface Rule { readonly type?: unknown; readonly ruleset_id?: unknown; readonly parameters?: { readonly do_not_enforce_on_create?: unknown } }
-interface Ruleset {
-  readonly id?: unknown;
-  readonly name?: unknown;
-  readonly enforcement?: unknown;
-  readonly current_user_can_bypass?: unknown;
-  readonly conditions?: { readonly ref_name?: { readonly include?: unknown; readonly exclude?: unknown } };
-  readonly rules?: readonly Rule[];
-}
-
 /**
  * Checks release prerequisites without editing, committing, tagging, pushing, building, or publishing: the checkout, npm
  * Trusted Publishing through the same OIDC exchange as publication, push access with `git push --dry-run`, and GitHub
@@ -202,24 +183,6 @@ async function createdBranch(execute: Command, remote: string, branch: string): 
   }
 }
 
-/** Checks that GitHub lets the release create the branch of its pull request, and GitHub Actions the pull request. */
-async function pullRequestRules(run: Command, github: string, branch: string): Promise<string[]> {
-  const failures = await branchFailures(run, github, branch, CREATED_BRANCH_BLOCKERS);
-  if (failures.length) throw new Error(`GitHub rules would reject the branch of the release pull request: ${failures.join("; ")}. ${PULL_REQUEST_ADVICE}`);
-  const allow = "Allow it in the Actions settings of the repository";
-  let allowed: unknown;
-  // The workflow token usually cannot read this setting, which needs admin access.
-  try {
-    allowed = (await api(run, `repos/${github}/actions/permissions/workflow`) as { readonly can_approve_pull_request_reviews?: unknown } | null)?.can_approve_pull_request_reviews;
-  } catch { /* Reported as a warning. */ }
-  if (allowed === false) {
-    throw new Error(`GitHub Actions may not create pull requests in this repository. ${allow}. ${PULL_REQUEST_ADVICE}`);
-  }
-  return [`Verified GitHub rules allow creating branch ${branch}`, allowed === true
-    ? "Verified GitHub Actions may create pull requests"
-    : `Warning: the token cannot read whether GitHub Actions may create pull requests. ${allow}, or the pull request fails after publication. ${PULL_REQUEST_ADVICE.replace(/\.$/u, "")}`];
-}
-
 /** The commits on the remote branch that HEAD lacks, each followed by its parents; none when the branch can't be read. */
 async function newerCommits(execute: Command, remote: string, branch: string): Promise<string[][]> {
   try {
@@ -292,86 +255,4 @@ async function trustedPublishing(name: string, env: Environment, request: typeof
   }
   if (env.GITHUB_ACTIONS === "true") log(`::add-mask::${body.token}`);
   return `Verified npm Trusted Publishing for ${name}${claimed ? `: ${claimed}` : ""}`;
-}
-
-async function api(run: Command, path: string): Promise<unknown> {
-  const output = await run("gh", ["api", "-H", "X-GitHub-Api-Version: 2022-11-28", path]);
-  try { return JSON.parse(output); } catch { throw new Error(`Invalid GitHub API response for ${path}.`); }
-}
-
-function patterns(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((pattern): pattern is string => typeof pattern === "string") : [];
-}
-
-function matches(ruleset: Ruleset, ref: string): boolean {
-  const names = ruleset.conditions?.ref_name ?? {};
-  // GitHub matches ref names like fnmatch: no braces, extended globs, negation, or comments.
-  const match = (pattern: string) => pattern === "~ALL" ||
-    minimatch(ref, pattern, { dot: true, nobrace: true, noext: true, nonegate: true, nocomment: true });
-  return patterns(names.include).some(match) && !patterns(names.exclude).some(match);
-}
-
-function blocked(ruleset: Ruleset | null, id: unknown, ref: string, types: readonly string[]): string {
-  const name = typeof ruleset?.name === "string" ? `ruleset ${JSON.stringify(ruleset.name)}` : `ruleset ${String(id)}`;
-  return `${ref}: ${name} requires ${types.join(", ")}`;
-}
-
-function bypassed(ruleset: Ruleset | null): boolean {
-  return BYPASS.includes(String(ruleset?.current_user_can_bypass));
-}
-
-async function readRuleset(run: Command, github: string, id: unknown): Promise<Ruleset | null> {
-  return await api(run, `repos/${github}/rulesets/${String(id)}?includes_parents=true`) as Ruleset | null;
-}
-
-/** The rulesets of a branch with rules of the given types that the token cannot bypass. */
-async function branchFailures(run: Command, github: string, branch: string, blockers: readonly string[]): Promise<string[]> {
-  const rules = await api(run, `repos/${github}/rules/branches/${branch.split("/").map(encodeURIComponent).join("/")}?per_page=100`);
-  if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
-  const byRuleset = new Map<unknown, string[]>();
-  for (const { type, ruleset_id: id, parameters } of rules as Rule[]) {
-    if (typeof type !== "string" || !blockers.includes(type)) continue;
-    if (blockers === CREATED_BRANCH_BLOCKERS && parameters?.do_not_enforce_on_create === true) continue;
-    byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
-  }
-  const failures: string[] = [];
-  for (const [id, types] of byRuleset) {
-    const value = await readRuleset(run, github, id);
-    if (!bypassed(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
-  }
-  return failures;
-}
-
-/**
- * Checks the rules that would reject the release push; those the token can bypass do not. A release that pushes only its
- * tag has no `branch`. Returns report lines.
- */
-async function repositoryRules(run: Command, github: string, branch: string | undefined, tag: string | undefined,
-  floating: readonly string[]): Promise<string[]> {
-  const repository = `repos/${github}`;
-  const name = branch?.split("/").map(encodeURIComponent).join("/");
-  const failures = branch === undefined ? [] : await branchFailures(run, github, branch, BRANCH_BLOCKERS);
-  const tags = [...(tag ? [[tag, TAG_BLOCKERS] as const] : []), ...floating.map((name) => [name, FLOATING_TAG_BLOCKERS] as const)];
-  if (tags.length) {
-    const summaries = await api(run, `${repository}/rulesets?includes_parents=true&targets=tag&per_page=100`);
-    if (!Array.isArray(summaries)) throw new Error("Invalid GitHub tag rulesets.");
-    for (const { id } of summaries as Ruleset[]) {
-      const value = await readRuleset(run, github, id);
-      if (!value || value.enforcement !== "active" || bypassed(value)) continue;
-      const types = (value.rules ?? []).map((rule) => rule.type).filter((type): type is string => typeof type === "string");
-      for (const [name, blockers] of tags) {
-        const matched = blockers.filter((type) => types.includes(type));
-        if (matched.length && matches(value, `refs/tags/${name}`)) failures.push(blocked(value, id, `tag ${name}`, matched));
-      }
-    }
-  }
-  if (failures.length) throw new Error(`GitHub rules would reject the release push: ${failures.join("; ")}.`);
-  const lines = [`Verified GitHub rules allow pushing ${[...(branch === undefined ? [] : [`branch ${branch}`]),
-    ...tags.map(([name]) => `tag ${name}`)].join(" and ")}`];
-  if (name === undefined) return lines;
-  const details = await api(run, `${repository}/branches/${name}`) as { protected?: unknown } | null;
-  if (details?.protected === true) {
-    lines.push(`Warning: ${branch} has branch protection, whose push restrictions need admin access to read; confirm the release token may push to it`);
-  }
-  return lines;
 }

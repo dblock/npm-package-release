@@ -14,8 +14,8 @@ export const help = `Usage: npr [--help | --version]
        npr notify-failure [--config npr.config.js] [--release-version X.Y.Z|CHANNEL] [--artifact-directory PATH]
        npr verify [--artifact-directory PATH] [--attestations "build-provenance sbom" [--repo OWNER/REPO]]
        npr reserve [--name NAME] [--license SPDX] [--dry-run]
-       npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
-       npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
+       npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--config npr.config.js] [--dry-run]
+       npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--config npr.config.js] [--dry-run]
 
 Release publishes to npm, unless configured without a registry, and pushes Git commits/tags.
 Verify never publishes. With --attestations, it also checks each released file and image for the kinds listed, build-provenance or sbom, with gh attestation verify.
@@ -26,6 +26,7 @@ A --release-version naming a declared channel, such as next, makes a build such 
 Reserve publishes an empty, deprecated 0.0.0 placeholder for an unpublished npm name.
 Trust configures GitHub Actions Trusted Publishing for an existing npm package.
 Bootstrap reserves a new name, then configures Trusted Publishing.
+Trust and bootstrap also read the GitHub rules of the release branch, and say when branchUpdates in the config does not fit them.
 Names, licenses, and repositories default to ./package.json and the origin remote.
 `;
 
@@ -38,7 +39,7 @@ function setupOptions(action: Setup): ParseArgsConfig["options"] {
     name: text,
     "dry-run": { type: "boolean" },
     ...(action !== "trust" ? { license: text } : {}),
-    ...(action !== "reserve" ? { repo: text, file: text, env: text } : {}),
+    ...(action !== "reserve" ? { repo: text, file: text, env: text, config: text } : {}),
   };
 }
 
@@ -52,6 +53,7 @@ async function runSetup(action: Setup, flags: string[]) {
     repo: options.repo as string | undefined,
     file: options.file as string | undefined,
     environment: options.env as string | undefined,
+    config: options.config as string | undefined,
     dryRun: options["dry-run"] === true,
   });
 }
