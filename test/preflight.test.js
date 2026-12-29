@@ -10,6 +10,8 @@ import { releaseFixture } from "./helpers/release-fixture.js";
 const repository = "repos/npr-test/example";
 const claims = { repository: "npr-test/example", workflow_ref: "npr-test/example/.github/workflows/release.yml@refs/heads/master", environment: "release" };
 const { Response } = globalThis;
+const setup = 'set branchUpdates: "pull-request", grant pull-requests: write to the release job, and allow GitHub Actions to create pull requests in the Actions settings of the repository';
+const tagOnly = 'A release with branchUpdates: "none" pushes only its tag and needs no push to the branch';
 const jwt = `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
 
 // A GitHub Actions job with an OIDC token request, and a GitHub API that answers `gh api` paths from `responses`.
@@ -156,12 +158,12 @@ test("preflight fails on rules the token cannot bypass and warns about classic b
   await assert.rejects(new ReleaseWorkflow({ ...fixture.config, floatingTags: ["major"] }).preflight(fixture.options), {
     message: 'GitHub rules would reject the release push: branch master: ruleset "Protect master" requires pull_request, ' +
       'required_status_checks; tag v0.1.0: ruleset "Release tags" requires creation; tag v0: ruleset "Release tags" requires creation; tag v0: ruleset "Excluded" requires creation; ' +
-      'tag v0: ruleset "Floating" requires creation, non_fast_forward.',
+      'tag v0: ruleset "Floating" requires creation, non_fast_forward. ' + `A pull request satisfies the rules of master: ${setup}. ${tagOnly}.`,
   });
   // A prerelease never moves floating tags, so only its release tag's rules apply.
   await assert.rejects(new ReleaseWorkflow({ ...fixture.config, floatingTags: ["major"] }).preflight({ ...fixture.options, version: "0.1.0-rc.1" }), {
     message: 'GitHub rules would reject the release push: branch master: ruleset "Protect master" requires pull_request, ' +
-      'required_status_checks; tag v0.1.0-rc.1: ruleset "Release tags" requires creation.',
+      'required_status_checks; tag v0.1.0-rc.1: ruleset "Release tags" requires creation. ' + `A pull request satisfies the rules of master: ${setup}. ${tagOnly}.`,
   });
   const allowed = await githubFixture(t, { responses: {
     ...responses,
@@ -177,8 +179,49 @@ test("preflight fails on rules the token cannot bypass and warns about classic b
   const report = await new ReleaseWorkflow(allowed.config).preflight(allowed.options);
   assert.deepEqual(report.checks.slice(-2), [
     "Verified GitHub rules allow pushing branch master and tag v0.1.0",
-    "Warning: master has branch protection, whose push restrictions need admin access to read; confirm the release token may push to it",
+    "Warning: master has branch protection, which needs admin access to read; confirm the release token may push to it, since a dry run cannot and a refused push fails after publication. " +
+      `If it requires pull requests or status checks, ${setup}. ${tagOnly}`,
   ]);
+});
+
+test("preflight recommends a pull request only when it satisfies the rules that refuse the push", async (t) => {
+  const master = `${repository}/rules/branches/master?per_page=100`;
+  const created = `${repository}/rules/branches/release/v0.1.0?per_page=100`;
+  const responses = { ...unblocked, [created]: [], [`${repository}/rulesets/2?includes_parents=true`]: { name: "R2", current_user_can_bypass: "never" } };
+  const fixture = await githubFixture(t, { responses });
+  const check = () => new ReleaseWorkflow(fixture.config).preflight(fixture.options);
+  const rules = (...types) => { responses[master] = types.map((type, index) => ({ type, ruleset_id: index + 1 })); };
+  const bypass = (value) => { responses[`${repository}/rulesets/1?includes_parents=true`] = { name: "R1", current_user_can_bypass: value }; };
+  const refused = async (reasons, advice) => assert.rejects(check(), {
+    message: `GitHub rules would reject the release push: ${reasons}. ${advice}. ${tagOnly}.`,
+  });
+  const satisfied = `A pull request satisfies the rules of master: ${setup}`;
+  // A bypass for pull requests only does not allow a direct push.
+  for (const value of ["never", "pull_requests_only"]) {
+    bypass(value);
+    for (const type of ["pull_request", "required_status_checks", "required_deployments", "merge_queue"]) {
+      rules(type);
+      await refused(`branch master: ruleset "R1" requires ${type}`, satisfied);
+    }
+  }
+  // Other rules refuse the pull request too.
+  rules("required_signatures");
+  await refused('branch master: ruleset "R1" requires required_signatures', 'A release with branchUpdates: "pull-request" does not satisfy required_signatures either');
+  rules("pull_request", "update");
+  await refused('branch master: ruleset "R1" requires pull_request; branch master: ruleset "R2" requires update', 'A release with branchUpdates: "pull-request" does not satisfy update either');
+  // Nor does it help when its own branch is refused.
+  rules("pull_request");
+  responses[created] = [{ type: "creation", ruleset_id: 2 }];
+  await refused('branch master: ruleset "R1" requires pull_request', 'A release with branchUpdates: "pull-request" would not help, because GitHub rules would also reject ' +
+    'the branch of its pull request: branch release/v0.1.0: ruleset "R2" requires creation');
+  // A failed lookup of it does not hide the refusal.
+  delete responses[created];
+  await refused('branch master: ruleset "R1" requires pull_request', satisfied);
+  // A rule that the token bypasses needs no advice.
+  bypass("always");
+  assert.equal((await check()).checks.at(-1), "Verified GitHub rules allow pushing branch master and tag v0.1.0");
+  rules("pull_request", "required_signatures");
+  await refused('branch master: ruleset "R2" requires required_signatures', 'A release with branchUpdates: "pull-request" does not satisfy required_signatures either');
 });
 
 test("semantic preflight skips release tag rules, whose version is unknown before analysis", async (t) => {

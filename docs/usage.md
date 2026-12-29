@@ -123,6 +123,9 @@ npm exec --offline -- npr trust
 | Repository | `package.json` `repository`, then the `origin` remote | `--repo YOUR_OWNER/YOUR_REPO` |
 | Workflow | `release.yml` | `--file` |
 | Environment | `release` | `--env` |
+| Release configuration | `npr.config.js`, if there is one | `--config` |
+
+`npr trust` and `npr bootstrap` also read the rules of your release branch on GitHub, with `GH_TOKEN`, `GITHUB_TOKEN` or your `gh` login. If [`branchUpdates`](#releases-through-pull-requests) does not fit them, they print whether `"pull-request"` helps, and offer `"none"`. With a token of an administrator, they also read classic branch protection. This is only advice: it never changes the setting or fails the command, and `--dry-run` skips it. The command runs as you and not as the workflow, so it cannot tell whether the release token bypasses a rule. The first [dry run](#dry-run) of the workflow confirms it for rulesets, but not for classic branch protection.
 
 Use the filename of **your calling workflow**, not the reusable one, and check the saved owner, repository, filename, environment, and direct-publish permission. Do not add an npm token or `NODE_AUTH_TOKEN` to GitHub secrets. A new publisher must publish within [two days](https://docs.npmjs.com/trusted-publishers/), so configure it when you are ready; `npr bootstrap` reserves and trusts in one step.
 
@@ -184,8 +187,8 @@ Skip `npm deprecate` if `npm view` already prints a message. This step is option
 ```sh
 npm exec --offline -- npr --help
 npm exec --offline -- npr reserve [--name NAME] [--license SPDX] [--dry-run]
-npm exec --offline -- npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
-npm exec --offline -- npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--dry-run]
+npm exec --offline -- npr trust [--name NAME] [--repo OWNER/REPO] [--file release.yml] [--env release] [--config npr.config.js] [--dry-run]
+npm exec --offline -- npr bootstrap [--name NAME] [--license SPDX] [--repo OWNER/REPO] [--file release.yml] [--env release] [--config npr.config.js] [--dry-run]
 npm exec --offline -- npr release
 npm exec --offline -- npr release --release-version 1.2.3 --config npr.config.js
 npm exec --offline -- npr prepare --artifact-directory /path/to/artifacts
@@ -829,6 +832,8 @@ Cut a [maintenance branch](#patch-branches) from a release tag, or before the co
 
 The reusable workflow and the composite action have the output `pull-request`, the URL of the release pull request if there is one.
 
+[Preflight](#release-prerequisites) and the [setup commands](#5-configure-trusted-publishing) say when your rules need this, but npr never changes the setting by itself. A pull request does not help with rules that refuse it too, such as signed commits. A [tag-only release](#tag-only-releases) does.
+
 `npr release` on your own machine opens the pull request with your GitHub login. `npr prepare` pushes and opens nothing.
 
 `GitHubPullRequests` finds and opens the pull requests on GitHub. For another host, set `pullRequests` to a class with the `find` and `open` methods of `PullRequestHost`. A custom `repository` must have the same `branchUpdates` value and implement `pushTag` and `pushReleaseBranch`.
@@ -1100,9 +1105,9 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels), a [tag-only release](#tag-only-releases) or a release [through a pull request](#releases-through-pull-requests) checks its tag instead and skips the branch rules.
 - **Releases through pull requests:** the pull request of the last release is merged, `release/vX.Y.Z` can be pushed, the rules allow creating it, and Actions may create pull requests. The job's token usually cannot read that setting, and then npr warns, so check it yourself.
 - **Tag-only releases:** the version is given, and the changelog has a dated section for it.
-- **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.
+- **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them, and a bypass for pull requests only does not count: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures. The error says whether a release [through a pull request](#release-through-a-pull-request) satisfies the branch rules, and also offers a [tag-only release](#tag-only-releases).
 
-It cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection only produces a warning, because reading it needs admin access. [Semantic releases](semantic.md) skip the release tag rules, because the version is chosen later. Run `npr preflight` locally to check your checkout and push access.
+It cannot confirm that npm will accept the package. It does not check rules on commit messages or author and committer emails, which can still reject the release commits. Classic branch protection only produces a warning, because reading it needs admin access. A dry run cannot confirm that the token may push, and a refused push fails after publication. If the protection requires pull requests or status checks, release [through a pull request](#release-through-a-pull-request) or with [only a tag](#tag-only-releases). [Semantic releases](semantic.md) skip the release tag rules, because the version is chosen later. Run `npr preflight` locally to check your checkout and push access.
 
 ### Dry Run
 

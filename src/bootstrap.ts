@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { command, interactive } from "./command.js";
-import type { Command, CommandOptions, Log } from "./contracts.js";
+import { branchUpdatesAdvice, errorSentence } from "./rules.js";
+import type { Command, CommandOptions, Configuration, Log } from "./contracts.js";
 import { npmName } from "./package.js";
 
 /** Runs a command attached to the terminal, so npm can prompt for authentication and 2FA. */
@@ -22,6 +24,8 @@ export interface BootstrapOptions {
   readonly file?: string;
   /** GitHub environment. Defaults to `release`. */
   readonly environment?: string;
+  /** Release configuration, read only to advise on `branchUpdates`. Defaults to `npr.config.js`, which may be missing. */
+  readonly config?: string;
   /** Print the placeholder and commands without contacting npm. */
   readonly dryRun?: boolean;
   readonly run?: Command;
@@ -108,7 +112,7 @@ function defaults(options: BootstrapOptions) {
 }
 
 interface ReservePlan { name: string; placeholder: Record<string, string> }
-interface TrustPlan { name: string; args: string[] }
+interface TrustPlan { name: string; repo: string; args: string[] }
 
 async function planReserve(options: BootstrapOptions, metadata: Manifest): Promise<ReservePlan> {
   const name = packageName(options, metadata);
@@ -132,7 +136,7 @@ async function planTrust(options: BootstrapOptions, metadata: Manifest, cwd: str
   const environment = options.environment ?? "release";
   if (!/^[\w.-]+$/u.test(environment)) throw new Error("Expected --env as a GitHub environment name.");
   return {
-    name,
+    name, repo,
     args: ["trust", "github", name, "--repo", repo, "--file", file, "--env", environment, "--allow-publish", registry],
   };
 }
@@ -174,6 +178,30 @@ async function executeTrust(plan: TrustPlan, options: BootstrapOptions, settings
   settings.log(`[npr] trusted publisher configured for ${plan.name}; it expires unless it publishes within two days.`);
 }
 
+async function releaseConfiguration(options: BootstrapOptions, settings: ReturnType<typeof defaults>): Promise<Configuration> {
+  const path = resolve(settings.cwd, options.config ?? "npr.config.js");
+  try {
+    if (options.config === undefined) {
+      // The setup commands also run before there is a configuration.
+      try { await access(path); } catch { return {}; }
+    }
+    return ((await import(pathToFileURL(path).href)) as { readonly default?: { readonly config?: Configuration } }).default?.config ?? {};
+  } catch (error) {
+    settings.log(`[npr] could not read ${options.config ?? "npr.config.js"}, so this assumes branchUpdates: "push". ${errorSentence(error)}`);
+    return {};
+  }
+}
+
+/** Tells the person who set up Trusted Publishing when `branchUpdates` does not fit the rules of the release branch; this never fails. */
+async function advise(plan: TrustPlan, options: BootstrapOptions, settings: ReturnType<typeof defaults>) {
+  if (options.dryRun) return;
+  const { branchUpdates = "push", branches, defaultBranch } = await releaseConfiguration(options, settings);
+  const run: Command = (program, args, extra) => settings.run(program, args, { cwd: settings.cwd, timeout: 30_000, ...extra });
+  for (const line of await branchUpdatesAdvice(run, plan.repo, branchUpdates, branches ?? (defaultBranch ? [defaultBranch] : []))) {
+    settings.log(`[npr] ${line}`);
+  }
+}
+
 /** Reserves an unpublished npm name with an empty, deprecated 0.0.0 placeholder. */
 export async function reserve(options: BootstrapOptions = {}) {
   const settings = defaults(options);
@@ -184,7 +212,9 @@ export async function reserve(options: BootstrapOptions = {}) {
 export async function trust(options: BootstrapOptions = {}) {
   const settings = defaults(options);
   const metadata = await manifest(settings.cwd);
-  await executeTrust(await planTrust(options, metadata, settings.cwd, settings.run), options, settings);
+  const plan = await planTrust(options, metadata, settings.cwd, settings.run);
+  await executeTrust(plan, options, settings);
+  await advise(plan, options, settings);
 }
 
 /** Reserves a new npm name, then configures Trusted Publishing, validating both before publishing anything. */
@@ -200,4 +230,5 @@ export async function bootstrap(options: BootstrapOptions = {}) {
     throw new Error(`Reserved ${reservation.name}@${placeholderVersion}, but Trusted Publishing setup failed; ` +
       `rerun npr trust. ${(error as Error).message}`);
   }
+  await advise(trusted, options, settings);
 }

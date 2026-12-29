@@ -22,13 +22,21 @@ async function fixture(t, manifest = { name: "@scope/example", license: "MIT", r
   if (manifest) await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
   const calls = [];
   const logs = [];
-  const state = { exists: false, origin: null, placeholders: [], fail: null };
+  const state = { github: { "repos/owner/example": { default_branch: "main" }, "repos/owner/example/branches/main": { protected: false }, "repos/owner/example/rules/branches/main?per_page=100": [] }, asked: [], exists: false, origin: null, placeholders: [], fail: null };
   return {
     cwd, calls, logs, state,
     options: {
       cwd,
       log: (line) => logs.push(line),
       async run(program, args) {
+        if (program === "gh") {
+          const path = args.at(-1);
+          state.asked.push(path);
+          const answer = state.github[path];
+          if (answer instanceof Error) throw answer;
+          if (answer === undefined) throw new Error("Command failed: gh api\ngh: Not Found (HTTP 404)");
+          return JSON.stringify(answer);
+        }
         calls.push(["run", program, ...args]);
         if (program === "git") {
           if (!state.origin) throw new Error("No such remote.");
@@ -101,6 +109,109 @@ test("trust configures the calling workflow and environment, inferring the repos
   calls.length = 0;
   await trust({ ...options, repo: "other/repo", file: "publish.yaml", environment: "npm" });
   assert.deepEqual(calls[0].slice(5, 11), ["--repo", "other/repo", "--file", "publish.yaml", "--env", "npm"]);
+});
+
+const pullRequestSetup = 'set branchUpdates: "pull-request", grant pull-requests: write to the release job, and allow GitHub Actions to create pull requests in the Actions settings of the repository';
+const tagOnly = 'A release with branchUpdates: "none" pushes only its tag and needs no push to the branch.';
+const main = "repos/owner/example/branches/main";
+const mainRules = "repos/owner/example/rules/branches/main?per_page=100";
+const createdRules = "repos/owner/example/rules/branches/release/v0.0.0-preflight?per_page=100";
+
+const library = new URL("../dist/index.js", import.meta.url).href;
+
+// The advice that `trust` logs after it configured the publisher, with an optional npr.config.js.
+async function adviser(t) {
+  const setup = await fixture(t);
+  let configurations = 0;
+  const advice = async (config, action = trust) => {
+    setup.logs.length = 0;
+    // Node.js keeps an imported module, so each configuration has its own file.
+    const file = `npr-${++configurations}.config.mjs`;
+    if (config !== undefined) await writeFile(join(setup.cwd, file), `import { ReleaseWorkflow } from ${JSON.stringify(library)};\nexport default new ReleaseWorkflow(${JSON.stringify(config)});\n`);
+    await action({ ...setup.options, ...(config === undefined ? {} : { config: file }) });
+    return setup.logs.filter((line) => !/placeholder|trusted publisher configured/u.test(line));
+  };
+  setup.state.github[createdRules] = [];
+  return { ...setup, advice, github: setup.state.github };
+}
+
+test("setup advises on the rules of the release branch, whatever the person bypasses", async (t) => {
+  const { advice, github, state } = await adviser(t);
+  assert.deepEqual(await advice(), []);
+  // Whether this person bypasses the ruleset does not matter, so it is not even read.
+  github[mainRules] = [{ type: "pull_request", ruleset_id: 1 }, { type: "deletion", ruleset_id: 1 }];
+  const recommended = [`[npr] main requires pull_request. Unless the release token bypasses that, ${pullRequestSetup}. The first dry run confirms it. ${tagOnly}`];
+  assert.deepEqual(await advice(), recommended);
+  assert.deepEqual(await advice(undefined, bootstrap), recommended);
+  assert.ok(!state.asked.some((path) => path.includes("rulesets")));
+  // A pull request satisfies this rule.
+  assert.deepEqual(await advice({ branchUpdates: "pull-request" }), []);
+  github[createdRules] = [{ type: "creation", ruleset_id: 2 }, { type: "required_status_checks", ruleset_id: 3, parameters: { do_not_enforce_on_create: true } }];
+  assert.deepEqual(await advice(), [`[npr] main requires pull_request. Unless the release token bypasses that, ${pullRequestSetup}. ` +
+    `The rules of release/ branches must allow the branch of the pull request too, and they require creation. The first dry run confirms it. ${tagOnly}`]);
+  assert.deepEqual(await advice({ branchUpdates: "pull-request" }), ["[npr] The rules of release/ branches require creation. " +
+    `Unless the release token bypasses that, they refuse the branch of the release pull request. ${tagOnly}`]);
+  github[createdRules] = [];
+  github[mainRules] = [{ type: "pull_request", ruleset_id: 1 }, { type: "required_signatures", ruleset_id: 1 }];
+  assert.deepEqual(await advice(), ["[npr] main requires pull_request, required_signatures. Unless the release token bypasses that, " +
+    `neither a push nor a pull request of a release satisfies required_signatures. The first dry run confirms it. ${tagOnly}`]);
+  assert.deepEqual(await advice({ branchUpdates: "pull-request" }), [`[npr] main requires required_signatures, which a release pull request does not satisfy. ${tagOnly}`]);
+});
+
+test("setup reads classic branch protection when the token may", async (t) => {
+  const { advice, github } = await adviser(t);
+  const protection = `${main}/protection`;
+  github[main] = { protected: true };
+  // Without admin access, GitHub hides whether there is any.
+  assert.deepEqual(await advice(), [`[npr] main has branch protection, which needs admin access to read. If it requires pull requests or status checks, ${pullRequestSetup}. ${tagOnly}`]);
+  assert.deepEqual(await advice({ branchUpdates: "pull-request" }), []);
+  github[protection] = new Error("Command failed: gh api\ngh: Branch not protected (HTTP 404)");
+  assert.deepEqual(await advice(), []);
+  github[protection] = { required_status_checks: { strict: true }, required_signatures: { enabled: false }, lock_branch: { enabled: false } };
+  assert.deepEqual(await advice(), [`[npr] main requires required_status_checks. Unless the release token bypasses that, ${pullRequestSetup}. ` +
+    `A dry run cannot confirm it, because the release token cannot read classic branch protection. ${tagOnly}`]);
+  github[mainRules] = [{ type: "pull_request", ruleset_id: 1 }];
+  assert.deepEqual(await advice(), [`[npr] main requires pull_request, required_status_checks. Unless the release token bypasses that, ${pullRequestSetup}. ` +
+    `The first dry run confirms it for rulesets, but not for classic branch protection. ${tagOnly}`]);
+  github[mainRules] = [];
+  github[protection] = { required_pull_request_reviews: {}, required_signatures: { enabled: true }, restrictions: { users: [] }, lock_branch: { enabled: true } };
+  assert.deepEqual(await advice({ branchUpdates: "pull-request" }),
+    [`[npr] main requires required_signatures, push restrictions, a locked branch, which a release pull request does not satisfy. ${tagOnly}`]);
+});
+
+test("setup reads each configured branch, and never fails on rules or a configuration that it cannot read", async (t) => {
+  const { advice, github, state, options, logs, cwd } = await adviser(t);
+  for (const branch of ["1.x", "2.x"]) {
+    github[`repos/owner/example/branches/${branch}`] = { protected: false };
+    github[`repos/owner/example/rules/branches/${branch}?per_page=100`] = branch === "1.x" ? [] : [{ type: "merge_queue", ruleset_id: 1 }];
+  }
+  const listed = await advice({ branches: ["1.x", "2.x"] });
+  assert.equal(listed.length, 1);
+  assert.match(listed[0], /^\[npr\] 2\.x requires merge_queue\./u);
+  assert.match((await advice({ defaultBranch: "2.x" }))[0], /^\[npr\] 2\.x requires merge_queue\./u);
+  assert.ok(!state.asked.includes("repos/owner/example"));
+  github["repos/owner/example"] = new Error("Network unavailable.");
+  assert.deepEqual(await advice(), [`[npr] could not read whether the rules of owner/example let a release update its branch, so check them yourself: Network unavailable. ${tagOnly}`]);
+  // A listed branch that does not exist hides nothing about the others.
+  const partly = await advice({ branches: ["3.x", "2.x"] });
+  assert.equal(partly[0], "[npr] could not read whether the rules of 3.x in owner/example let a release update it, so check them yourself: " +
+    `Command failed: gh api gh: Not Found (HTTP 404). ${tagOnly}`);
+  assert.match(partly[1], /^\[npr\] 2\.x requires merge_queue\./u);
+  // Only a refusal means that reading classic protection needs admin access.
+  github["repos/owner/example/branches/1.x"] = { protected: true };
+  github["repos/owner/example/branches/1.x/protection"] = new Error("gh: Server Error (HTTP 502)");
+  assert.match((await advice({ defaultBranch: "1.x" }))[0], /^\[npr\] could not read whether the rules of 1\.x .*HTTP 502/u);
+  logs.length = 0;
+  await writeFile(join(cwd, "broken.config.mjs"), "throw new Error('Broken.');\n");
+  await trust({ ...options, config: "broken.config.mjs" });
+  assert.equal(logs[1], '[npr] could not read broken.config.mjs, so this assumes branchUpdates: "push". Broken.');
+  assert.match(logs[2], /could not read whether the rules/u);
+  // Nothing to say, so nothing to ask GitHub.
+  state.asked.length = 0;
+  assert.deepEqual(await advice({ branchUpdates: "none" }), []);
+  await trust({ ...options, dryRun: true });
+  await reserve(options);
+  assert.deepEqual(state.asked, []);
 });
 
 test("trust falls back to the origin remote and validates its inputs", async (t) => {
