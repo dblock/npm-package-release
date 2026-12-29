@@ -65,6 +65,7 @@ export default new ReleaseWorkflow({
 - A tag must match the configuration. With a changelog that generates notes, a tag without them is refused. Without one, a tag with notes is refused. Any other tag message counts as no notes.
 - Before the tag exists, a new invocation generates notes again. If they differ from an existing GitHub Release, the release refuses to overwrite it.
 - `GitHubAction` release tags point at build commits outside the branch history, so they are never the previous tag, and GitHub picks its own baseline.
+- [Release pull requests](usage.md#releases-through-pull-requests) are left out, and do not count when the notes are empty otherwise.
 - Any existing changelog file is left untouched. `GitHubReleaseNotes` takes no path and rejects `placeholder` and `sections`. `SemanticReleaseWorkflow` rejects it, because it generates notes from commits.
 
 A custom `Changelog` implements `release` and `next`, which receive `cwd` with the version (and the date for `release`, the released version for `next`). It can generate notes the same way: implement `generate({ cwd, commit, version, run })`, and `release` receives the retained text as `notes`.

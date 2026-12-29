@@ -40,6 +40,10 @@ A revert with `This reverts commit SHA.` cancels its original when both are in t
 
 With `branchUpdates: "none"`, a semantic release pushes only its [tag](usage.md#tag-only-releases). It still chooses its version from the commits since the last release, and the branch does not get the generated changelog section. Running it again from the same commit without a version finishes the release already made from that commit.
 
+## Releases Through Pull Requests
+
+With `branchUpdates: "pull-request"`, a semantic release brings its version and changelog to the branch with a [pull request](usage.md#releases-through-pull-requests). The commits of these pull requests are left out of the notes and the next version. npr knows them by their subjects, so keep the title `Release X.Y.Z` when you squash. To finish a release after the branch moved, give its version.
+
 ## Release Notes
 
 Generated notes group changes under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, with escaped Markdown and short commit SHAs. Cancelled revert pairs are omitted. An explicit `--release-version` with no remaining changes gets a short fallback note. Replacing the analyzer does not change how notes are grouped.

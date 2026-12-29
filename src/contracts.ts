@@ -77,6 +77,8 @@ export interface ReleaseState extends ReleaseIdentity {
   /** The container repositories and index digests this release publishes, recorded before publication. */
   readonly containers?: readonly PublishedContainer[];
   readonly nextCommit?: string;
+  /** The URL of the pull request that brings the release to its branch, with `branchUpdates: "pull-request"`. */
+  readonly pullRequest?: string;
   readonly floatingTags?: readonly string[];
   /** The attestations of the released files and images, created before publication when the workflow attests. */
   readonly attestation?: ReleaseAttestation;
@@ -103,10 +105,11 @@ export interface ArtifactContext extends HookContext {
 export type FloatingTag = "major" | "minor";
 export type ChangelogFormat = "intridea" | "keep-a-changelog";
 /**
- * What a release does to its branch: `push` commits the release and the next development version to it, and `none` leaves
- * it alone, so that only the release tag points at the release commit.
+ * What a release does to its branch: `push` commits the release and the next development version to it, `pull-request`
+ * pushes only the release tag and opens a pull request with those commits, and `none` leaves the branch alone, so that only
+ * the release tag points at the release commit.
  */
-export type BranchUpdates = "push" | "none";
+export type BranchUpdates = "push" | "pull-request" | "none";
 export interface Configuration extends Partial<ReleaseServices> {
   readonly hooks?: LifecycleHooks;
   readonly observer?: WorkflowObserver;
@@ -181,10 +184,15 @@ export interface ReleaseRepository {
   /** The default branch, set when the release branch was selected from a list of branches. */
   readonly defaultBranch?: string;
   readonly remote: string;
-  /** What releases do to the branch. A repository that implements `none` sets it to `none` and implements `pushTag`. */
+  /**
+   * What releases do to the branch, `push` when omitted. A repository that implements another setting names it here and
+   * implements `pushTag`, and for `pull-request` also `pushReleaseBranch`.
+   */
   readonly branchUpdates?: BranchUpdates;
   readonly initialCommit: string;
   initialize(sourceCommit?: string): Promise<void>;
+  /** Moves the checkout back to the source of a pushed release of `version` that the branch moved past, to finish it. */
+  resume?(version: string): Promise<void>;
   clean(): Promise<void>;
   current(expected: string, version?: string): Promise<void>;
   /**
@@ -206,7 +214,8 @@ export interface ReleaseRepository {
   unchanged(tree: string): Promise<void>;
   commit(message: string, tree: string): Promise<string>;
   commitRelease(version: string, tree: string): Promise<string>;
-  commitNext(version: string, tree: string): Promise<string>;
+  /** Commits the next development version. With `releasedVersion`, reuses the same commit from the branch of its pull request. */
+  commitNext(version: string, tree: string, releasedVersion?: string): Promise<string>;
   nextIteration(releaseCommit: string, nextVersion: string): Promise<{ readonly commit: string; readonly tree: string } | null>;
   /** Tag the release; with generated `notes`, an annotated tag whose message carries them, so reruns reuse them. */
   tag(version: string, commit?: string, notes?: string): Promise<void>;
@@ -227,8 +236,10 @@ export interface ReleaseRepository {
    * contain, so manual prereleases on the branch never count. Required for a channel with `keep`.
    */
   channelBuilds?(channel: string): Promise<readonly string[]>;
-  /** Pushes only the release tag, for a channel or tag-only release, failing when the tag appeared on the remote meanwhile. */
+  /** Pushes only the release tag, for a channel build or a release that does not push its branch, failing when the tag appeared on the remote meanwhile. */
   pushTag?(version: string, commit: string): Promise<void>;
+  /** Creates the branch of the release's pull request at `commit`; never moves one that has other commits. */
+  pushReleaseBranch?(version: string, commit: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;
   /** Fails for a floating tag that cannot be moved; called before anything is published. */
   checkFloatingTags?(version: string, kinds: readonly FloatingTag[]): Promise<void>;
@@ -264,6 +275,8 @@ export interface ReleaseNotesSource {
   readonly run: Command;
 }
 export interface Changelog {
+  /** The changelog file; a release through a pull request warns when its branch changed the file meanwhile. */
+  readonly path?: string;
   /**
    * Generates the release notes from the captured source instead of reading them from a file. The workflow calls it
    * once per release before edits, retains the text with the captured invocation inputs, and passes it to `release`.
@@ -302,6 +315,22 @@ export interface ReleaseHost {
    */
   prune?(options: { readonly builds: readonly string[]; readonly keep: number; readonly current: string }): Promise<readonly string[]>;
 }
+/** A pull request from the branch of a release. */
+export interface PullRequest {
+  readonly url: string;
+  /** The branch it merges into. */
+  readonly base: string;
+  readonly state: "open" | "merged" | "closed";
+  /** The commit that merging it made, which shows where it went after a branch is renamed. */
+  readonly mergeCommit?: string;
+}
+/** Finds and opens the pull requests of releases, for `branchUpdates: "pull-request"`. */
+export interface PullRequestHost {
+  /** The pull requests from a branch of this repository, newest first; never one from a fork. */
+  find(branch: string): Promise<readonly PullRequest[]>;
+  /** Opens a pull request from `branch` into `base` and returns its URL. */
+  open(request: { readonly branch: string; readonly base: string; readonly title: string; readonly body: string }): Promise<string>;
+}
 export interface ReleaseValidator {
   validate(context: HookContext): Promise<void>;
   artifact(context: ArtifactContext): Promise<void>;
@@ -332,6 +361,8 @@ export interface ReleaseServices {
   /** Prepares the next development version after a release; `null` releases without one. */
   readonly development?: DevelopmentPolicy | null;
   readonly host: ReleaseHost | null;
+  /** Opens the pull requests of `branchUpdates: "pull-request"`; defaults to `GitHubPullRequests`. */
+  readonly pullRequests?: PullRequestHost;
   readonly validator: ReleaseValidator;
   readonly store: ReleaseStore;
   readonly verifier: RegistryVerifier | null;

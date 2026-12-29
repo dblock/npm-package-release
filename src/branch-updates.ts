@@ -1,7 +1,7 @@
 import { compare, valid } from "semver";
 import type { BranchUpdates, Configuration } from "./contracts.js";
 
-type GitCommand = (...args: string[]) => Promise<string>;
+export type GitCommand = (...args: string[]) => Promise<string>;
 
 const TRAILER = "Branch-Updates";
 const RELEASE = "Prepare release ";
@@ -13,8 +13,13 @@ const BATCH = 50;
 export function branchUpdateOptions(config: Configuration): Pick<Configuration, "branchUpdates"> {
   if (!config || typeof config !== "object" || config.branchUpdates === undefined) return {};
   const { branchUpdates } = config;
-  if (branchUpdates !== "push" && branchUpdates !== "none") throw new Error('branchUpdates must be "push" or "none".');
+  if (!["push", "pull-request", "none"].includes(branchUpdates)) throw new Error('branchUpdates must be "push", "pull-request", or "none".');
   return { branchUpdates };
+}
+
+/** The branch of the pull request that brings a release to its release branch. */
+export function pullRequestBranch(version: string): string {
+  return `release/v${version}`;
 }
 
 /** The message of a release commit. Its trailer says that a release did not push the commit to its branch. */
@@ -28,12 +33,16 @@ export interface Placement {
   readonly branch: string;
   /** The commit the release was made from. */
   readonly source: string;
+  /** The release commit, which a build commit was built from, or the tagged commit itself. */
+  readonly release: string;
+  /** The setting that kept the release commit off its branch, absent for a release that pushed it. */
+  readonly updates?: Exclude<BranchUpdates, "push">;
 }
 
 /**
- * Places tagged commits. The commit of a release that pushed only its tag is on no branch, so its source commit, the
- * only parent, stands for it. A build commit stands for the release commit it was built from. Any other commit stands
- * for itself.
+ * Places tagged commits. The commit of a release that pushed only its tag may be on no branch, also after its pull request
+ * was squashed or rebased, so its source commit, the only parent, stands for it. A build commit stands for the release
+ * commit it was built from. Any other commit stands for itself.
  */
 export async function placements(git: GitCommand, commits: readonly string[]): Promise<ReadonlyMap<string, Placement>> {
   const placed = new Map<string, Placement>();
@@ -45,13 +54,14 @@ export async function placements(git: GitCommand, commits: readonly string[]): P
     for (const entry of output.split("\0").filter((text) => text.trim())) {
       const [commit = "", parents = "", subject = "", ...body] = entry.trimStart().split("\n").map((line) => line.trim());
       // Git's own trailer format needs a newer Git than minimal images have.
-      const updates = body.find((line) => line.startsWith(`${TRAILER}: `))?.slice(TRAILER.length + 2);
+      const trailer = body.find((line) => line.startsWith(`${TRAILER}: `))?.slice(TRAILER.length + 2);
+      const updates = trailer === "pull-request" || trailer === "none" ? trailer : undefined;
       const [parent, ...others] = parents.split(" ").filter(Boolean);
       const made = parent !== undefined && !others.length;
       if (made && valid(subject.slice(BUILD.length)) && subject.startsWith(BUILD)) builds.set(commit, parent);
       const released = made && subject.startsWith(RELEASE) && valid(subject.slice(RELEASE.length));
       placed.set(commit, Object.freeze({
-        branch: released && updates === "none" ? parent : commit, source: released ? parent : commit,
+        branch: released && updates ? parent : commit, source: released ? parent : commit, release: commit, ...(released && updates ? { updates } : {}),
       }));
     }
   }
@@ -84,7 +94,6 @@ const STABLE = /^v\d+\.\d+\.\d+$/u;
 export async function stableReleases(git: GitCommand, { remote, below }: { readonly remote?: string; readonly below?: string } = {}):
   Promise<readonly BranchRelease[]> {
   const tags = new Map<string, string>();
-  const missing: string[] = [];
   const stable = (tag: string) => STABLE.test(tag) && valid(tag.slice(1)) === tag.slice(1) &&
     (below === undefined || compare(tag.slice(1), below) < 0);
   for (const line of (await git("for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(*objecttype) %(*objectname)", "refs/tags/v*")).split(/\r?\n/u)) {
@@ -94,22 +103,40 @@ export async function stableReleases(git: GitCommand, { remote, below }: { reado
     if (commit && stable(tag)) tags.set(tag, commit);
   }
   if (remote !== undefined) {
-    const pushed = new Map<string, string>();
-    for (const line of (await git("ls-remote", "--tags", remote, "refs/tags/v*")).split(/\r?\n/u).filter(Boolean)) {
-      const [object = "", ref = ""] = line.split(/\s+/u);
-      // The peeled line of an annotated tag, which names its commit, comes last.
-      const tag = ref.slice("refs/tags/".length).replace(/\^\{\}$/u, "");
-      if (stable(tag) && !tags.has(tag)) pushed.set(tag, object);
-    }
-    for (const [tag, commit] of pushed) {
-      tags.set(tag, commit);
-      try { await git("cat-file", "-e", `${commit}^{commit}`); } catch { missing.push(`refs/tags/${tag}`); }
-    }
-    await fetchRefs(git, remote, missing);
+    for (const [tag, commit] of await pushedTags(git, remote, (tag) => stable(tag) && !tags.has(tag))) tags.set(tag, commit);
   }
+  return taggedReleases(git, tags);
+}
+
+/** The selected release tags of the remote with their commits, which are fetched when missing. Creates no tag. */
+async function pushedTags(git: GitCommand, remote: string, select: (tag: string) => boolean): Promise<ReadonlyMap<string, string>> {
+  const tags = new Map<string, string>();
+  const missing: string[] = [];
+  for (const line of (await git("ls-remote", "--tags", remote, "refs/tags/v*")).split(/\r?\n/u).filter(Boolean)) {
+    const [object = "", ref = ""] = line.split(/\s+/u);
+    // The peeled line of an annotated tag, which names its commit, comes last.
+    const tag = ref.slice("refs/tags/".length).replace(/\^\{\}$/u, "");
+    if (select(tag)) tags.set(tag, object);
+  }
+  for (const [tag, commit] of tags) {
+    try { await git("cat-file", "-e", `${commit}^{commit}`); } catch { missing.push(`refs/tags/${tag}`); }
+  }
+  await fetchRefs(git, remote, missing);
+  return tags;
+}
+
+/** Places tagged releases, highest version first. */
+async function taggedReleases(git: GitCommand, tags: ReadonlyMap<string, string>): Promise<readonly BranchRelease[]> {
   const placed = await placements(git, [...tags.values()]);
   return [...tags].map(([tag, commit]) => ({ tag, version: tag.slice(1), commit, placement: placed.get(commit)! }))
     .sort((a, b) => compare(b.version, a.version));
+}
+
+async function ancestor(git: GitCommand, commit: string, descendant: string): Promise<boolean> {
+  try { await git("merge-base", "--is-ancestor", commit, descendant); return true; } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
 }
 
 /** The highest stable release that belongs to the history of `head`, among those that `select` accepts. */
@@ -117,10 +144,7 @@ export async function previousRelease(git: GitCommand, head: string,
   { select = () => true, ...options }: { readonly remote?: string; readonly below?: string; readonly select?: (release: BranchRelease) => boolean } = {}):
   Promise<BranchRelease | undefined> {
   for (const release of await stableReleases(git, options)) {
-    if (!select(release)) continue;
-    try { await git("merge-base", "--is-ancestor", release.placement.branch, head); return release; } catch (error) {
-      if ((error as { code?: unknown }).code !== 1) throw error;
-    }
+    if (select(release) && await ancestor(git, release.placement.branch, head)) return release;
   }
   return undefined;
 }
@@ -132,8 +156,78 @@ export async function releasedFrom(git: GitCommand, commit: string, remote: stri
 
 /** Whether the release branch of the remote already has a stable release higher than a version. */
 export async function higherRelease(git: GitCommand, version: string, { remote, branch }: { readonly remote: string; readonly branch: string }): Promise<boolean> {
-  // The branch may have moved since it was last fetched.
-  await git("fetch", "--no-tags", remote, `refs/heads/${branch}`);
-  const highest = await previousRelease(git, (await git("rev-parse", "FETCH_HEAD")).trim(), { remote });
+  const highest = await previousRelease(git, await branchHead(git, { remote, branch }), { remote });
   return highest !== undefined && compare(highest.version, version) > 0;
+}
+
+/** A branch of the remote. */
+export interface RemoteBranch { readonly remote: string; readonly branch: string }
+
+/** The head of a remote branch, which may have moved since it was last fetched. */
+export async function branchHead(git: GitCommand, { remote, branch }: RemoteBranch): Promise<string> {
+  await git("fetch", "--no-tags", remote, `refs/heads/${branch}`);
+  return (await git("rev-parse", "FETCH_HEAD")).trim();
+}
+
+/** Whether the remote branch has a commit in its history. */
+export async function branchContains(git: GitCommand, commit: string, branch: RemoteBranch): Promise<boolean> {
+  return ancestor(git, commit, await branchHead(git, branch));
+}
+
+/** Whether a version is already tagged, here or on the remote, as a release of a commit or as the commit itself. */
+export async function releasedAt(git: GitCommand, version: string, commit: string, remote: string): Promise<boolean> {
+  const tag = `v${version}`;
+  let releases = await taggedReleases(git, await pushedTags(git, remote, (name) => name === tag));
+  if (!releases.length) {
+    // `npr prepare` tags a release that `npr release` then pushes.
+    const tagged = (await git("for-each-ref", "--format=%(objectname)", `refs/tags/${tag}`)).trim();
+    if (!tagged) return false;
+    releases = await taggedReleases(git, new Map([[tag, (await git("rev-parse", `refs/tags/${tag}^{commit}`)).trim()]]));
+  }
+  return releases.some((release) => release.commit === commit || release.placement.source === commit);
+}
+
+/** The source commit of a pushed release when the checkout is a later commit, from where a rerun of its version finishes it. */
+export async function earlierSource(git: GitCommand, version: string, remote: string): Promise<string | undefined> {
+  const [release] = await taggedReleases(git, await pushedTags(git, remote, (tag) => tag === `v${version}`));
+  if (!release) return undefined;
+  const { source } = release.placement;
+  const head = (await git("rev-parse", "HEAD")).trim();
+  if (head === source || head === release.commit || !await ancestor(git, source, head)) return undefined;
+  return source;
+}
+
+/**
+ * Moves the checkout back to the source commit of a pushed release, so that a rerun of a given version finishes it after
+ * the branch moved on. Returns the source, or `undefined` when the checkout stays where it is.
+ */
+export async function resumeRelease(git: GitCommand, version: string, remote: string): Promise<string | undefined> {
+  const source = await earlierSource(git, version, remote);
+  if (source !== undefined) await git("switch", "--quiet", "--detach", source);
+  return source;
+}
+
+/**
+ * The last release that belongs to a branch, when only a pull request brings it there: one made with `pull-request` whose
+ * release commit the branch does not have. Older releases do not count, and a channel build belongs to no branch.
+ */
+export async function unmergedRelease(git: GitCommand, branch: RemoteBranch): Promise<BranchRelease | undefined> {
+  const releases = await taggedReleases(git, await pushedTags(git, branch.remote, (tag) => valid(tag.slice(1)) === tag.slice(1)));
+  if (!releases.length) return undefined;
+  const history = new Set((await git("rev-list", await branchHead(git, branch))).split(/\r?\n/u).map((line) => line.trim()));
+  for (const release of releases) {
+    const { placement } = release;
+    if (history.has(placement.release)) return undefined;
+    if (history.has(placement.branch)) return placement.updates === "pull-request" ? release : undefined;
+  }
+  return undefined;
+}
+
+const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`;
+const RELEASE_COMMIT = new RegExp(String.raw`^(?:(?:Prepare release|Prepare next development iteration,|Release) ${VERSION}(?: \(#\d+\))?` +
+  String.raw`|Merge pull request #\d+ from [^\s/]+/release/v${VERSION})$`, "u");
+
+/** Whether a commit message is that of a release: its commits, or the merge or squash of its pull request. */
+export function releaseMessage(message: string): boolean {
+  return RELEASE_COMMIT.test(message.split(/\r?\n/u, 1)[0]!.trim());
 }

@@ -40,14 +40,23 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Build commit | Rebuilding a `GitHubAction` yields the tagged build commit. | Create it; different output fails. |
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
-| Git push | The remote branch contains the intended commit. A [tag-only release](usage.md#tag-only-releases) looks only at the tag. | Push missing refs atomically and fast-forward only; divergent work fails. |
+| Git push | The remote branch contains the intended commit. A [tag-only release](usage.md#tag-only-releases) or a release [through a pull request](usage.md#releases-through-pull-requests) looks only at the tag. | Push missing refs atomically and fast-forward only; divergent work fails. |
 | GitHub Release | Title, notes, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
 | Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
+| Release pull request | A [pull request](usage.md#releases-through-pull-requests) from `release/vX.Y.Z` exists, whether it is open, merged or closed. | Push the branch if it is missing, and open the pull request; a branch with other commits fails. |
 
 A failed npm upload or GitHub Release change may still have been accepted, so the operation rereads the output once and accepts an exact match; it never resubmits. The one exception is GitHub not seeing a tag that was just pushed, which fails before anything is created: the GitHub Release is then tried up to six times, five seconds apart. If npm visibility times out, the release still completes and records `verification: "not-visible"`; run `npr verify` later. It never permits republishing. Authentication, network, metadata, identity, and integrity failures are errors. A visible package does not prove that OIDC trusted publishing is configured. Actions artifacts expire after 30 days, so preserve them first.
 
 `GitHubReleaseHost` uses GitHub's `sha256:` asset digest, or downloads and hashes the asset through the authenticated API when the digest is missing or malformed. Custom `Command` adapters must support `options.output`: write binary stdout to that path (relative to `cwd`), return an empty string, and reject failed commands.
+
+## Finish a Release Through a Pull Request
+
+With [`branchUpdates: "pull-request"`](usage.md#releases-through-pull-requests), a run that cannot open the pull request fails after the package is published. Change what the error names, then dispatch the release again with the same `version`. npr finds the tag, publishes nothing twice, and opens the missing pull request. The branch may have moved since. On your own machine, check out the release branch first.
+
+- A pull request that exists is left alone, whether it is open, merged or closed.
+- A `release/vX.Y.Z` branch with the release commit, and at most the next-version commit, is reused. npr stops if it has anything else. Look at the branch, then delete it and run again.
+- Do not merge the pull request by hand into another branch, or change the tag.
 
 ## API Operations
 
@@ -57,7 +66,7 @@ Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, an
 
 ## Recovery Limits
 
-The checkout of a [tag-only release](usage.md#tag-only-releases) may be behind its branch. A run with the same version from the same source commit finishes it, and a run from another commit fails.
+The checkout of a [tag-only release](usage.md#tag-only-releases) may be behind its branch. A run with the same version from the same source commit finishes it, and a run from another commit fails. A release [through a pull request](usage.md#releases-through-pull-requests) can be finished from any later commit of its branch, with its version.
 
 A new dispatch does not resume an old release. It uses a fresh checkout and semantic analysis. An advanced or dirty checkout, changed input, non-reproducible build, conflicting remote output or inaccessible registry needs manual inspection. Bundles are evidence for manual Git recovery. Never edit checksums or move release tags to hide a mismatch.
 

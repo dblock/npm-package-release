@@ -24,7 +24,7 @@ import {
 } from "./services.js";
 import {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, PublishArtifact,
-  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseObserver,
+  VerifyPreservedRelease, RecordAttestation, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, VerifyPublishedRelease, OpenPullRequest, ReleaseObserver,
   artifactDirectory, branchOptions, prereleaseOptions, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, verifyRetained, configurationKeys, renamedRunOptions,
 } from "./steps.js";
 import type { BuiltRelease, PreparedRelease } from "./steps.js";
@@ -38,12 +38,13 @@ export function prepareRelease(workflow: Workflow<ReleaseOptions, PreparedReleas
 }
 
 export function finishRelease(workflow: Workflow<ReleaseOptions, BuiltRelease>,
-  config: Pick<Configuration, "development" | "floatingTags" | "channels" | "containers">): Workflow<ReleaseOptions, ReleaseState> {
+  config: Pick<Configuration, "development" | "floatingTags" | "channels" | "containers" | "branchUpdates">): Workflow<ReleaseOptions, ReleaseState> {
   const created = workflow.then(new VerifyPreservedRelease()).then(new RecordAttestation()).then(new PublishArtifact()).then(new PushRelease()).then(new CreateHostedRelease());
   const published = config.containers !== undefined ? created.then(new PublishContainers()) : created;
   const moved = config.floatingTags !== undefined ? published.then(new MoveFloatingTags()) : published;
   const hosted = Object.values(config.channels ?? {}).some((channel) => channel.keep !== undefined) ? moved.then(new PruneChannelBuilds()) : moved;
-  return config.development ? hosted.then(new PrepareNextVersion()).then(new VerifyRelease()) : hosted.then(new VerifyRelease());
+  const next = config.development ? hosted.then(new PrepareNextVersion()) : hosted;
+  return config.branchUpdates === "pull-request" ? next.then(new VerifyPublishedRelease()).then(new OpenPullRequest()) : next.then(new VerifyRelease());
 }
 
 export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {

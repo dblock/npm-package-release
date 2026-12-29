@@ -1,17 +1,20 @@
 import console from "node:console";
 import process from "node:process";
 import { minimatch } from "minimatch";
+import { valid } from "semver";
 import { requestedAttestations } from "./attestation.js";
 import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
+import { earlierSource, pullRequestBranch, releasedAt, releasedFrom } from "./branch-updates.js";
+import { checkChannel, PULL_REQUEST_ADVICE } from "./pull-request.js";
 import { buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { checkSbomGenerator } from "./sbom-generator.js";
 import { NumericPatchVersions } from "./services.js";
-import { checkDatedChangelog, checkRequestedVersion, configuredReleaseProjects, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
-import type { Command, Environment, Configuration, ReleaseOptions } from "./contracts.js";
+import { checkDatedChangelog, checkNewRelease, checkRequestedVersion, configuredReleaseProjects, continuesRelease, pullRequestHost, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
+import type { Command, Environment, Configuration, PullRequestHost, ReleaseOptions, ReleaseRepository } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
 export interface PreflightOptions extends Pick<ReleaseOptions, "provider" | "cwd" | "version" | "run" | "log" | "env"> {
@@ -32,9 +35,11 @@ const BRANCH_BLOCKERS = ["pull_request", "required_status_checks", "required_sig
 // Rule types that reject creating an unsigned release tag, or creating or moving a floating tag.
 const TAG_BLOCKERS = ["creation", "required_signatures"];
 const FLOATING_TAG_BLOCKERS = ["creation", "update", "non_fast_forward", "required_signatures"];
+// Rule types that reject creating the branch of the release pull request.
+const CREATED_BRANCH_BLOCKERS = ["creation", "required_signatures", "required_status_checks", "required_deployments"];
 const BYPASS = ["always", "exempt"];
 
-interface Rule { readonly type?: unknown; readonly ruleset_id?: unknown }
+interface Rule { readonly type?: unknown; readonly ruleset_id?: unknown; readonly parameters?: { readonly do_not_enforce_on_create?: unknown } }
 interface Ruleset {
   readonly id?: unknown;
   readonly name?: unknown;
@@ -61,22 +66,34 @@ export async function preflight(config: Configuration, options: PreflightOptions
   if (!semantic) checkRequestedVersion(config, options.version, channel);
   const repository = await releaseRepository(config, cwd, execute, provider, { channel });
   const { branch, remote } = repository;
-  // A channel or tag-only release pushes only its tag.
-  const tagOnly = channel !== undefined || config.branchUpdates === "none";
+  // A channel build, or a release that leaves its branch alone, pushes only its tag.
+  const tagOnly = channel !== undefined || (config.branchUpdates !== undefined && config.branchUpdates !== "push");
+  const git = (...args: string[]) => execute("git", args);
   report(channel !== undefined ? `Verified checkout: clean for a ${channel} channel release from ${branch}`
-    : tagOnly ? `Verified checkout: clean for a tag-only release from ${branch}` : `Verified checkout: clean on release branch ${branch}`);
+    : config.branchUpdates === "none" ? `Verified checkout: clean for a tag-only release from ${branch}` : `Verified checkout: clean on release branch ${branch}`);
   // An unknown attestation kind, such as a typo in the attestations input, or an sbom attestation that cannot be made fails before anything is built.
   const attestations = requestedAttestations(env, config, provider);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
   const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
   const manifest = await sharedManifest(projects);
+  const pullRequests = pullRequestHost(config, execute, manifest);
   if (typeof config.sbom === "object") {
     report(`Verified SBOM generation: ${await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces })}`);
   }
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
   const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
   const tag = version === undefined ? undefined : `v${version}`;
-  if (tagOnly && version !== undefined && channel === undefined) {
+  // The analysis chooses the version of a semantic release, but a given version may name one to finish.
+  const requested = options.version?.trim();
+  const released = version ?? (semantic && requested && valid(requested) ? requested : undefined);
+  // A rerun of a given version finishes its release from the commit it was made from, which the branch may have moved past.
+  const earlier = pullRequests && released !== undefined && channel === undefined ? await earlierSource(git, released, remote) : undefined;
+  if (pullRequests) {
+    const line = await waitingPullRequest(pullRequests, execute, repository, { version: released, channel, rerun: earlier !== undefined || continuesRelease(env), finished: earlier !== undefined });
+    if (line) report(line);
+  }
+  if (earlier !== undefined) report(`Skipped version: finishing the release ${released} made from ${earlier}`);
+  else if (tagOnly && version !== undefined && channel === undefined) {
     await repository.current(repository.initialCommit, version);
     await repository.checkVersion?.(version);
     report(`Verified version: ${version} can be released from this commit of ${branch}`);
@@ -121,6 +138,13 @@ export async function preflight(config: Configuration, options: PreflightOptions
     }
     report(`Verified push access to ${target} with git push --dry-run`);
   }
+  const proposed = pullRequests && channel === undefined ? pullRequestBranch(version ?? "0.0.0-preflight") : undefined;
+  if (proposed !== undefined) {
+    report(`Skipped push access to ${branch}: the release updates it through a pull request`);
+    await pullRequests!.find(proposed);
+    await createdBranch(execute, remote, proposed);
+    report(`Verified push access to ${version === undefined ? "release branches" : proposed} with git push --dry-run`);
+  }
   const containers = containerOptions(config).containers;
   if (containers) {
     if (channel !== undefined) report(`Skipped containers: channel ${channel} publishes no image`);
@@ -137,9 +161,63 @@ export async function preflight(config: Configuration, options: PreflightOptions
       ? floatingTagNames(version, config.floatingTags) : [];
     for (const line of await repositoryRules(execute, github, tagOnly ? undefined : branch, tag, floating)) report(line);
   }
+  if (provider.name === "github" && github && proposed !== undefined) {
+    for (const line of await pullRequestRules(execute, github, proposed)) report(line);
+  }
   if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
   await provider.summary(`\n## npm Release Preflight\n\n${checks.map((line) => `- ${line}.`).join("\n")}\n`);
   return Object.freeze({ branch, ...(tag ? { tag } : {}), checks: Object.freeze(checks) });
+}
+
+/** Checks that no pull request of an earlier release waits; a rerun of an existing release has nothing to wait for. */
+async function waitingPullRequest(host: PullRequestHost, execute: Command, repository: ReleaseRepository,
+  { version, channel, rerun, finished }: { readonly version?: string; readonly channel?: string; readonly rerun: boolean; readonly finished: boolean },
+): Promise<string | undefined> {
+  const git = (...args: string[]) => execute("git", args);
+  const { remote, initialCommit } = repository;
+  const verified = "Verified no pull request of an earlier release waits for its merge";
+  if (finished) return undefined;
+  if (channel !== undefined) {
+    if (await releasedAt(git, version!, initialCommit, remote)) return undefined;
+    await checkChannel(host, git, repository);
+    return verified;
+  }
+  // A semantic release from a commit that was already released finishes that release.
+  const known = version ?? await releasedFrom(git, initialCommit, remote);
+  return await checkNewRelease(host, execute, repository, { version: known, rerun }) ? verified : undefined;
+}
+
+/** Checks that the branch of the release pull request can be created. */
+async function createdBranch(execute: Command, remote: string, branch: string): Promise<void> {
+  const [parent] = branch.split("/");
+  const heads = (await execute("git", ["ls-remote", "--heads", remote, `refs/heads/${parent}`, `refs/heads/${branch}`]))
+    .split(/\r?\n/u).map((line) => line.trim().split(/\s+/u)[1]);
+  if (heads.includes(`refs/heads/${parent}`)) {
+    throw new Error(`The branch ${parent} leaves no room for the branch ${branch} of the release pull request; rename or delete it.`);
+  }
+  // A rerun reuses the branch that is there.
+  if (heads.includes(`refs/heads/${branch}`)) return;
+  try { await execute("git", ["push", "--dry-run", "--porcelain", remote, `HEAD:refs/heads/${branch}`]); } catch (error) {
+    throw new Error(`Git cannot push the branch ${branch} of the release pull request; grant contents: write. ${(error as Error).message}`, { cause: error });
+  }
+}
+
+/** Checks that GitHub lets the release create the branch of its pull request, and GitHub Actions the pull request. */
+async function pullRequestRules(run: Command, github: string, branch: string): Promise<string[]> {
+  const failures = await branchFailures(run, github, branch, CREATED_BRANCH_BLOCKERS);
+  if (failures.length) throw new Error(`GitHub rules would reject the branch of the release pull request: ${failures.join("; ")}. ${PULL_REQUEST_ADVICE}`);
+  const allow = "Allow it in the Actions settings of the repository";
+  let allowed: unknown;
+  // The workflow token usually cannot read this setting, which needs admin access.
+  try {
+    allowed = (await api(run, `repos/${github}/actions/permissions/workflow`) as { readonly can_approve_pull_request_reviews?: unknown } | null)?.can_approve_pull_request_reviews;
+  } catch { /* Reported as a warning. */ }
+  if (allowed === false) {
+    throw new Error(`GitHub Actions may not create pull requests in this repository. ${allow}. ${PULL_REQUEST_ADVICE}`);
+  }
+  return [`Verified GitHub rules allow creating branch ${branch}`, allowed === true
+    ? "Verified GitHub Actions may create pull requests"
+    : `Warning: the token cannot read whether GitHub Actions may create pull requests. ${allow}, or the pull request fails after publication. ${PULL_REQUEST_ADVICE.replace(/\.$/u, "")}`];
 }
 
 /** The commits on the remote branch that HEAD lacks, each followed by its parents; none when the branch can't be read. */
@@ -238,34 +316,48 @@ function blocked(ruleset: Ruleset | null, id: unknown, ref: string, types: reado
   return `${ref}: ${name} requires ${types.join(", ")}`;
 }
 
-/** Reads the rulesets for the branch and tags; rules the token can bypass do not block. Returns report lines. */
-/** Checks the rules that would reject the release push; a channel or tag-only release pushes no `branch`, only its tag. */
+function bypassed(ruleset: Ruleset | null): boolean {
+  return BYPASS.includes(String(ruleset?.current_user_can_bypass));
+}
+
+async function readRuleset(run: Command, github: string, id: unknown): Promise<Ruleset | null> {
+  return await api(run, `repos/${github}/rulesets/${String(id)}?includes_parents=true`) as Ruleset | null;
+}
+
+/** The rulesets of a branch with rules of the given types that the token cannot bypass. */
+async function branchFailures(run: Command, github: string, branch: string, blockers: readonly string[]): Promise<string[]> {
+  const rules = await api(run, `repos/${github}/rules/branches/${branch.split("/").map(encodeURIComponent).join("/")}?per_page=100`);
+  if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
+  const byRuleset = new Map<unknown, string[]>();
+  for (const { type, ruleset_id: id, parameters } of rules as Rule[]) {
+    if (typeof type !== "string" || !blockers.includes(type)) continue;
+    if (blockers === CREATED_BRANCH_BLOCKERS && parameters?.do_not_enforce_on_create === true) continue;
+    byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
+  }
+  const failures: string[] = [];
+  for (const [id, types] of byRuleset) {
+    const value = await readRuleset(run, github, id);
+    if (!bypassed(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
+  }
+  return failures;
+}
+
+/**
+ * Checks the rules that would reject the release push; those the token can bypass do not. A release that pushes only its
+ * tag has no `branch`. Returns report lines.
+ */
 async function repositoryRules(run: Command, github: string, branch: string | undefined, tag: string | undefined,
   floating: readonly string[]): Promise<string[]> {
   const repository = `repos/${github}`;
   const name = branch?.split("/").map(encodeURIComponent).join("/");
-  const ruleset = async (id: unknown) => await api(run, `${repository}/rulesets/${String(id)}?includes_parents=true`) as Ruleset | null;
-  const bypass = (value: Ruleset | null) => BYPASS.includes(String(value?.current_user_can_bypass));
-  const failures: string[] = [];
-  if (name !== undefined) {
-    const rules = await api(run, `${repository}/rules/branches/${name}?per_page=100`);
-    if (!Array.isArray(rules)) throw new Error("Invalid GitHub branch rules.");
-    const byRuleset = new Map<unknown, string[]>();
-    for (const { type, ruleset_id: id } of rules as Rule[]) {
-      if (typeof type === "string" && BRANCH_BLOCKERS.includes(type)) byRuleset.set(id, [...new Set([...byRuleset.get(id) ?? [], type])]);
-    }
-    for (const [id, types] of byRuleset) {
-      const value = await ruleset(id);
-      if (!bypass(value)) failures.push(blocked(value, id, `branch ${branch}`, types));
-    }
-  }
+  const failures = branch === undefined ? [] : await branchFailures(run, github, branch, BRANCH_BLOCKERS);
   const tags = [...(tag ? [[tag, TAG_BLOCKERS] as const] : []), ...floating.map((name) => [name, FLOATING_TAG_BLOCKERS] as const)];
   if (tags.length) {
     const summaries = await api(run, `${repository}/rulesets?includes_parents=true&targets=tag&per_page=100`);
     if (!Array.isArray(summaries)) throw new Error("Invalid GitHub tag rulesets.");
     for (const { id } of summaries as Ruleset[]) {
-      const value = await ruleset(id);
-      if (!value || value.enforcement !== "active" || bypass(value)) continue;
+      const value = await readRuleset(run, github, id);
+      if (!value || value.enforcement !== "active" || bypassed(value)) continue;
       const types = (value.rules ?? []).map((rule) => rule.type).filter((type): type is string => typeof type === "string");
       for (const [name, blockers] of tags) {
         const matched = blockers.filter((type) => types.includes(type));

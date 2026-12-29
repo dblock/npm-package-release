@@ -9,7 +9,7 @@ import { meaningfulNotes } from "./changelog.js";
 import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
 import { Git } from "./git.js";
-import { branchUpdateOptions, higherRelease } from "./branch-updates.js";
+import { branchContains, branchHead, branchUpdateOptions, higherRelease, pullRequestBranch, releasedAt } from "./branch-updates.js";
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
@@ -29,15 +29,16 @@ import { matchingPublication } from "./package.js";
 import { currentExecutionProvider } from "./execution.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import {
-  DirectoryReleaseStore, GitHubReleaseHost, githubRepository, HookValidator, KeepAChangelog, NumericPatchVersions,
+  DirectoryReleaseStore, GitHubPullRequests, GitHubReleaseHost, githubRepository, HookValidator, KeepAChangelog, NumericPatchVersions,
   packageArchive, PatchDevelopment, RegistryVisibility, releaseArtifacts, snapshot, verificationOptions,
 } from "./services.js";
 import type {
-  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, PublishedContainer, Configuration, ReleaseOptions, ReleaseRepository,
+  Artifact, Changelog, Command, DevelopmentPolicy, Environment, HookContext, Log, PackageManifest, PackageProject, ProjectContext, PublishedContainer, PullRequestHost, Configuration, ReleaseOptions, ReleaseRepository,
   ReleaseServices, ReleaseState, Verification,
 } from "./contracts.js";
 import type { Step, StepEvent, WorkflowObserver } from "./workflow.js";
 import { workspacePackages } from "./workspaces.js";
+import { checkChannel, checkMerged, openPullRequest } from "./pull-request.js";
 
 export function scopedCommand(cwd: string, run: Command, timezone: string, phase: string, env: Environment): Command {
   return (program, args, options = {}) => run(program, args, {
@@ -112,6 +113,7 @@ export type PublishedRelease = ReleaseContext<"published", ArtifactState>;
 export type PushedRelease = ReleaseContext<"pushed", ArtifactState>;
 export type HostedRelease = ReleaseContext<"hosted", ArtifactState>;
 export type NextRelease = ReleaseContext<"next", ArtifactState & { readonly nextCommit: string }>;
+export type VerifiedRelease = ReleaseContext<"verified", ArtifactState>;
 
 export class ReleaseObserver implements WorkflowObserver {
   async started({ id, input }: StepEvent): Promise<void> {
@@ -167,7 +169,7 @@ const CONFIGURATION: Record<keyof Configuration, true> = {
   hooks: true, observer: true, provider: true, defaultBranch: true, branches: true, branchUpdates: true, distTag: true, prereleaseDistTag: true,
   channels: true, remote: true, timezone: true, versionReferences: true, releaseReferences: true, floatingTags: true,
   assets: true, sbom: true, containers: true, download: true, generatedFiles: true, gitUserName: true, gitUserEmail: true,
-  successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, repository: true,
+  successCommand: true, failureCommand: true, prepare: true, next: true, containerPublisher: true, pullRequests: true, repository: true,
   project: true, projects: true, workspaces: true, publisher: true, changelog: true, versions: true, development: true,
   host: true, validator: true, store: true, verifier: true,
 };
@@ -385,6 +387,17 @@ function releaseHost(config: Configuration, run: Command, manifest: PackageManif
     new GitHubReleaseHost(run, githubRepository(manifest) || "", older ? { latest: false } : {});
 }
 
+/** The host of the release's pull request, which only `branchUpdates: "pull-request"` needs. */
+export function pullRequestHost(config: Configuration, run: Command, manifest: PackageManifest): PullRequestHost | undefined {
+  if (config.branchUpdates !== "pull-request") return undefined;
+  if (config.pullRequests) return config.pullRequests;
+  const repository = githubRepository(manifest);
+  if (!repository) {
+    throw new Error('branchUpdates: "pull-request" needs a GitHub repository; set an HTTPS GitHub repository URL in package.json, or configure pullRequests.');
+  }
+  return new GitHubPullRequests(run, repository);
+}
+
 /** Invocation state saved by an earlier command of the same Actions invocation, such as preparation. */
 async function savedInvocation(path: string | undefined): Promise<Readonly<Record<string, unknown>> | null> {
   if (!path) return null;
@@ -418,7 +431,7 @@ async function generatedNotes(changelog: Changelog | null, saved: Readonly<Recor
 }
 
 function releaseServices(config: Configuration,
-  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host" | "changelog"> &
+  core: Pick<ReleaseServices, "repository" | "publisher" | "versions" | "development" | "store" | "host" | "changelog" | "pullRequests"> &
     { readonly projects: readonly PackageProject[] }): ReleaseServices {
   return Object.freeze({
     ...core,
@@ -445,8 +458,9 @@ export async function releaseRepository(config: Configuration, cwd: string, exec
   if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
     throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
   }
-  if ((repository.branchUpdates ?? "push") !== branchUpdates || (branchUpdates === "none" && typeof repository.pushTag !== "function")) {
-    throw new Error(`branchUpdates: "${branchUpdates}" requires a repository with the same branchUpdates${branchUpdates === "none" ? " that implements pushTag" : ""}.`);
+  const required = branchUpdates === "push" ? [] : branchUpdates === "none" ? ["pushTag"] as const : ["pushTag", "pushReleaseBranch"] as const;
+  if ((repository.branchUpdates ?? "push") !== branchUpdates || required.some((method) => typeof repository[method] !== "function")) {
+    throw new Error(`branchUpdates: "${branchUpdates}" requires a repository with the same branchUpdates${required.length ? ` that implements ${required.join(" and ")}` : ""}.`);
   }
   await repository.initialize(sourceCommit);
   provider.validateReleaseBranch(repository.branch, { channel });
@@ -458,6 +472,26 @@ export function checkRequestedVersion(config: Configuration, requested: string |
   if (config.branchUpdates === "none" && channel === undefined && !requested?.trim()) {
     throw new Error('A release with branchUpdates: "none" needs an exact version, such as 1.2.0, because the branch does not keep the released version.');
   }
+}
+
+/**
+ * Stops a new release through a pull request that is not made from the head of its branch, or while the pull request of the
+ * last release waits. A rerun finishes its own release. It may start before the tag is pushed, after the branch moved.
+ */
+export async function checkNewRelease(host: PullRequestHost, run: Command, { branch, remote, initialCommit }: ReleaseRepository,
+  { version, rerun }: { readonly version?: string; readonly rerun: boolean }): Promise<boolean> {
+  const git = (...args: string[]) => run("git", args);
+  if (version !== undefined && await releasedAt(git, version, initialCommit, remote)) return false;
+  if (!rerun && await branchHead(git, { remote, branch }) !== initialCommit) {
+    throw new Error(`${version === undefined ? "A release" : `Release ${version}`} must start from the latest commit of ${branch}; update the checkout, or start a new run.`);
+  }
+  await checkMerged(host, git, { remote, branch });
+  return true;
+}
+
+/** Whether this process continues a release: a later attempt of the same run, or a command after preparation. */
+export function continuesRelease(env: Environment): boolean {
+  return Boolean(env.NPR_SOURCE_COMMIT) || Number(env.GITHUB_RUN_ATTEMPT ?? 1) > 1;
 }
 
 /** Fails for a tag-only release whose changelog file has no dated section, before anything is edited. */
@@ -519,8 +553,13 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const publish = !selection || selection.channel.destinations.includes("npm");
     const hosted = !selection || selection.channel.destinations.includes("github");
     const repository = await releaseRepository(config, cwd, execute, provider, { channel, sourceCommit: env.NPR_SOURCE_COMMIT });
+    const requested = options.version?.trim();
+    if (config.branchUpdates === "pull-request" && channel === undefined && !env.NPR_SOURCE_COMMIT && requested && valid(requested)) {
+      await repository.resume?.(requested);
+    }
     const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
     const manifest = await sharedManifest(projects);
+    const pullRequests = pullRequestHost(config, execute, manifest);
     if (typeof config.sbom === "object") await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces });
     const versions = config.versions || new NumericPatchVersions();
     const selected = versions.select(manifest.version, channel === undefined ? options.version : undefined);
@@ -533,6 +572,13 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const nextVersion = development?.next(version);
     if (nextVersion !== undefined && (typeof nextVersion !== "string" || !valid(nextVersion) || !gt(nextVersion, version))) {
       throw new Error("The next development version must be a version after the release.");
+    }
+    if (pullRequests) {
+      if (channel === undefined) await checkNewRelease(pullRequests, execute, repository, { version, rerun: continuesRelease(env) });
+      // A build that exists is finished, whatever the branch waits for.
+      else if (!await releasedAt((...args) => execute("git", args), version, repository.initialCommit, repository.remote)) {
+        await checkChannel(pullRequests, (...args) => execute("git", args), repository);
+      }
     }
     await repository.current(repository.initialCommit, version);
     await repository.checkVersion?.(version);
@@ -563,8 +609,8 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
         : maintenance ? config.distTag ?? branchDistTag(repository.branch) : undefined;
     const npm = new NpmPackage(cwd, execute, tag === undefined ? {} : { tag });
     const publisher = !publish ? null : config.publisher === undefined ? npm : config.publisher;
-    // The branch of a tag-only release may have a higher release by the time that a rerun finishes this one.
-    const superseded = config.branchUpdates === "none" && channel === undefined &&
+    // The branch may have a higher release by the time that a rerun finishes one that did not push it.
+    const superseded = config.branchUpdates !== undefined && config.branchUpdates !== "push" && channel === undefined &&
       await higherRelease((...args) => execute("git", args), version, repository);
     const host = hosted ? releaseHost(config, execute, manifest, maintenance || superseded) : null;
     for (const name of config.workspaces ?? [manifest.name]) {
@@ -583,7 +629,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     });
     await store.initialize(state);
     const services = releaseServices(config, {
-      repository, projects: await configuredReleaseProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host, changelog,
+      repository, projects: await configuredReleaseProjects(config, { cwd, run: execute, env }, npm), publisher, versions, development, store, host, changelog, ...(pullRequests ? { pullRequests } : {}),
     });
     const runtime = new ReleaseRuntime(config, cwd, run, log, env, services, state, provider, lifecycleFor(options), notes);
     return Object.freeze({ kind: "initialized", runtime, state, release: runtime.description() });
@@ -884,8 +930,8 @@ export class PushRelease implements Step<PublishedRelease, PushedRelease> {
     const { runtime, state } = input;
     const { repository } = runtime.services;
     const tagCommit = buildCommit(releaseArtifacts(state));
-    // A channel or tag-only release pushes only its tag; the release commit stays off every branch.
-    if (state.channel !== undefined || state.branchUpdates === "none") await repository.pushTag!(state.version, tagCommit ?? state.releaseCommit);
+    // A channel build, or a release that leaves its branch alone, pushes only its tag.
+    if (state.channel !== undefined || state.branchUpdates !== undefined) await repository.pushTag!(state.version, tagCommit ?? state.releaseCommit);
     else await repository.push(state.releaseCommit, state.version, tagCommit);
     return Object.freeze({ ...input, kind: "pushed", state: await runtime.report(state, "pushed") });
   }
@@ -1004,7 +1050,10 @@ export class PruneChannelBuilds implements Step<HostedRelease, HostedRelease> {
   }
 }
 
-/** Prepares and pushes the next development version; a channel release has none and passes through unchanged. */
+/**
+ * Prepares and pushes the next development version; a channel release has none and passes through unchanged. A release
+ * through a pull request leaves the push to `OpenPullRequest`, and prepares nothing when its pull request exists.
+ */
 export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, NextRelease | HostedRelease | PushedRelease> {
   readonly id = "next";
   async run(input: HostedRelease | PushedRelease, execution?: ExecutionContext): Promise<NextRelease | HostedRelease | PushedRelease> {
@@ -1014,7 +1063,16 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
       return input;
     }
     const { project, repository, changelog, validator, store } = runtime.services;
-    const { nextVersion } = state;
+    const { nextVersion, releaseCommit, initialCommit, remote, branch } = state;
+    const { pullRequests } = runtime.services;
+    if (pullRequests) {
+      const git = (...args: string[]) => scopedCommand(runtime.cwd, runtime.run, state.timezone, "next", runtime.env)("git", args);
+      if ((await pullRequests.find(pullRequestBranch(state.version))).length ||
+        (releaseCommit !== initialCommit && await branchContains(git, releaseCommit, { remote, branch }))) {
+        runtime.log(`[npr] the pull request of v${state.version} exists or is merged; no next development version to prepare`);
+        return input;
+      }
+    }
     if (nextVersion === undefined) throw new Error("No next development version; configure development.");
     if (![state.version, nextVersion].includes((await project.read()).version)) {
       throw new Error("Refusing to rewind a later development version.");
@@ -1040,12 +1098,12 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
         await project.lockfile(await project.read());
       });
       await validator.validate(runtime.hook("next", execution));
-      nextCommit = await repository.commitNext(nextVersion, nextTree);
+      nextCommit = pullRequests ? await repository.commitNext(nextVersion, nextTree, state.version) : await repository.commitNext(nextVersion, nextTree);
     }
     const updated = snapshot({ ...state, nextCommit, activeStep: this.id });
     await store.save(updated);
     await repository.bundle(join(store.directory, "next.bundle"), state.version);
-    await repository.push(nextCommit);
+    if (!pullRequests) await repository.push(nextCommit);
     const next = await runtime.report(updated, "next");
     await intact(runtime.services, next);
     return Object.freeze({ kind: "next", runtime, release, state: next });
@@ -1056,6 +1114,45 @@ export class VerifyRelease implements Step<NextRelease | HostedRelease | PushedR
   readonly id = "verify";
   async run({ runtime }: NextRelease | HostedRelease | PushedRelease): Promise<ReleaseState> {
     return verifyRetained(runtime.log, runtime.provider, runtime.services, { containers: runtime.config.containers, env: runtime.env });
+  }
+}
+
+/** Verifies a release whose pull request is opened next. */
+export class VerifyPublishedRelease implements Step<NextRelease | HostedRelease | PushedRelease, VerifiedRelease> {
+  readonly id = "verify";
+  async run(input: NextRelease | HostedRelease | PushedRelease): Promise<VerifiedRelease> {
+    const { runtime, release } = input;
+    return Object.freeze({ kind: "verified", runtime, release, state: { ...input.state, ...await new VerifyRelease().run(input) } });
+  }
+}
+
+/** Opens the pull request that brings a published release to its branch, with `branchUpdates: "pull-request"`. */
+export class OpenPullRequest implements Step<VerifiedRelease, ReleaseState> {
+  readonly id = "pull-request";
+  async run({ runtime, state }: VerifiedRelease): Promise<ReleaseState> {
+    const { pullRequests, repository, changelog, store } = runtime.services;
+    if (state.channel !== undefined || !pullRequests) return state;
+    const execute = scopedCommand(runtime.cwd, runtime.run, state.timezone, this.id, runtime.env);
+    let url: string | undefined;
+    try {
+      url = await openPullRequest(state, {
+        host: pullRequests, git: (...args) => execute("git", args), changelog, log: runtime.log,
+        push: (commit) => repository.pushReleaseBranch!(state.version, commit),
+      });
+    } catch (error) {
+      throw new Error(`Release ${state.version} is published, but its pull request could not be opened: ${(error as Error).message.replace(/(?<![.!?])$/u, ".")} ` +
+        "Run the release of this version again to open it.", { cause: error });
+    }
+    if (url === undefined) {
+      runtime.log(`[npr] no pull request for v${state.version}: ${state.branch} has its commits`);
+      return state;
+    }
+    const opened = snapshot({ ...state, pullRequest: url });
+    await store.save(opened);
+    runtime.log(`[npr] pull request: ${url}`);
+    await runtime.provider.output?.("pull-request", url);
+    await runtime.provider.summary(`\nPull request: ${url}\n`);
+    return opened;
   }
 }
 

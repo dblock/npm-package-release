@@ -91,7 +91,21 @@ Have an authorized administrator change the default branch's rules so the workfl
 
 This allows fast-forward direct pushes by **all writers**, not only Actions; keep using PRs for ordinary development. The tool never changes repository protections itself.
 
-If the rules must stay, use a [tag-only release](#tag-only-releases), which pushes only its tag.
+If the rules must stay, release [through a pull request](#release-through-a-pull-request), or use a [tag-only release](#tag-only-releases), which pushes only its tag.
+
+#### Release Through a Pull Request
+
+With [`branchUpdates: "pull-request"`](#releases-through-pull-requests), the workflow pushes only the tag, and opens a pull request for the version and changelog:
+
+1. Grant `pull-requests: write` in your release workflow, beside the other permissions.
+2. In **Settings > Actions > General**, turn on **Allow GitHub Actions to create and approve pull requests**. An organization can forbid it.
+3. Run the workflow as usual, then review and merge the pull request `Release X.Y.Z`.
+
+Your rules must still allow the workflow to create the tag and `release/` branches. When a rule requires status checks on `release/` branches, turn on **Do not require status checks on creation** in it.
+
+**GitHub holds the CI of this pull request**, because the job's token opens it, until someone approves its runs.
+
+If your organization does not let Actions create pull requests, use a [tag-only release](#tag-only-releases), which needs neither the permission nor the setting.
 
 ### 5. Configure Trusted Publishing
 
@@ -244,7 +258,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `changelog` | `new KeepAChangelog()` | `KeepAChangelog(path)`, `IntrideaChangelog(path)`, [`GitHubReleaseNotes()`](changelogs.md#github-release-notes) for GitHub's generated notes without a file, a custom `Changelog`, or `null` to handle notes in your own steps. Paths default to `CHANGELOG.md`, relative to `cwd`. With `null`, the release notes are the single line `Release X.Y.Z.`. |
 | `defaultBranch` | Actions default branch or remote HEAD | Must match the checked-out branch. |
 | `branches` | None | Exact names of the branches a release may run from; see [Patch Branches](#patch-branches). Use `defaultBranch` or `branches`, not both. |
-| `branchUpdates` | `"push"` | `"push"` pushes the release and next-version commits to the branch. `"none"` pushes only the release tag; see [Tag-Only Releases](#tag-only-releases). |
+| `branchUpdates` | `"push"` | `"push"` pushes the release and next-version commits to the branch. `"pull-request"` brings them there with a [pull request](#releases-through-pull-requests). `"none"` pushes only the release tag; see [Tag-Only Releases](#tag-only-releases). |
 | `distTag` | `release-BRANCH` | The npm dist-tag for a release from a listed branch other than the default. Requires `branches`. |
 | `prereleaseDistTag` | `next` | The npm dist-tag for a [prerelease](#prerelease-versions), from any branch. Never `latest`. |
 | `channels` | None | [Pre-release channels](#pre-release-channels) by name, such as `{ next: new Channel() }`. A `version` that names one releases a build of it. |
@@ -784,6 +798,41 @@ jobs:
 
 The earlier jobs build the dispatched commit, before the release commit, so release the version already in `package.json`, and do not let their files depend on what the release edits, such as the changelog. The release retains and checks the downloaded files, but cannot prove which source an earlier job built them from. Give the files of different artifacts different names. A release fails when two artifacts of the run share a name, so upload with `overwrite: true`: re-running all jobs then replaces each artifact instead of adding another.
 
+## Releases Through Pull Requests
+
+A release can bring its commits to the branch with a pull request. Use this when the rules of the branch refuse a direct push, for example because they require pull requests. The [shared rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#releases-through-tags-and-pull-requests) apply.
+
+```js
+import { KeepAChangelog, ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  changelog: new KeepAChangelog(),
+  branchUpdates: "pull-request",
+});
+```
+
+npr makes the release commit and the tag as usual, but pushes only the tag, and publishes from the tagged commit. After verification, it opens one pull request, `Release X.Y.Z`, with the release commit and the next-version commit. Review it like any other, and merge it with a merge commit, a squash or a rebase. [Actions needs permission to open it](#release-through-a-pull-request).
+
+- The pull request comes from the branch `release/vX.Y.Z`. npr never forces it, and no release runs from it. A branch named exactly `release` blocks it, because Git cannot have both.
+- **The branch has the old version and changelog until you merge.** The next release from the branch stops until then, also when the pull request is missing or was closed. The error names the pull request, or says how to open it. If you closed it, reopen and merge it, or merge the release tag into the branch. For a GitHub Action, merge the release commit that the error names, because the tag has built files.
+- A new [channel build](#pre-release-channels) stops while the pull request is open. A rerun still finishes an existing build.
+- The branch may move during the release. If its changelog changed after the released commit, npr warns in the log and in the pull request, because a new entry can end up in the released section. Move the entry before you merge.
+- If the pull request conflicts with later changes, resolve the conflict in it.
+- If the pull request cannot be opened, the run fails after publication and says what to change. [Run the release again](recovery.md#finish-a-release-through-a-pull-request) to open it.
+- Without a release commit and a next version, no pull request is opened.
+
+The message of the release commit ends with `Branch-Updates: pull-request`. A squash or rebase merge leaves that commit out of the history of the branch, so this line tells npr that the release belongs there, also after you change the setting.
+
+Cut a [maintenance branch](#patch-branches) from a release tag, or before the commit that the next line was released from. Otherwise it also counts that release as its own, and waits for its pull request unless the branch already has the merge.
+
+[Semantic releases](semantic.md) leave the commits of release pull requests out of the notes and the next version. [GitHub Release Notes](changelogs.md#github-release-notes) leave out the pull requests.
+
+The reusable workflow and the composite action have the output `pull-request`, the URL of the release pull request if there is one.
+
+`npr release` on your own machine opens the pull request with your GitHub login. `npr prepare` pushes and opens nothing.
+
+`GitHubPullRequests` finds and opens the pull requests on GitHub. For another host, set `pullRequests` to a class with the `find` and `open` methods of `PullRequestHost`. A custom `repository` must have the same `branchUpdates` value and implement `pushTag` and `pushReleaseBranch`.
+
 ## Tag-Only Releases
 
 Set `branchUpdates` to `"none"` to push only the release tag. The release needs no permission to push to the branch, so rules that require pull requests can stay. The [shared rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#tag-only-releases) apply.
@@ -853,7 +902,7 @@ export default new ReleaseWorkflow({
 - [Floating tags](#floating-tags) never move backwards.
 - `SemanticReleaseWorkflow` rejects `branches` and `distTag`.
 
-Create the branch from the last release tag of the line, or from a commit before the source commit of the next line's first release, and push it. A branch that contains the source commit of a [tag-only release](#tag-only-releases) also has that release, so it cannot release a lower version. Commit the next patch version and its changelog section there, then dispatch from it:
+Create the branch from the last release tag of the line, or from a commit before the source commit of the next line's first release, and push it. A branch that contains the source commit of a [tag-only release](#tag-only-releases) or a release [through a pull request](#releases-through-pull-requests) also has that release, so it cannot release a lower version. Commit the next patch version and its changelog section there, then dispatch from it:
 
 ```sh
 git switch -c 1-stable v1.4.2
@@ -1048,7 +1097,8 @@ Both interfaces run `npr preflight` before preparation, so missing permissions f
 - **Containers:** with [`containers`](#container-images), it reads each repository's tags with the configured login. This does not prove the login can push.
 - **SBOM:** with [`sbom: { generate: "cyclonedx" }`](#generate-an-sbom), npm can generate it, and the lockfile has the dependencies of the packages.
 - **Attestations:** the kinds are valid, and `sbom` has an [SBOM](#sbom) configured.
-- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels) or a [tag-only release](#tag-only-releases) checks its tag instead and skips the branch rules.
+- **Push access:** `git push --dry-run` to the release branch fails without `contents: write`. On a [rerun](recovery.md#rerun-the-release) from the source commit of a tagged release on the branch, the dry run pushes the branch's own head instead. A [channel build](#pre-release-channels), a [tag-only release](#tag-only-releases) or a release [through a pull request](#releases-through-pull-requests) checks its tag instead and skips the branch rules.
+- **Releases through pull requests:** the pull request of the last release is merged, `release/vX.Y.Z` can be pushed, the rules allow creating it, and Actions may create pull requests. The job's token usually cannot read that setting, and then npr warns, so check it yourself.
 - **Tag-only releases:** the version is given, and the changelog has a dated section for it.
 - **Repository rules:** on Actions, it reads [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) with `gh` and `GH_TOKEN`. These fail the check unless the token can bypass them: branch rules that require pull requests, status checks, signed commits, deployments or a merge queue, or restrict updates; tag rules that restrict creation or require signatures; and, with [`floatingTags`](#floating-tags), rules that restrict creation, updates or force pushes of `vX` or `vX.Y`, or require signatures.
 
@@ -1157,7 +1207,7 @@ gh attestation verify example-1.0.0.tgz --repo owner/example --predicate-type ht
 
 ### Composite Action
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations`, grant `attestations: write` as well. Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations`, grant `attestations: write` as well, and `pull-requests: write` to release [through a pull request](#releases-through-pull-requests). Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
 
 ## Recovery
 

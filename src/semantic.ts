@@ -5,7 +5,7 @@ import { command, isPrerelease, numericVersion, knownOptions } from "./command.j
 export function prereleaseVersion(value: unknown): boolean {
   try { return isPrerelease(value as string); } catch { return false; }
 }
-import { previousRelease } from "./branch-updates.js";
+import { previousRelease, releaseMessage } from "./branch-updates.js";
 import type { BranchUpdates, Command } from "./contracts.js";
 
 export type ReleaseType = "patch" | "minor" | "major";
@@ -115,7 +115,7 @@ export function semanticPlan(data: SemanticPlan & { readonly nextDevelopment?: u
 }
 
 export class GitHistory implements SemanticHistory {
-  /** With `branchUpdates: "none"`, every release made from the head itself is one to finish, not the last release. */
+  /** Unless `branchUpdates` is `push`, every release made from the head itself is one to finish, not the last release. */
   constructor(readonly run: Command = command, readonly remote = "origin", readonly branchUpdates: BranchUpdates = "push") {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(remote)) throw new Error("Invalid semantic Git remote.");
   }
@@ -136,7 +136,10 @@ export class GitHistory implements SemanticHistory {
     if (entries.at(-1) === "") entries.pop();
     if (entries.length % 2) throw new Error("Malformed semantic Git history.");
     const commits = [];
-    for (let i = 0; i < entries.length; i += 2) commits.push({ sha: entries[i], message: entries[i + 1] });
+    // The commits of earlier releases, such as those of a merged release pull request, change nothing to release.
+    for (let i = 0; i < entries.length; i += 2) {
+      if (!releaseMessage(entries[i + 1]!)) commits.push({ sha: entries[i], message: entries[i + 1] });
+    }
     return { lastRelease, commits };
   }
 }

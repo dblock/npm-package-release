@@ -13,6 +13,10 @@ inputs:
   attestations:
     description: Attestation kinds to create before publication, space- or comma-separated; build-provenance signs how the files were built and sbom signs the configured SBOM. Both need attestations write and id-token write.
     default: ''
+outputs:
+  pull-request:
+    description: URL of the pull request that brings the release to its branch, with branchUpdates "pull-request".
+    value: ${{ steps.publish.outputs.pull-request }}
 runs:
   using: composite
   steps:
