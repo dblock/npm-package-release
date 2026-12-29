@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import { fetchRefs, placements, releaseCommitMessage } from "./branch-updates.js";
+import { branchHead, fetchRefs, placements, pullRequestBranch, releaseCommitMessage, resumeRelease } from "./branch-updates.js";
 import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
@@ -65,7 +65,7 @@ export class Git implements ReleaseRepository {
 
   /**
    * With `branches`, the checked-out branch is released when listed, and `defaultBranch` names the default branch. With
-   * `channel` or `branchUpdates: "none"`, only the release tag is pushed, so the checkout may also be a detached commit
+   * `channel`, or `branchUpdates` other than `push`, only the release tag is pushed, so the checkout may also be a detached commit
    * that the remote release branch contains.
    */
   constructor(run: Command,
@@ -87,8 +87,13 @@ export class Git implements ReleaseRepository {
   }
 
   /** The kind of a release that pushes only its tag, whose commit is on no branch, or `undefined` for one that pushes it. */
-  private get tagOnly(): "Channel" | "Tag-only" | undefined {
-    return this.channel !== undefined ? "Channel" : this.branchUpdates === "none" ? "Tag-only" : undefined;
+  private get tagOnly(): "Channel" | "Tag-only" | "Pull request" | undefined {
+    if (this.channel !== undefined) return "Channel";
+    return this.branchUpdates === "none" ? "Tag-only" : this.branchUpdates === "pull-request" ? "Pull request" : undefined;
+  }
+
+  async resume(version: string): Promise<void> {
+    this.initialCommit = await resumeRelease(this.run, releaseVersion(version), this.remote) ?? this.initialCommit;
   }
 
   async initialize(sourceCommit?: string) {
@@ -103,12 +108,13 @@ export class Git implements ReleaseRepository {
       .slice(`refs/remotes/${this.remote}/`.length);
     await this.run("check-ref-format", "--branch", this.branch);
     const branch = (await this.run("branch", "--show-current")).trim();
-    // A channel or tag-only release builds a release branch, often a detached commit CI tested; current() checks the
+    // A channel build, or a release that pushes only its tag, builds a release branch, often a detached commit CI tested; current() checks the
     // remote branch has it. Listed branches replace the default branch.
     if (this.tagOnly && this.branches) {
       this.defaultBranch ??= this.branch;
       const listed = (name: string) => this.branches!.includes(name);
-      const source = branch || (this.sourceBranch && listed(this.sourceBranch) ? this.sourceBranch : this.defaultBranch);
+      const source = branch || (this.sourceBranch && listed(this.sourceBranch) ? this.sourceBranch
+        : (this.channel === undefined ? await this.detachedBranch() : undefined) ?? this.defaultBranch);
       if (!listed(source)) {
         throw new Error(`${this.tagOnly} releases run from a listed release branch (${this.branches.join(", ")}), ` +
           "or a detached commit on one.");
@@ -124,6 +130,27 @@ export class Git implements ReleaseRepository {
       this.branch = branch;
     } else if (branch !== this.branch) throw new Error("Release checkout must be on the configured default branch.");
     await this.clean();
+  }
+
+  /** The listed branch that a detached checkout came from, also when a finished release left it at one of its own commits. */
+  private async detachedBranch(): Promise<string | undefined> {
+    const existing = new Set((await this.run("ls-remote", "--heads", this.remote)).split(/\r?\n/u)
+      .map((line) => line.trim().split(/\s+/u)[1]));
+    // Above the source are at most the release commit, and a build commit or the next version commit.
+    const commits = (await this.run("rev-list", "--first-parent", "--max-count=3", "HEAD")).trim().split(/\s+/u);
+    const heads: [string, string][] = [];
+    for (const branch of this.branches!.filter((name) => existing.has(`refs/heads/${name}`))) {
+      heads.push([branch, await branchHead(this.run, { remote: this.remote, branch })]);
+    }
+    for (const commit of commits) {
+      const found: string[] = [];
+      for (const [branch, head] of heads) if (await this.ancestor(commit, head)) found.push(branch);
+      if (found.length > 1) {
+        throw new Error(`The detached commit ${commits[0]} is on more than one release branch (${found.join(", ")}); check out the branch to release.`);
+      }
+      if (found.length) return found[0];
+    }
+    return undefined;
   }
 
   private async ancestor(commit: string, descendant: string): Promise<boolean> {
@@ -304,7 +331,7 @@ export class Git implements ReleaseRepository {
   async commitRelease(version: string, tree: string) {
     releaseVersion(version);
     await this.unchanged(tree);
-    // A channel or tag-only release commit is only tagged, so committing or reusing it leaves the checked-out branch where it is.
+    // The release commit of these releases is only tagged, so committing or reusing it leaves the checked-out branch where it is.
     if (this.tagOnly) await this.run("switch", "--quiet", "--detach");
     const existing = await this.existingRelease(version);
     const head = (await this.run("rev-parse", "HEAD")).trim();
@@ -388,11 +415,18 @@ export class Git implements ReleaseRepository {
     return subject!.trim() === `Prepare release ${version}` ? date!.trim() : undefined;
   }
 
-  async commitNext(version: string, tree: string) {
+  async commitNext(version: string, tree: string, releasedVersion?: string) {
     releaseVersion(version);
     await this.unchanged(tree);
     const message = `Prepare next development iteration, ${version}`;
     const head = (await this.run("rev-parse", "HEAD")).trim();
+    if (releasedVersion !== undefined) {
+      const pushed = await this.releaseBranchHead(releasedVersion);
+      if (pushed) await fetchRefs(this.run, this.remote, [`refs/heads/${pullRequestBranch(releasedVersion)}`]);
+      // Another commit is left for the push of the branch to refuse.
+      return pushed && (await this.run("show", "-s", "--format=%P%n%T%n%B", pushed)).trim() === `${head}\n${tree}\n${message}`
+        ? this.reuseCommit(pushed, tree, head) : this.commit(message, tree);
+    }
     const remote = await this.remoteHead();
     const next = (await this.run("rev-list", "--first-parent", "--reverse", `${head}..${remote}`)).trim().split(/\s+/u)[0];
     if (next && (await this.run("rev-list", "--parents", "-n", "1", next)).trim() === `${next} ${head}` &&
@@ -558,6 +592,31 @@ export class Git implements ReleaseRepository {
       }
     }
     await this.verify(null, version, commit);
+  }
+
+  private async releaseBranchHead(version: string): Promise<string | undefined> {
+    const ref = `refs/heads/${pullRequestBranch(version)}`;
+    return (await this.run("ls-remote", "--heads", this.remote, ref)).split(/\r?\n/u)
+      .map((line) => line.trim().split(/\s+/u)).find(([, name]) => name === ref)?.[0];
+  }
+
+  async pushReleaseBranch(version: string, commit: string): Promise<void> {
+    const branch = pullRequestBranch(releaseVersion(version));
+    if (branch === this.branch) throw new Error(`A release from ${branch} cannot open a pull request from the same branch.`);
+    const ref = `refs/heads/${branch}`;
+    const existing = await this.releaseBranchHead(version);
+    if (existing === commit) return;
+    // A branch with only the release commit gets the next version commit.
+    if (existing && existing !== (await this.run("rev-list", "--parents", "-n", "1", commit)).trim().split(/\s+/u)[1]) {
+      throw new Error(`The branch ${branch} has commits that this release did not make; delete it, and run the release again to open its pull request.`);
+    }
+    let refused: unknown;
+    // The lease only creates the branch or adds to the one just read, and never moves one that changes meanwhile.
+    try { await this.run("push", `--force-with-lease=${ref}:${existing ?? ""}`, this.remote, `${commit}:${ref}`); } catch (error) { refused = error; }
+    const pushed = await this.releaseBranchHead(version);
+    if (pushed === commit) return;
+    if (pushed) throw new Error(`The branch ${branch} changed while it was pushed; run the release again.`, { cause: refused });
+    throw new Error(`The release cannot push the branch ${branch}; grant contents: write.${refused ? ` ${(refused as Error).message}` : ""}`, { cause: refused });
   }
 
   // Remote tag refs: the ref value (for leases) and the commit it resolves to.

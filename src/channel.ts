@@ -1,6 +1,6 @@
 import { releaseVersion, knownOptions } from "./command.js";
 import { distTag } from "./package.js";
-import { previousRelease } from "./branch-updates.js";
+import { previousRelease, releaseMessage } from "./branch-updates.js";
 import type { Configuration, ReleaseNotesSource } from "./contracts.js";
 
 /** The commits listed in channel release notes before the rest are summarized. */
@@ -126,7 +126,7 @@ export class ChannelNotes {
     const release = await previousRelease(git, commit, { remote, below: version });
     const previous = release?.tag;
     const subjects = (await git("log", "--no-merges", "--format=%s", release ? `${release.commit}..${commit}` : commit))
-      .split(/\r?\n/u).map((subject) => subject.trim()).filter(Boolean);
+      .split(/\r?\n/u).map((subject) => subject.trim()).filter((subject) => subject && !releaseMessage(subject));
     const listed = subjects.slice(0, NOTES_LIMIT).map((subject) => `- ${subject}`);
     if (subjects.length > NOTES_LIMIT) listed.push(`- And ${subjects.length - NOTES_LIMIT} more.`);
     const since = previous ? ` since ${previous}` : "";

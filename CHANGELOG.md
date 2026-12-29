@@ -13,6 +13,7 @@
 - [#129](https://github.com/dblock/npm-package-release/pull/129): A glob in `versionReferences` or `releaseReferences` no longer matches a file that a hook deleted, which stopped the release, sometimes after publication - [@dblock](https://github.com/dblock).
 - [#130](https://github.com/dblock/npm-package-release/pull/130): Document that a glob in `versionReferences` or `releaseReferences` does not match a file that a hook adds or renames without staging it, so the hook must set the version in it - [@dblock](https://github.com/dblock).
 - [#132](https://github.com/dblock/npm-package-release/pull/132): Release by pushing only the tag with `branchUpdates: "none"`, so the branch can require pull requests - [@dblock](https://github.com/dblock).
+- [#133](https://github.com/dblock/npm-package-release/pull/133): Release through a pull request with `branchUpdates: "pull-request"`. The release pushes only its tag, and opens a pull request with the release commit and the next version - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

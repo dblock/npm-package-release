@@ -63,9 +63,13 @@ on:
         description: Optional registry username, set as CONTAINER_USERNAME for containers with auth "variables".
       container-token:
         description: Optional registry token, set as CONTAINER_TOKEN for containers with auth "variables".
+    outputs:
+      pull-request:
+        description: URL of the pull request that brings the release to its branch, with branchUpdates "pull-request".
+        value: ${{ jobs.release.outputs.pull-request }}
 
 # The job uses the caller's permissions: actions read, contents write, id-token write, attestations write for attestations,
-# and packages write for containers on ghcr.io.
+# packages write for containers on ghcr.io, and pull-requests write for branchUpdates "pull-request".
 # A reusable workflow that declared attestations write would fail every caller that doesn't grant it.
 
 # Channel builds after CI only push their own tags, so they queue separately and never cancel a pending release.
@@ -90,6 +94,8 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
     environment: release
+    outputs:
+      pull-request: ${{ steps.publish.outputs.pull-request }}
     env:
       NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       NPR_CONFIG: ${{ inputs.config }}

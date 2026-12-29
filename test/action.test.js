@@ -109,6 +109,34 @@ async function directoriesProject(t, files = {}) {
   return project;
 }
 
+test("a GitHub Action released through a pull request brings back the release commit, not the build commit", async (t) => {
+  const project = await actionProject(t);
+  const requests = [];
+  const pullRequests = {
+    find: async (branch) => requests.filter((request) => request.branch === branch),
+    open: async (request) => { requests.push({ ...request, state: "open", url: "https://github.com/owner/example/pull/1" }); return requests.at(-1).url; },
+  };
+  const { workflow } = actionWorkflow(project, { config: { branchUpdates: "pull-request", pullRequests } });
+  const source = (await project.git("rev-parse", "HEAD")).trim();
+  const result = await workflow.run(project.options);
+  const built = result.artifacts[0].commit;
+  assert.equal(await remoteRef(project, "refs/tags/v1.0.0"), built);
+  assert.equal(await remoteRef(project, "refs/heads/main"), source);
+  assert.equal(await remoteRef(project, "refs/heads/release/v1.0.0"), result.nextCommit);
+  assert.equal((await project.git("rev-parse", `${result.nextCommit}^`)).trim(), result.releaseCommit);
+  assert.ok(requests[0].body.includes(`- ${result.releaseCommit} is the release commit`));
+
+  // The build commit never reaches the branch, so the release commit says that the release did.
+  await project.git("switch", "--quiet", "main");
+  const next = () => workflow.run({ ...project.options, version: "1.1.0" });
+  requests[0].state = "closed";
+  await assert.rejects(next(), (error) => { assert.ok(error.message.includes(`or merge the release commit ${result.releaseCommit} into main`), error.message); return true; });
+  await project.git("merge", "--quiet", "--ff-only", result.nextCommit);
+  await project.git("push", "--quiet", "origin", "main");
+  requests.length = 0;
+  await assert.rejects(next(), (error) => { assert.doesNotMatch(error.message, /pull request/u); return true; });
+});
+
 test("a GitHub Action release ships several actions in subdirectories from one build commit", async (t) => {
   const project = await directoriesProject(t);
   const { workflow, hosted, checked } = actionWorkflow(project, {

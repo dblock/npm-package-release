@@ -181,7 +181,7 @@ test("generated notes start at the last tag-only release of the branch", async (
 
 test("tag-only options are checked when a workflow is constructed", async (t) => {
   const { config } = await tagOnlyFixture(t);
-  assert.throws(() => new ReleaseWorkflow({ ...config, branchUpdates: "never" }), /^Error: branchUpdates must be "push" or "none"\.$/u);
+  assert.throws(() => new ReleaseWorkflow({ ...config, branchUpdates: "never" }), /^Error: branchUpdates must be "push", "pull-request", or "none"\.$/u);
   for (const extra of [{ next: async () => {} }, { development: { next: () => "2.0.0-dev" } }]) {
     assert.throws(() => new ReleaseWorkflow({ ...config, ...extra }),
       /^Error: branchUpdates: "none" leaves the branch alone, so it prepares no next development version; omit development and next\.$/u);

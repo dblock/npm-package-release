@@ -11,7 +11,7 @@ import type { ChangelogTemplate } from "./changelog.js";
 import { matchingPublication } from "./package.js";
 import { semanticPlan } from "./semantic.js";
 import type {
-  Artifact, ArtifactContext, Changelog, ChangelogFormat, Command, HookContext, Log, PackageManifest, PackagePublisher,
+  Artifact, ArtifactContext, Changelog, ChangelogFormat, Command, HookContext, Log, PackageManifest, PackagePublisher, PullRequest, PullRequestHost,
   RegistryVerifier, ReleaseNotesSource, ReleaseHost, ReleaseIdentity, ReleaseState, ReleaseStore,
   ReleaseValidator, ValidationHooks, Verification, VerificationOptions, VersionPolicy, DevelopmentPolicy,
 } from "./contracts.js";
@@ -128,6 +128,35 @@ function apiBody(output: string, request: string): string {
   return response[1];
 }
 
+interface GitHubPullRequest {
+  readonly html_url?: unknown;
+  readonly state?: unknown;
+  readonly merged_at?: unknown;
+  readonly merge_commit_sha?: unknown;
+  readonly base?: { readonly ref?: unknown };
+  readonly head?: { readonly ref?: unknown; readonly repo?: { readonly full_name?: string } | null };
+}
+
+const RELEASE_ENTRY = /^\* Release \d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)? by @\S+ in (https:\/\/\S+)$/u;
+
+/** Leaves the pull requests of earlier releases out of GitHub's generated notes, with the headings that they leave empty. */
+function withoutReleasePullRequests(body: string): string {
+  const lines = body.split(/\r?\n/u);
+  const urls = lines.flatMap((line) => RELEASE_ENTRY.exec(line.trim())?.[1] ?? []);
+  if (!urls.length) return body;
+  const kept = lines.filter((line) => !(line.startsWith("* ") && urls.some((url) => line.trimEnd().endsWith(` ${url}`))));
+  const level = (line: string) => /^(#+) /u.exec(line)?.[1]!.length;
+  for (let index = kept.length - 1; index >= 0; index--) {
+    const heading = level(kept[index]!);
+    if (heading === undefined) continue;
+    let end = index + 1;
+    while (end < kept.length && !kept[end]!.trim()) end++;
+    const next = kept[end];
+    if (next === undefined || next.startsWith("**Full Changelog**") || (level(next) ?? Infinity) <= heading) kept.splice(index, end - index);
+  }
+  return kept.join("\n");
+}
+
 /** Whether GitHub's generated notes say more than the comparison link it always appends. */
 function generatedNotesContent(body: string): boolean {
   return meaningfulNotes(body.split(/\r?\n/u).filter((line) => !line.trimStart().startsWith("**Full Changelog**")).join("\n"));
@@ -175,8 +204,9 @@ export class GitHubReleaseNotes implements Changelog {
     if (!generated || typeof generated !== "object" || typeof generated.body !== "string") {
       throw new Error("Invalid GitHub release notes response.");
     }
-    if (!generatedNotesContent(generated.body)) throw new Error("GitHub generated empty release notes.");
-    return generated.body;
+    const notes = withoutReleasePullRequests(generated.body);
+    if (!generatedNotesContent(notes)) throw new Error("GitHub generated empty release notes.");
+    return notes;
   }
 
   /** Returns the generated notes unchanged, without touching any file. */
@@ -186,6 +216,53 @@ export class GitHubReleaseNotes implements Changelog {
   }
 
   async next(): Promise<void> {}
+}
+
+/** Finds and opens the pull requests of releases with the GitHub CLI. */
+export class GitHubPullRequests implements PullRequestHost {
+  constructor(readonly run: Command, readonly repository: string) {
+    if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) throw new Error("Configure a GitHub owner/repository.");
+  }
+
+  private async api(...args: string[]): Promise<unknown> {
+    const output = await this.run("gh", ["api", "-H", "X-GitHub-Api-Version: 2022-11-28", ...args]);
+    try { return JSON.parse(output); } catch { throw new Error("Invalid GitHub pull request response."); }
+  }
+
+  async find(branch: string): Promise<readonly PullRequest[]> {
+    const [owner] = this.repository.split("/");
+    const found = await this.api(`repos/${this.repository}/pulls?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&sort=created&direction=desc&per_page=100`);
+    if (!Array.isArray(found)) throw new Error("Invalid GitHub pull request response.");
+    return (found as GitHubPullRequest[])
+      // A fork of the same owner, or one that was deleted, never stands for the repository.
+      .filter(({ head }) => head?.ref === branch && head.repo?.full_name?.toLowerCase() === this.repository.toLowerCase())
+      .map((request) => ({
+        url: this.url(request), base: String(request.base?.ref), state: request.merged_at ? "merged" : request.state === "open" ? "open" : "closed",
+        // An open pull request has a test merge here, which is on no branch.
+        ...(request.merged_at && typeof request.merge_commit_sha === "string" ? { mergeCommit: request.merge_commit_sha } : {}),
+      }));
+  }
+
+  async open({ branch, base, title, body }: Parameters<PullRequestHost["open"]>[0]): Promise<string> {
+    let created: unknown;
+    try {
+      created = await this.api("--method", "POST", `repos/${this.repository}/pulls`,
+        "-f", `title=${title}`, "-f", `head=${branch}`, "-f", `base=${base}`, "-f", `body=${body}`);
+    } catch (error) {
+      const { message, stdout = "" } = error as Error & { stdout?: unknown };
+      const reason = `${message}${String(stdout)}`;
+      const hint = /not permitted to create/iu.test(reason) ? "Allow GitHub Actions to create pull requests in the Actions settings of the repository."
+        : /Resource not accessible/iu.test(reason) ? "Grant pull-requests: write to the release job." : undefined;
+      if (hint === undefined) throw error;
+      throw new Error(`GitHub refused the pull request. ${hint}`, { cause: error });
+    }
+    return this.url(created as GitHubPullRequest);
+  }
+
+  private url(request: GitHubPullRequest | null): string {
+    if (typeof request?.html_url !== "string" || !request.html_url.startsWith("https://")) throw new Error("Invalid GitHub pull request response.");
+    return request.html_url;
+  }
 }
 
 export class GitHubReleaseHost implements ReleaseHost {

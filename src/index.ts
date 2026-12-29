@@ -45,11 +45,11 @@ export { GitHubAction, actionEntryPoints } from "./action.js";
 export type { GitHubActionOptions, ActionBuild } from "./action.js";
 export {
   NumericPatchVersions, PatchDevelopment, MarkdownChangelog, KeepAChangelog, IntrideaChangelog,
-  GitHubReleaseHost, GitHubReleaseNotes, HookValidator, DirectoryReleaseStore, RegistryVisibility,
+  GitHubPullRequests, GitHubReleaseHost, GitHubReleaseNotes, HookValidator, DirectoryReleaseStore, RegistryVisibility,
 } from "./services.js";
 export {
   InitializeRelease, PrepareRelease, ValidateRelease, CommitRelease, DownloadFiles, BuildAssets, BuildArtifact, VerifyPreservedRelease,
-  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, ReleaseRuntime, ReleaseObserver,
+  RecordAttestation, PublishArtifact, PushRelease, CreateHostedRelease, CheckContainers, PublishContainers, MoveFloatingTags, PruneChannelBuilds, PrepareNextVersion, VerifyRelease, VerifyPublishedRelease, OpenPullRequest, ReleaseRuntime, ReleaseObserver,
 } from "./steps.js";
 export type {
   ReleaseContext, InitializedRelease, PreparedRelease, ValidatedRelease, CommittedRelease, BuiltRelease,

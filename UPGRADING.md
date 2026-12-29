@@ -20,6 +20,10 @@ A custom `ExecutionProvider` needs an `output(name, value)` method for the `sbom
 
 In TypeScript, the `sbom` key of `Configuration` is a `string` or a `GeneratedSbom`. `AttestationKind` and `ATTESTATION_KINDS` have the new value `sbom`. So the `kind` of the `ReleaseAttestation` in `release.json` can be `sbom`. With both kinds, it is `build-provenance`, and the new `sbom` field has the ID and URL of the other attestation. The error of `npr verify --attestations` now names the kind that is missing.
 
+### Releases Through Pull Requests
+
+A release can now [open a pull request](docs/usage.md#releases-through-pull-requests) instead of pushing to its branch, with `branchUpdates: "pull-request"`. Nothing changes without that line, except that [GitHub Release Notes](docs/changelogs.md#github-release-notes), channel notes and [semantic releases](docs/semantic.md) leave out release pull requests. npr knows them by the title `Release X.Y.Z`.
+
 ### Generated Files
 
 A leading `!` in a [`generatedFiles`](docs/usage.md#package-contents) glob no longer negates it. An entry such as `!foo.js` exempted almost every packed file from the comparison with Git. Now it matches only a file with that exact name, so it usually matches nothing, and npr does not report that. Remove such entries, and list only the files that your build writes. Also replace an entry such as `!(foo.js)`, which still matches every top-level file except `foo.js`. A release that depended on one now fails before tagging and names the files that are not in Git or differ from it.

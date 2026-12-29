@@ -2,12 +2,14 @@ import { gitUserOptions } from "./git.js";
 import { namesChannel } from "./channel.js";
 import { branchUpdateOptions, releasedFrom } from "./branch-updates.js";
 import process from "node:process";
+import { valid } from "semver";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { command } from "./command.js";
 import { generatedChangelog } from "./changelog.js";
 import { Workflow } from "./workflow.js";
 import { GitHubAction } from "./action.js";
+import { currentExecutionProvider } from "./execution.js";
 import { containerOptions } from "./container.js";
 import { prepareRelease, finishRelease } from "./release.js";
 import { callbackOptions, notifyReleaseFailure, releaseWithCallbacks } from "./callbacks.js";
@@ -18,7 +20,7 @@ import { snapshot } from "./services.js";
 import { GitHistory, SemanticRelease, SemanticDecision, prereleaseVersion, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
-  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, scopedCommand, validateDestinations, configurationKeys, unlistedNotes,
+  ReleaseRuntime, ReleaseObserver, configuredProjects, developmentOptions, downloadOptions, generatedOptions, floatingTagOptions, referenceOptions, releaseRepository, scopedCommand, validateDestinations, configurationKeys, unlistedNotes,
 } from "./steps.js";
 import type { Step } from "./workflow.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
@@ -39,22 +41,28 @@ export interface AnalyzedReleaseOptions extends ReleaseOptions {
 export class AnalyzeSemanticRelease implements Step<ReleaseOptions, AnalyzedReleaseOptions> {
   readonly id = "analyze";
   constructor(readonly config: SemanticReleaseConfig = {}) {}
-  async run(options: ReleaseOptions): Promise<AnalyzedReleaseOptions> {
+  async run(options: ReleaseOptions, execution?: ExecutionContext, injectedProvider?: ExecutionProvider): Promise<AnalyzedReleaseOptions> {
     rejectChannel(options.version);
     const { cwd = process.cwd(), run = command, env = process.env } = options;
     const execute = scopedCommand(cwd, run, this.config.timezone || "UTC", "analyze", env);
+    const { branchUpdates, remote = "origin" } = this.config;
+    const requested = options.version?.trim();
+    if (branchUpdates === "pull-request" && !env.NPR_SOURCE_COMMIT && requested && valid(requested)) {
+      const provider = options.provider || injectedProvider || this.config.provider || currentExecutionProvider(env);
+      const repository = await releaseRepository({ ...this.config, changelog: null }, cwd, execute, provider);
+      await repository.resume?.(requested);
+    }
     const head = env.NPR_SOURCE_COMMIT || (await execute("git", ["rev-parse", "HEAD"])).trim();
     const saved = env.NPR_STATE_FILE ? JSON.parse(await readFile(env.NPR_STATE_FILE, "utf8")) : {};
     if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
       Object.keys(saved).some((key) => key !== "analysis")) throw new Error("Invalid invocation analysis state.");
-    const { branchUpdates, remote = "origin" } = this.config;
     const semantic = new SemanticRelease({
       history: this.config.history || new GitHistory(execute, remote, branchUpdates),
       analyzer: this.config.analyzer, selector: this.config.selector, notes: this.config.notes,
     });
     let version = options.version?.trim() || undefined;
     let analysis = saved.analysis ? new SemanticDecision(saved.analysis) : await semantic.analyze(head, version ?? null);
-    if (branchUpdates === "none" && version === undefined) {
+    if (branchUpdates !== undefined && branchUpdates !== "push" && version === undefined) {
       // Without a version, a rerun finishes the release already made from this commit, whatever version it was given.
       if (saved.analysis) version = analysis.explicitVersion ?? undefined;
       else {

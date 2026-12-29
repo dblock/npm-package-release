@@ -330,5 +330,11 @@ export async function floatingContracts(repository: ReleaseRepository, input: Bu
 }
 
 export const tagOnlyRelease = new ReleaseWorkflow({ branchUpdates: "none" });
+export const pullRequestRelease = new ReleaseWorkflow({
+  branchUpdates: "pull-request",
+  pullRequests: { find: async (branch) => [{ url: branch, base: "main", state: "merged" }], open: async ({ branch, base }) => `${base}...${branch}` },
+});
+// @ts-expect-error A pull request is open, merged or closed.
+export const unknownState = new ReleaseWorkflow({ pullRequests: { find: async () => [{ url: "", base: "main", state: "draft" }], open: async () => "" } });
 // @ts-expect-error A release updates its branch in one of the named ways.
 export const unknownBranchUpdates = new ReleaseWorkflow({ branchUpdates: "never" });
