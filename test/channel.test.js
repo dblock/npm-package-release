@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
+import process from "node:process";
 import test from "node:test";
 import {
   Channel, GitHubExecutionProvider, GitHubReleaseNotes, preflight, release, ReleaseWorkflow, SemanticReleaseWorkflow,
@@ -71,7 +72,12 @@ test("channel names are lowercase identifiers that are no dist-tag, bump keyword
   const config = { channels: { next: new Channel(), beta: new Channel() } };
   assert.equal(selectedChannel(config, " next ").name, "next");
   assert.equal(selectedChannel(config, "next").channel, config.channels.next);
-  for (const version of [undefined, "", " ", "1.2.0", "1.2.0-rc.1"]) assert.equal(selectedChannel(config, version), undefined);
+  for (const version of [undefined, "", " ", "1.2.0", "1.2.0-rc.1", "1.2.0-next", "1.2.0-next.1.2", "1.2.0-next.01", "1.2.0-next-1.2", "v1.2.0-next.1"]) {
+    assert.equal(selectedChannel(config, version), undefined);
+  }
+  // An exact version that a build of a declared channel can have selects that channel.
+  assert.deepEqual(selectedChannel(config, " 1.2.0-next.14 "), { name: "next", channel: config.channels.next, version: "1.2.0-next.14" });
+  assert.equal(selectedChannel({}, "1.2.0-next.14"), undefined);
   assert.throws(() => selectedChannel(config, "canary"),
     /^Error: Unknown version or channel "canary": expected MAJOR\.MINOR\.PATCH, a prerelease, or a declared channel: next, beta\.$/u);
   assert.throws(() => selectedChannel({}, "next"), /or a channel declared in channels\.$/u);
@@ -268,6 +274,42 @@ test("a version names the channel, an explicit version still releases, and GitHu
     "tag_name=v0.1.0-next.1", `target_commitish=${generated.initialCommit}`, "previous_tag_name=v0.0.9",
   ]);
   assert.equal(await readFile(join(notes.artifactDirectory, "release-notes.md"), "utf8"), "## What's Changed\n\n* Add a feature\n");
+});
+
+test("an exact build version that an earlier job chose releases that build of its channel", async (t) => {
+  const fixture = await channelFixture(t);
+  const print = [process.execPath, "-e", "console.log(process.env.NPR_CHANNEL, process.env.NPR_RELEASE_VERSION)"];
+  const lines = [];
+  const workflow = new ReleaseWorkflow({ ...fixture.config, successCommand: print, failureCommand: print });
+  const run = (version) => release(workflow, { ...fixture, version, log: (line) => lines.push(line) });
+  const head = (await fixture.git("ls-remote", "origin", "refs/heads/master")).split("\t")[0];
+  const other = "Version 0.1.0-next.2 is not the next build of the next channel from this commit, which is 0.1.0-next.1. Pass that version, or next to choose it.";
+  await assert.rejects(run("0.1.0-next.2"), (error) => error.message === other);
+  assert.match(lines.at(-1), /^next\b/u);
+  await assert.rejects(preflight(workflow, { ...fixture, version: "0.1.0-next.2", log() {} }), (error) => error.message === other);
+  const report = await preflight(workflow, { ...fixture, version: "0.1.0-next.1", log() {} });
+  assert.ok(report.checks.includes("Verified checkout: clean for a next channel release from master"));
+  assert.equal(report.tag, "v0.1.0-next.1");
+  const result = await run("0.1.0-next.1");
+  assert.equal(result.version, "0.1.0-next.1");
+  assert.equal(result.channel, "next");
+  assert.equal(lines.at(-1), "next 0.1.0-next.1");
+  // The channel sends its builds to GitHub only, and a build pushes only its tag.
+  assert.deepEqual(fixture.published, []);
+  assert.equal(fixture.calls.create.length, 1);
+  assert.equal((await fixture.git("ls-remote", "origin", "refs/heads/master")).split("\t")[0], head);
+  assert.deepEqual(await remoteTags(fixture), ["refs/tags/v0.0.9", "refs/tags/v0.1.0-next.1"]);
+  // A rerun finishes it, and a commit has one build.
+  await fixture.git("switch", "--quiet", "master");
+  assert.equal((await run("0.1.0-next.1")).releaseCommit, result.releaseCommit);
+  await fixture.git("switch", "--quiet", "master");
+  await assert.rejects(run("0.1.0-next.2"), (error) => error.message === other);
+  // A repository that ignores the requested version is held to it.
+  const custom = await channelFixture(t);
+  const repository = new Git((program, args) => command(program, args, { cwd: custom.cwd }), { channel: "next", channels: ["next"] });
+  const channelVersion = repository.channelVersion.bind(repository);
+  repository.channelVersion = (base, channel) => channelVersion(base, channel);
+  await assert.rejects(release(new ReleaseWorkflow({ ...custom.config, repository }), { ...custom, version: "0.1.0-next.2" }), (error) => error.message === other);
 });
 
 test("a channel release refuses a source the remote branch doesn't have, an unlisted branch, and runs other than pushes", async (t) => {

@@ -360,6 +360,57 @@ test("a channel build with tag-only releases is released, and a rerun after a ne
   assert.equal((await release(fixture, "next", config)).version, "1.3.1-next.1");
 });
 
+test("a build version chosen before a stable release stays accepted with tag-only releases", async (t) => {
+  const fixture = await tagOnlyFixture(t);
+  const next = channelVersions(fixture);
+  const source = await change(fixture, "Use a placeholder", packageVersion("0.0.0"));
+  for (const version of ["0.1.0", "0.1.1", "0.3.0"]) await tagOnlyRelease(fixture, source, version);
+  // Each of these came next before one of the releases.
+  for (const version of ["0.0.0-next.1", "0.1.1-next.1", "0.1.2-next.1", "0.3.1-next.1"]) assert.equal(await next(source, version), version);
+  // These never did, by their number or their base version.
+  for (const version of ["0.1.1-next.2", "0.2.0-next.1", "0.3.0-next.1", "0.4.0-next.1"]) assert.equal(await next(source, version), "0.3.1-next.1");
+  // The version on the branch comes first while it is higher.
+  const raised = await change(fixture, "Raise the version", packageVersion("0.4.0"));
+  assert.equal(await next(raised, "0.3.1-next.1"), "0.4.0-next.1");
+  await tagOnlyRelease(fixture, raised, "0.4.0");
+  assert.equal(await next(raised, "0.4.0-next.1"), "0.4.0-next.1");
+  // The commit needs the changes of the releases below the build, not those of the later ones.
+  assert.equal(await next(source, "0.3.1-next.1"), "0.3.1-next.1");
+  await assert.rejects(next(source), /does not have the changes of 0\.4\.0/u);
+  const later = await change(fixture, "Use the placeholder again", packageVersion("0.0.0"));
+  await tagOnlyRelease(fixture, later, "0.4.1");
+  await assert.rejects(next(source, "0.4.1-next.1"), new RegExp(`^Error: Commit ${source} does not have the changes of 0\\.4\\.0, which was released from ${raised};`, "u"));
+  // A release from another branch takes the version.
+  const orphan = (await fixture.git("commit-tree", "HEAD^{tree}", "-m", "Another line")).trim();
+  await tagOnlyRelease(fixture, orphan, "0.4.2");
+  await tagOnlyRelease(fixture, later, "0.5.0");
+  assert.equal(await next(later, "0.4.2-next.1"), "0.5.1-next.1");
+});
+
+test("a build version chosen before a stable release is published to its channel, and a rerun finishes it", async (t) => {
+  const fixture = await tagOnlyFixture(t, ["0.1.0", "0.1.1"]);
+  const config = { channels: { next: new Channel({ destinations: ["npm"] }) } };
+  const source = await fixture.commit();
+  await release(fixture, "0.1.0", config);
+  const version = await channelVersions(fixture)(source);
+  assert.equal(version, "0.1.1-next.1");
+  await change(fixture, "Fix a bug");
+  await release(fixture, "0.1.1", config);
+  const head = await tip(fixture);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await fixture.git("switch", "--quiet", "--detach", source);
+    const { tag } = await preflight(new ReleaseWorkflow({ ...fixture.config, host: null, ...config }), { ...fixture, version, log() {} });
+    assert.equal(tag, `v${version}`);
+    const result = await release(fixture, version, config);
+    assert.deepEqual([result.version, result.channel], [version, "next"]);
+  }
+  assert.deepEqual(fixture.published.map((published) => published.version), ["0.1.0", "0.1.1", version]);
+  assert.equal(await tip(fixture), head);
+  // Without the channel, it is an ordinary prerelease, which is lower than the release.
+  await fixture.git("switch", "--quiet", "master");
+  await assert.rejects(release(fixture, "0.1.1-next.2"), /^Error: Version 0\.1\.1-next\.2 is not higher than 0\.1\.1, which is released on this branch\.$/u);
+});
+
 test("a manual prerelease of the same commit is not its channel build, whether it updated the branch or not", async (t) => {
   for (const branchUpdates of ["push", "none"]) {
     const fixture = await releaseFixture(t);

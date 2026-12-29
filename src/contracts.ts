@@ -245,9 +245,11 @@ export interface ReleaseRepository {
   /**
    * The version of a channel release of the initial commit: an existing tag of the channel built from it, so reruns reuse
    * it, or one more than the highest build number of `BASE-CHANNEL.N`. `BASE` is the version on the branch. With
-   * `branchUpdates: "none"`, it is the next patch after the highest stable release of the branch, unless `base` is higher, and a commit without the changes of that release fails. Required for pre-release channels.
+   * `branchUpdates: "none"`, it is the next patch after the highest stable release of the branch, unless `base` is higher, and a commit without the changes of that release fails.
+   * `requested` is an exact version that an earlier job chose. A stable release made since then changes the version with
+   * `branchUpdates: "none"`, so an earlier choice is returned as it is. Any other version than `requested` fails the release. Required for pre-release channels.
    */
-  channelVersion?(base: string, channel: string): Promise<string>;
+  channelVersion?(base: string, channel: string, requested?: string): Promise<string>;
   /**
    * The versions of the channel's builds on the remote: `BASE-CHANNEL.N` tags whose commit the remote branch doesn't
    * contain, so manual prereleases on the branch never count. With `tagUpdates: "none"`, the branch contains the commits of builds too. Required for a channel with `keep`.

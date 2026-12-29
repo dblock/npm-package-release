@@ -199,6 +199,12 @@ test("channel builds tag the tested commit, and each setting finds its own build
   await fixture.git("switch", "--quiet", "master");
   assert.equal((await run(fixture, "1.2.0", { channels })).releaseCommit, second);
   assert.deepEqual(await build(await change(fixture, "Third")), ["1.2.1-next.1", await fixture.commit()]);
+
+  // A build that an earlier job chose is still that build after the next stable release.
+  const fourth = await change(fixture, "Fourth");
+  assert.equal((await run(fixture, "1.2.1", { channels })).releaseCommit, fourth);
+  const chosen = await run(fixture, "1.2.1-next.2", { channels });
+  assert.deepEqual([chosen.version, chosen.channel, chosen.releaseCommit], ["1.2.1-next.2", "next", fourth]);
 });
 
 for (const [version, next] of [["0.0.0", "1.4.1-next.1"], ["2.0.0", "2.0.0-next.2"]]) {

@@ -37,12 +37,12 @@ export const release = (fixture, version, config = {}) =>
 
 /** Prepares channel builds, as an earlier job would, and returns their versions without keeping them. */
 export function channelVersions(fixture, options = {}) {
-  return async (source) => {
+  return async (source, requested) => {
     await fixture.git("switch", "--quiet", "--detach", source);
     const repository = new Git((program, args) => fixture.run(program, args, { cwd: fixture.cwd }),
       { defaultBranch: "master", channel: "next", branchUpdates: "none", ...options });
     await repository.initialize();
-    const version = await repository.channelVersion(JSON.parse(await fixture.git("show", `${source}:package.json`)).version, "next");
+    const version = await repository.channelVersion(JSON.parse(await fixture.git("show", `${source}:package.json`)).version, "next", requested);
     await repository.checkVersion(version);
     return version;
   };

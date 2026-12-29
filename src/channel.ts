@@ -2,7 +2,7 @@ import { valid } from "semver";
 import { releaseVersion, knownOptions } from "./command.js";
 import { distTag } from "./package.js";
 import { previousRelease, releaseMessage } from "./branch-updates.js";
-import type { Configuration, ReleaseNotesSource } from "./contracts.js";
+import type { Configuration, ReleaseNotesSource, ReleaseRepository } from "./contracts.js";
 
 /** The commits listed in channel release notes before the rest are summarized. */
 const NOTES_LIMIT = 100;
@@ -87,20 +87,44 @@ export function namesChannel(version: string | undefined): version is string {
   return /^[a-z]/iu.test(version ?? "") && !/^v\d/iu.test(version ?? "");
 }
 
+/** The declared channel that a requested version names, such as `next`, or is a build of, such as `1.2.0-next.14`. */
+export function declaredChannel({ channels = {} }: Configuration, version?: string): string | undefined {
+  const requested = version?.trim() ?? "";
+  return Object.keys(channels).find((name) => name === requested || channelBuild(`v${requested}`, name) !== undefined);
+}
+
+/** A declared channel, and the exact version of its build when an earlier job chose one. */
+export interface SelectedChannel {
+  readonly name: string;
+  readonly channel: Channel;
+  readonly version?: string;
+}
+
 /**
- * The declared channel a requested version names, such as `next`, or `undefined` for a version such as `1.2.0` or an
- * empty one. A name that isn't declared fails with the declared names.
+ * The declared channel that a requested version selects, or `undefined` for an empty version or one such as `1.2.0` or
+ * `1.2.0-rc.1` that is no build of a declared channel. A name that isn't declared fails with the declared names.
  */
-export function selectedChannel(config: Configuration, version?: string): { readonly name: string; readonly channel: Channel } | undefined {
+export function selectedChannel(config: Configuration, version?: string): SelectedChannel | undefined {
   const name = version?.trim();
-  if (!namesChannel(name)) return undefined;
   const channels = config.channels ?? {};
-  if (!Object.hasOwn(channels, name)) {
-    const declared = Object.keys(channels);
+  const declared = declaredChannel(config, name);
+  if (declared !== undefined) return Object.freeze({ name: declared, channel: channels[declared]!, ...(declared === name ? {} : { version: name! }) });
+  if (namesChannel(name)) {
+    const names = Object.keys(channels);
     throw new Error(`Unknown version or channel ${JSON.stringify(name)}: expected MAJOR.MINOR.PATCH, a prerelease, or ` +
-      (declared.length ? `a declared channel: ${declared.join(", ")}.` : "a channel declared in channels."));
+      (names.length ? `a declared channel: ${names.join(", ")}.` : "a channel declared in channels."));
   }
-  return Object.freeze({ name, channel: channels[name] });
+  return undefined;
+}
+
+/** The version of a channel build. Fails when an earlier job chose a version that is not the next build of the source. */
+export async function channelBuildVersion(repository: ReleaseRepository, { name, version: requested }: SelectedChannel, base: string): Promise<string> {
+  const version = await repository.channelVersion!(channelBase(base), name, requested);
+  if (requested !== undefined && version !== requested) {
+    throw new Error(`Version ${requested} is not the next build of the ${name} channel from this commit, which is ${version}. ` +
+      `Pass that version, or ${name} to choose it.`);
+  }
+  return version;
 }
 
 /** The stable version a channel release precedes: the numeric part of the selected version, `1.2.0` for `1.2.0-rc.2`. */

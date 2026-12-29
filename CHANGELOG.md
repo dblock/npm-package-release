@@ -24,6 +24,7 @@
 - [#140](https://github.com/dblock/npm-package-release/pull/140): Stop a release when a hook, package script or build command commits or checks out another commit. It could publish the npm package before it stopped, and a commit made by a `next` hook was pushed to the branch - [@dblock](https://github.com/dblock).
 - [#141](https://github.com/dblock/npm-package-release/pull/141): Keep the notes of an existing GitHub Release on a rerun. A rerun stopped when a person had edited them - [@dblock](https://github.com/dblock).
 - [#142](https://github.com/dblock/npm-package-release/pull/142): Stop a tag-only release of a commit off the branch that has the tag of the version, unless a release made that commit - [@dblock](https://github.com/dblock).
+- [#143](https://github.com/dblock/npm-package-release/pull/143): Release an exact version such as `1.2.0-next.14`, which an earlier job may choose, as a build of its declared channel. It was released as an ordinary prerelease, which was pushed to the branch and published to npm - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)
