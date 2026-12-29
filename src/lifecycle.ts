@@ -1,3 +1,4 @@
+import { unmoved } from "./checkout.js";
 import type { HookContext, Configuration, ReleaseOptions, ReleaseState } from "./contracts.js";
 import type { ExecutionContext } from "./execution.js";
 import type {
@@ -102,7 +103,11 @@ export class LifecycleHooks {
         timing === "before" ? { input: stageData } : { output: stageData };
       const hookContext = Object.freeze({ ...details, ...stageFields, execution }) as ReleaseHookContext<ReleaseStep, HookTiming>;
       try {
+        const repository = stage !== "failure" && isReleaseContext(releaseRecord) && releaseRecord.state.releaseCommit
+          ? releaseRecord.runtime.services.repository : undefined;
+        const head = await repository?.head?.();
         await registration.run(hookContext);
+        if (repository && head) await unmoved(repository, head);
         if (stage !== "prepare" && stage !== "next" && stage !== "failure" && isReleaseContext(releaseRecord)) {
           const { runtime, state } = releaseRecord;
           if (state.preparedTree && !state.releaseCommit) await runtime.services.repository.unchanged(state.preparedTree);

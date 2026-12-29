@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { gt, valid } from "semver";
 import { command, isPrerelease, knownOptions, releaseVersion } from "./command.js";
+import { unmoved } from "./checkout.js";
 import { meaningfulNotes } from "./changelog.js";
 import { ChannelNotes, channelBase, channelOptions, selectedChannel } from "./channel.js";
 import { GitHubAction } from "./action.js";
@@ -783,6 +784,7 @@ export class DownloadFiles implements Step<CommittedRelease, CommittedRelease> {
     await downloadFiles(download, {
       cwd: runtime.cwd, run, directory: store.directory, commit: state.releaseCommit, downloader, log: runtime.log,
     });
+    await unmoved(repository, state.releaseCommit);
     await repository.clean();
     return input;
   }
@@ -810,7 +812,11 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
     const records = await buildAssets(assets, {
       cwd: runtime.cwd, run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
       directory: store.directory, name: state.name, version: state.version, commit: state.releaseCommit,
-      clean: () => repository.clean(), log: runtime.log, sbom,
+      clean: async () => {
+        await unmoved(repository, state.releaseCommit);
+        await repository.clean();
+      },
+      log: runtime.log, sbom,
     });
     const updated = snapshot({
       ...state, assets: records,
@@ -841,6 +847,7 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
       for (const configured of releaseProjects(runtime.services)) {
         const project = build ? fromBuildCommit(configured, build.context) : configured;
         const artifact = await project.pack(store.directory, release);
+        await unmoved(repository, state.releaseCommit);
         if (packageArchive(artifact)) {
           // A package packed from a build commit is checked against that commit, which holds the build output.
           await auditPackage(join(store.directory, artifact.filename), {
@@ -861,6 +868,12 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     } finally {
       if (build) await rm(build.temporary, { recursive: true, force: true });
     }
+    const checkout = async () => {
+      await unmoved(repository, state.releaseCommit);
+      await repository.clean();
+    };
+    // Before the SBOM is retained for the release commit too, or a rerun would reuse one from another commit.
+    await checkout();
     const { sbom } = runtime.config;
     // Read after the archives, whose scripts can build it. With assets, it is already one of them.
     if (sbom !== undefined && !state.assets) {
@@ -871,9 +884,9 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     const filenames = new Set(artifacts.map(({ filename }) => filename));
     const collision = [...state.assets ?? [], ...(updated.sbom ? [updated.sbom] : [])].find(({ name }) => filenames.has(name));
     if (collision) throw new Error(`Release asset ${collision.name} collides with a project archive.`);
-    await repository.clean();
+    await checkout();
     await repository.current(state.initialCommit, state.version);
-    await repository.tag(state.version, buildCommit(artifacts), runtime.generatedNotes);
+    await repository.tag(state.version, buildCommit(artifacts) ?? state.releaseCommit, runtime.generatedNotes);
     await repository.bundle(join(store.directory, "release.bundle"), state.version);
     await writeFile(join(store.directory, "release-notes.md"), notes + "\n");
     await writeAttestationSubjects(store.directory, updated, runtime.env);
@@ -1142,6 +1155,7 @@ export class PrepareNextVersion implements Step<HostedRelease | PushedRelease, N
         await project.lockfile(await project.read());
       });
       await validator.validate(runtime.hook("next", execution));
+      await unmoved(repository, state.releaseCommit);
       nextCommit = pullRequests ? await repository.commitNext(nextVersion, nextTree, state.version) : await repository.commitNext(nextVersion, nextTree);
     }
     const updated = snapshot({ ...state, nextCommit, activeStep: this.id });
