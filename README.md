@@ -61,7 +61,7 @@ jobs:
       version: ${{ inputs.version }}
 ```
 
-Merge it and the locked development dependency into your default branch. Always upgrade the package and the pinned workflow together. Branch rules must let the workflow push release commits and tags; see [Configure GitHub](docs/usage.md#4-configure-github).
+Merge it and the locked development dependency into your default branch. Always upgrade the package and the pinned workflow together. Branch rules must let the workflow push release commits and tags, unless you make [tag-only releases](docs/usage.md#tag-only-releases); see [Configure GitHub](docs/usage.md#4-configure-github).
 
 ### 3. Enable Trusted Publishing
 
@@ -107,6 +107,7 @@ For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-t
 - [Version and Release References](docs/usage.md#version-references) keep the version in other files current.
 - [Markdown Section Editing](docs/markdown.md) changes one section of a file from a hook.
 - [Next Development Version](docs/workflows.md#replace-services) is set after a release, or turned off.
+- [Releases Through Tags](docs/usage.md#tag-only-releases) push only the tag, so the branch can require pull requests. From 0.9.0.
 - [Floating Tags](docs/usage.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
 - [Semantic Releases](docs/semantic.md) choose versions from commit messages.
 - [Maintenance Branches](docs/usage.md#patch-branches) release patches of older versions.

@@ -35,6 +35,7 @@ export default [
           "0.x",
           "1.x",
           "Pre-Release",
+          "Tag-Only",
           "CI",
         ],
       }],

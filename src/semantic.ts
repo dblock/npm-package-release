@@ -5,7 +5,8 @@ import { command, isPrerelease, numericVersion, knownOptions } from "./command.j
 export function prereleaseVersion(value: unknown): boolean {
   try { return isPrerelease(value as string); } catch { return false; }
 }
-import type { Command } from "./contracts.js";
+import { previousRelease } from "./branch-updates.js";
+import type { BranchUpdates, Command } from "./contracts.js";
 
 export type ReleaseType = "patch" | "minor" | "major";
 export interface SemanticCommit { readonly sha: string; readonly message: string }
@@ -114,7 +115,8 @@ export function semanticPlan(data: SemanticPlan & { readonly nextDevelopment?: u
 }
 
 export class GitHistory implements SemanticHistory {
-  constructor(readonly run: Command = command, readonly remote = "origin") {
+  /** With `branchUpdates: "none"`, every release made from the head itself is one to finish, not the last release. */
+  constructor(readonly run: Command = command, readonly remote = "origin", readonly branchUpdates: BranchUpdates = "push") {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(remote)) throw new Error("Invalid semantic Git remote.");
   }
   async read(head: string): Promise<SemanticHistoryData> {
@@ -123,15 +125,12 @@ export class GitHistory implements SemanticHistory {
     if ((await git("rev-parse", "--is-shallow-repository")).trim() === "true") {
       throw new Error("Semantic releases require full history and tags, not a shallow checkout.");
     }
-    await git("fetch", "--tags", "--no-recurse-submodules", this.remote);
     if ((await git("rev-parse", "HEAD")).trim() !== head) throw new Error("Checkout changed before semantic analysis.");
-    const tags = (await git("tag", "--merged", head)).trim().split(/\r?\n/u)
-      .filter((tag) => /^v\d+\.\d+\.\d+$/u.test(tag) && valid(tag.slice(1)))
-      .sort((a, b) => compare(a.slice(1), b.slice(1)));
-    const tag = tags.at(-1);
-    const lastRelease = tag ? {
-      tag, version: tag.slice(1), commit: (await git("rev-parse", `refs/tags/${tag}^{commit}`)).trim(),
-    } : null;
+    const last = await previousRelease(git, head, {
+      remote: this.remote,
+      select: ({ commit, placement }) => placement.source !== head || (commit === head && this.branchUpdates === "push"),
+    });
+    const lastRelease = last ? { tag: last.tag, version: last.version, commit: last.commit } : null;
     const output = await git("log", "--reverse", "-z", "--format=%H%x00%B", lastRelease ? `${lastRelease.commit}..${head}` : head, "--");
     const entries = output ? output.split("\0") : [];
     if (entries.at(-1) === "") entries.pop();

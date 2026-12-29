@@ -128,6 +128,18 @@ function compareReference(source: string, version: string) {
   ]]);
 }
 
+function datedHeading(version: string, format: ChangelogFormat): RegExp {
+  releaseVersion(version);
+  const name = version.replaceAll(".", "\\.");
+  return new RegExp(format === "intridea" ? `^${name} \\(\\d{4}/\\d{2}/\\d{2}\\)$` : `^\\[${name}\\] - \\d{4}-\\d{2}-\\d{2}$`, "u");
+}
+
+/** Whether a changelog has a dated section for a version. */
+export function datedSection(source: string, { version, format }: { readonly version: string; readonly format: ChangelogFormat }): boolean {
+  const released = datedHeading(version, format);
+  return new ParsedMarkdown(source).headings.some(({ text }) => released.test(text));
+}
+
 export function releaseChangelog(source: string, { format, version, date, ...options }:
   ChangelogTemplate & { format: ChangelogFormat; version: string; date: string }) {
   releaseVersion(version);
@@ -136,9 +148,7 @@ export function releaseChangelog(source: string, { format, version, date, ...opt
   const intridea = format === "intridea";
   const template = changelogTemplate(format, options);
   const parsed = new ParsedMarkdown(source);
-  const released = new RegExp(intridea
-    ? `^${version.replaceAll(".", "\\.")} \\(\\d{4}/\\d{2}/\\d{2}\\)$`
-    : `^\\[${version.replaceAll(".", "\\.")}\\] - \\d{4}-\\d{2}-\\d{2}$`, "u");
+  const released = datedHeading(version, format);
   if (parsed.headings.some(({ text }) => released.test(text))) {
     const existing = parsed.section(released);
     const notes = source.slice(existing.body, existing.end);
@@ -169,9 +179,7 @@ export function nextChangelog(source: string, { format, version, releasedVersion
   if (!["intridea", "keep-a-changelog"].includes(format)) throw new Error("Unknown changelog format.");
   const template = changelogTemplate(format, options);
   const parsed = new ParsedMarkdown(source);
-  const current = parsed.section(new RegExp(intridea
-    ? `^${releasedVersion.replaceAll(".", "\\.")} \\(\\d{4}/\\d{2}/\\d{2}\\)$`
-    : `^\\[${releasedVersion.replaceAll(".", "\\.")}\\] - \\d{4}-\\d{2}-\\d{2}$`, "u"));
+  const current = parsed.section(datedHeading(releasedVersion, format));
   const pending = parsed.headings.filter(({ text }) => intridea ? text.endsWith(" (Next)") : text === "[Unreleased]");
   if (pending.length) {
     const expected = intridea ? `${version} (Next)` : "[Unreleased]";

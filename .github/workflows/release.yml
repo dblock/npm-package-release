@@ -32,7 +32,7 @@ on:
         type: string
         default: npr.config.js
       version:
-        description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1, or a declared channel such as next.
+        description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1, or a declared channel such as next. Required for a tag-only release.
         type: string
       branches:
         description: Maintenance branches whose pushes and successful runs also make channel builds, space-separated, as in the config's branches.

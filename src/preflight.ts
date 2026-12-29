@@ -1,5 +1,4 @@
 import console from "node:console";
-import { realpath } from "node:fs/promises";
 import process from "node:process";
 import { minimatch } from "minimatch";
 import { requestedAttestations } from "./attestation.js";
@@ -7,11 +6,11 @@ import { channelBase, selectedChannel } from "./channel.js";
 import { command, isPrerelease } from "./command.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import { currentExecutionProvider } from "./execution.js";
-import { Git, buildCommitMessage, floatingTagNames } from "./git.js";
+import { buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { checkSbomGenerator } from "./sbom-generator.js";
 import { NumericPatchVersions } from "./services.js";
-import { configuredReleaseProjects, scopedCommand, sharedManifest } from "./steps.js";
+import { checkDatedChangelog, checkRequestedVersion, configuredReleaseProjects, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
 import type { Command, Environment, Configuration, ReleaseOptions } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
@@ -57,23 +56,15 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const execute = scopedCommand(cwd, run, "UTC", "preflight", env);
   const checks: string[] = [];
   const report = (line: string) => { checks.push(line); log(`[npr] ${line}`); };
-  if (await realpath(cwd) !== await realpath((await execute("git", ["rev-parse", "--show-toplevel"])).trim())) {
-    throw new Error("Run releases from the repository root.");
-  }
   const selection = semantic ? undefined : selectedChannel(config, options.version);
   const channel = selection?.name;
-  const repository = config.repository || new Git(execute, {
-    defaultBranch: config.defaultBranch || provider.defaultBranch, branches: config.branches, remote: config.remote, channel,
-    sourceBranch: provider.sourceBranch,
-  });
-  if (channel !== undefined && (typeof repository.channelVersion !== "function" || typeof repository.pushTag !== "function")) {
-    throw new Error("Prerelease channels require a repository that implements channelVersion and pushTag.");
-  }
-  await repository.initialize();
-  provider.validateReleaseBranch(repository.branch, { channel });
+  if (!semantic) checkRequestedVersion(config, options.version, channel);
+  const repository = await releaseRepository(config, cwd, execute, provider, { channel });
   const { branch, remote } = repository;
-  report(channel === undefined ? `Verified checkout: clean on release branch ${branch}`
-    : `Verified checkout: clean for a ${channel} channel release from ${branch}`);
+  // A channel or tag-only release pushes only its tag.
+  const tagOnly = channel !== undefined || config.branchUpdates === "none";
+  report(channel !== undefined ? `Verified checkout: clean for a ${channel} channel release from ${branch}`
+    : tagOnly ? `Verified checkout: clean for a tag-only release from ${branch}` : `Verified checkout: clean on release branch ${branch}`);
   // An unknown attestation kind, such as a typo in the attestations input, or an sbom attestation that cannot be made fails before anything is built.
   const attestations = requestedAttestations(env, config, provider);
   if (attestations.length) report(`Verified attestation kinds: ${attestations.join(", ")}`);
@@ -85,6 +76,14 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
   const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);
   const tag = version === undefined ? undefined : `v${version}`;
+  if (tagOnly && version !== undefined && channel === undefined) {
+    await repository.current(repository.initialCommit, version);
+    await repository.checkVersion?.(version);
+    report(`Verified version: ${version} can be released from this commit of ${branch}`);
+  }
+  if (version !== undefined && channel === undefined && await checkDatedChangelog(config, version, cwd)) {
+    report(`Verified changelog: a dated section for ${version}`);
+  }
   const publisher = selection && !selection.channel.destinations.includes("npm") ? "channel"
     : config.publisher === undefined ? "npm" : config.publisher instanceof NpmPackage ? "npm" : config.publisher;
   if (publisher === "channel") report(`Skipped npm Trusted Publishing: channel ${channel} doesn't send builds to npm`);
@@ -94,20 +93,21 @@ export async function preflight(config: Configuration, options: PreflightOptions
   else {
     for (const name of config.workspaces ?? [manifest.name]) report(await trustedPublishing(name, env, options.fetch ?? fetch, log));
   }
-  // A channel release pushes only its tag; a rerun reuses the tag already pushed for its source.
-  const target = channel === undefined ? branch : `tag ${tag}`;
-  if (channel !== undefined && (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${tag}`])).trim()) {
-    report(`Skipped push access: reusing the pushed tag ${tag} built from this source`);
+  // The version of a semantic release is not known yet, so another release tag stands for its own in the dry run.
+  const target = !tagOnly ? branch : tag ? `tag ${tag}` : "release tags";
+  // A rerun reuses the tag already pushed for its source.
+  if (tagOnly && tag && (await execute("git", ["ls-remote", "--tags", remote, `refs/tags/${tag}`])).trim()) {
+    report(`Skipped push access: reusing the pushed tag ${tag}${channel === undefined ? " of this release" : " built from this source"}`);
   } else {
     const dryRun = (refspec: string) => execute("git", ["push", "--dry-run", "--porcelain", remote, refspec]);
     const denied = (error: unknown) =>
       new Error(`Git cannot push to ${target}; grant contents: write. ${(error as Error).message}`, { cause: error });
     try {
-      await dryRun(channel === undefined ? `HEAD:refs/heads/${branch}` : `HEAD:refs/tags/${tag}`);
+      await dryRun(tagOnly ? `HEAD:refs/tags/${tag ?? "v0.0.0-preflight"}` : `HEAD:refs/heads/${branch}`);
     } catch (error) {
       // Porcelain output, which names why a ref was rejected, is on the failed command's standard output.
       const rejected = /\((?:non-fast-forward|fetch first)\)/u.test(`${(error as Error).message}${(error as { stdout?: unknown }).stdout ?? ""}`);
-      const newer = channel === undefined && rejected ? await newerCommits(execute, remote, branch) : [];
+      const newer = !tagOnly && rejected ? await newerCommits(execute, remote, branch) : [];
       if (!newer.length) throw denied(error);
       // Reading tags fetches other refs, so the head of the branch is kept by its ID.
       const head = newer[0]![0]!;
@@ -131,11 +131,11 @@ export async function preflight(config: Configuration, options: PreflightOptions
   }
   const github = env.GITHUB_REPOSITORY;
   if (provider.name !== "github" || !github) report("Skipped GitHub repository rules: not running on GitHub Actions");
-  else {
+  else if (!tagOnly || tag) {
     // Prereleases never move floating tags.
     const floating = version !== undefined && !isPrerelease(version) && config.floatingTags?.length
       ? floatingTagNames(version, config.floatingTags) : [];
-    for (const line of await repositoryRules(execute, github, channel === undefined ? branch : undefined, tag, floating)) report(line);
+    for (const line of await repositoryRules(execute, github, tagOnly ? undefined : branch, tag, floating)) report(line);
   }
   if (!tag) report("Skipped release tag rules: semantic releases choose the version during preparation");
   await provider.summary(`\n## npm Release Preflight\n\n${checks.map((line) => `- ${line}.`).join("\n")}\n`);
@@ -239,7 +239,7 @@ function blocked(ruleset: Ruleset | null, id: unknown, ref: string, types: reado
 }
 
 /** Reads the rulesets for the branch and tags; rules the token can bypass do not block. Returns report lines. */
-/** Checks the rules that would reject the release push; a channel release pushes no `branch`, only its tag. */
+/** Checks the rules that would reject the release push; a channel or tag-only release pushes no `branch`, only its tag. */
 async function repositoryRules(run: Command, github: string, branch: string | undefined, tag: string | undefined,
   floating: readonly string[]): Promise<string[]> {
   const repository = `repos/${github}`;

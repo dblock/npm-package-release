@@ -1,5 +1,6 @@
 import { gitUserOptions } from "./git.js";
 import { namesChannel } from "./channel.js";
+import { branchUpdateOptions, releasedFrom } from "./branch-updates.js";
 import process from "node:process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -46,13 +47,24 @@ export class AnalyzeSemanticRelease implements Step<ReleaseOptions, AnalyzedRele
     const saved = env.NPR_STATE_FILE ? JSON.parse(await readFile(env.NPR_STATE_FILE, "utf8")) : {};
     if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
       Object.keys(saved).some((key) => key !== "analysis")) throw new Error("Invalid invocation analysis state.");
-    const analysis = saved.analysis ? new SemanticDecision(saved.analysis) : await new SemanticRelease({
-      history: this.config.history || new GitHistory(execute, this.config.remote),
+    const { branchUpdates, remote = "origin" } = this.config;
+    const semantic = new SemanticRelease({
+      history: this.config.history || new GitHistory(execute, remote, branchUpdates),
       analyzer: this.config.analyzer, selector: this.config.selector, notes: this.config.notes,
-    }).analyze(head, options.version || null);
-    analysis.check(head, analysis.version, options.version?.trim() || null);
+    });
+    let version = options.version?.trim() || undefined;
+    let analysis = saved.analysis ? new SemanticDecision(saved.analysis) : await semantic.analyze(head, version ?? null);
+    if (branchUpdates === "none" && version === undefined) {
+      // Without a version, a rerun finishes the release already made from this commit, whatever version it was given.
+      if (saved.analysis) version = analysis.explicitVersion ?? undefined;
+      else {
+        const released = await releasedFrom((...args) => execute("git", args), head, remote);
+        if (released !== undefined && released !== analysis.version) analysis = await semantic.analyze(head, version = released);
+      }
+    }
+    analysis.check(head, analysis.version, version ?? null);
     if (!analysis.releasable) throw new Error("Nothing to release: no release-eligible commits.");
-    return Object.freeze({ ...options, analysis });
+    return Object.freeze({ ...options, ...(version === undefined ? {} : { version }), analysis });
   }
 }
 
@@ -71,6 +83,8 @@ export class GeneratedChangelog implements Changelog {
     return this.decision.notes;
   }
   async next(): Promise<void> {}
+  /** The notes come from commits, so a tag-only release takes nothing that its branch would keep as unreleased. */
+  async checkDated(): Promise<void> {}
 }
 
 /** Semantic releases choose numeric versions, so a version naming a channel, such as next, fails. */
@@ -158,7 +172,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
     }
     if (config.workspaces !== undefined) throw new Error("SemanticReleaseWorkflow does not support workspaces.");
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...branchUpdateOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

@@ -328,3 +328,7 @@ export async function floatingContracts(repository: ReleaseRepository, input: Bu
   await repository.floatingTags("1.0.0", "a".repeat(40), ["major"]);
   return repository.floatingTags?.("1.0.0", "a".repeat(40), ["major", "minor"]);
 }
+
+export const tagOnlyRelease = new ReleaseWorkflow({ branchUpdates: "none" });
+// @ts-expect-error A release updates its branch in one of the named ways.
+export const unknownBranchUpdates = new ReleaseWorkflow({ branchUpdates: "never" });

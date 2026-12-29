@@ -58,6 +58,8 @@ export interface ReleaseState extends ReleaseIdentity {
   readonly initialCommit: string;
   readonly verificationOptions: VerificationOptions;
   readonly registry?: false;
+  /** What the release does to its branch, absent for `push`. */
+  readonly branchUpdates?: BranchUpdates;
   /** The pre-release channel of a channel release, which is tagged but never committed to a branch. */
   readonly channel?: string;
   readonly phase: string;
@@ -100,6 +102,11 @@ export interface ArtifactContext extends HookContext {
 /** A floating tag moved to each release: `major` is `vX`, `minor` is `vX.Y`. */
 export type FloatingTag = "major" | "minor";
 export type ChangelogFormat = "intridea" | "keep-a-changelog";
+/**
+ * What a release does to its branch: `push` commits the release and the next development version to it, and `none` leaves
+ * it alone, so that only the release tag points at the release commit.
+ */
+export type BranchUpdates = "push" | "none";
 export interface Configuration extends Partial<ReleaseServices> {
   readonly hooks?: LifecycleHooks;
   readonly observer?: WorkflowObserver;
@@ -108,6 +115,8 @@ export interface Configuration extends Partial<ReleaseServices> {
   readonly defaultBranch?: string;
   /** Exact names of the branches a release may run from, replacing the default branch. */
   readonly branches?: readonly string[];
+  /** What a release does to its branch; `push` when omitted. */
+  readonly branchUpdates?: BranchUpdates;
   /** The npm dist-tag for a release from a listed branch other than the default; `release-BRANCH` when omitted. */
   readonly distTag?: string;
   /** The npm dist-tag for a prerelease version such as `1.2.0-rc.1`, on any branch; `next` when omitted, never `latest`. */
@@ -172,6 +181,8 @@ export interface ReleaseRepository {
   /** The default branch, set when the release branch was selected from a list of branches. */
   readonly defaultBranch?: string;
   readonly remote: string;
+  /** What releases do to the branch. A repository that implements `none` sets it to `none` and implements `pushTag`. */
+  readonly branchUpdates?: BranchUpdates;
   readonly initialCommit: string;
   initialize(sourceCommit?: string): Promise<void>;
   clean(): Promise<void>;
@@ -181,6 +192,8 @@ export interface ReleaseRepository {
    * rerun captured the release commit.
    */
   sourceOf?(version: string): Promise<string>;
+  /** The day, as `YYYY-MM-DD`, of the commit that already released `version`, so that a rerun prepares the same files. */
+  releaseDate?(version: string): Promise<string | undefined>;
   /** Fails for a version that is not higher than the releases on the branch's history; reruns of a release pass. */
   checkVersion?(version: string): Promise<void>;
   stage(edits: () => Promise<void>): Promise<string>;
@@ -214,7 +227,7 @@ export interface ReleaseRepository {
    * contain, so manual prereleases on the branch never count. Required for a channel with `keep`.
    */
   channelBuilds?(channel: string): Promise<readonly string[]>;
-  /** Pushes only the release tag of a channel release, failing when the tag appeared on the remote meanwhile. */
+  /** Pushes only the release tag, for a channel or tag-only release, failing when the tag appeared on the remote meanwhile. */
   pushTag?(version: string, commit: string): Promise<void>;
   verifyTag(version: string, commit: string): Promise<void>;
   /** Fails for a floating tag that cannot be moved; called before anything is published. */
@@ -246,6 +259,8 @@ export interface ReleaseNotesSource {
   /** The captured source commit SHA, before any release edits. */
   readonly commit: string;
   readonly version: string;
+  /** The Git remote with the release tags. */
+  readonly remote?: string;
   readonly run: Command;
 }
 export interface Changelog {
@@ -259,6 +274,12 @@ export interface Changelog {
     readonly version: string; readonly date: string; readonly cwd?: string; readonly notes?: string;
   }): Promise<string>;
   next(identity: { readonly version: string; readonly releasedVersion: string; readonly cwd?: string }): Promise<void>;
+  /**
+   * Fails unless `release` would leave the changelog file as it is, because it already has a dated section for the
+   * version. A tag-only release needs it, unless the changelog generates its notes: its branch would keep the entries as
+   * unreleased.
+   */
+  checkDated?(identity: { readonly version: string; readonly cwd?: string }): Promise<void>;
 }
 export interface VersionPolicy {
   select(current: string, requested?: string): { readonly version: string };
