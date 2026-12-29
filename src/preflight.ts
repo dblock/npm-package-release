@@ -59,7 +59,7 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const manifest = await sharedManifest(projects);
   const pullRequests = pullRequestHost(config, execute, manifest);
   if (typeof config.sbom === "object") {
-    report(`Verified SBOM generation: ${await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces })}`);
+    report(`Verified SBOM generation: ${await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces, published: config.publisher !== null })}`);
   }
   const selected = semantic ? undefined : (config.versions || new NumericPatchVersions()).select(manifest.version, channel === undefined ? options.version : undefined).version;
   const version = selected === undefined || channel === undefined ? selected : await repository.channelVersion!(channelBase(selected), channel);

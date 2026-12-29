@@ -18,6 +18,8 @@
 - [#136](https://github.com/dblock/npm-package-release/pull/136): With `branchUpdates: "none"`, take the version of a channel build from the last stable release when `package.json` has no higher one, so `package.json` can keep a placeholder such as `0.0.0` - [@dblock](https://github.com/dblock).
 - [#137](https://github.com/dblock/npm-package-release/pull/137): Tag the source commit itself with `tagUpdates: "none"`. The release changes no file, and your build gets the released version as `NPR_RELEASE_VERSION` - [@dblock](https://github.com/dblock).
 - [#137](https://github.com/dblock/npm-package-release/pull/137): Give `NPR_RELEASE_VERSION` to validation, artifact checks, builds and hooks too, except for the next development version - [@dblock](https://github.com/dblock).
+- [#138](https://github.com/dblock/npm-package-release/pull/138): Generate the SBOM of a release with container images, release assets, archives, or no registry with `sbom: { generate: "cyclonedx" }`. It lists the operating system packages of images that use apk or dpkg - [@dblock](https://github.com/dblock).
+- [#138](https://github.com/dblock/npm-package-release/pull/138): A generated SBOM has no package URL for a package that is never published, because the registry can have another package with that name - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

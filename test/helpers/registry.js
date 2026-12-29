@@ -25,17 +25,17 @@ export function tar(files) {
   return Buffer.concat([...blocks, Buffer.alloc(1024)]);
 }
 
-/** The files of a `docker save` archive of one image. */
-export function savedImage({ architecture = "amd64", variant, content = "layer", gzipLayers = false, legacy = false } = {}) {
-  const layer = tar([["app.txt", `${content} ${architecture}`]]);
-  const config = JSON.stringify({ architecture, os: "linux", ...(variant ? { variant } : {}), rootfs: { type: "layers", diff_ids: [digest(layer)] } });
+/** The files of a `docker save` archive of one image. `layers` has the entries of each layer for `tar`, or its bytes. */
+export function savedImage({ architecture = "amd64", os = "linux", variant, content = "layer", gzipLayers = false, legacy = false, layers } = {}) {
+  const archives = (layers ?? [[["app.txt", `${content} ${architecture}`]]]).map((layer) => Buffer.isBuffer(layer) ? layer : tar(layer));
+  const config = JSON.stringify({ architecture, os, ...(variant ? { variant } : {}), rootfs: { type: "layers", diff_ids: archives.map(digest) } });
   const hex = digest(config).slice(7);
   const configPath = legacy ? `${hex}.json` : `blobs/sha256/${hex}`;
-  const layerPath = legacy ? "0123/layer.tar" : `blobs/sha256/${digest(gzipLayers ? gzipSync(layer) : layer).slice(7)}`;
-  return [
-    ["manifest.json", JSON.stringify([{ Config: configPath, Layers: [layerPath] }])],
-    [configPath, config], [layerPath, gzipLayers ? gzipSync(layer) : layer],
-  ];
+  const files = archives.map((layer, index) => {
+    const bytes = gzipLayers ? gzipSync(layer) : layer;
+    return [legacy ? `${String(index).padStart(4, "0")}/layer.tar` : `blobs/sha256/${digest(bytes).slice(7)}`, bytes];
+  });
+  return [["manifest.json", JSON.stringify([{ Config: configPath, Layers: files.map(([path]) => path) }])], [configPath, config], ...files];
 }
 
 export async function writeImage(path, options) {

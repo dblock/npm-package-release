@@ -5,7 +5,7 @@ import { Minimatch } from "minimatch";
 import { releaseVersion } from "./command.js";
 import { assetName, regularFile, sha256 } from "./files.js";
 import type { ReleaseAssetFile } from "./files.js";
-import { readSbom, sbomName } from "./sbom.js";
+import { GENERATED_SBOM, readSbom, sbomName } from "./sbom.js";
 import type { Command, ReleaseIdentity } from "./contracts.js";
 
 export type { ReleaseAssetFile } from "./files.js";
@@ -159,6 +159,9 @@ function expand(arg: string, values: Readonly<Record<(typeof PLACEHOLDERS)[numbe
   return PLACEHOLDERS.reduce((result, placeholder) => result.replaceAll(placeholder, values[placeholder]), arg);
 }
 
+/** Generates the SBOM of the assets, given their copies in a directory. */
+export type SbomGenerator = (directory: string, files: readonly ReleaseAssetFile[]) => Promise<Uint8Array>;
+
 export interface AssetContext extends ReleaseIdentity {
   readonly cwd: string;
   /** Runs commands from the repository root with the release environment. */
@@ -166,8 +169,8 @@ export interface AssetContext extends ReleaseIdentity {
   /** The artifacts directory, which holds the retained assets in `assets/`. */
   readonly directory: string;
   readonly commit: string;
-  /** The repository-relative path of the SBOM, which is an asset even when no glob selects it. */
-  readonly sbom?: string;
+  /** The repository-relative path of the SBOM, which is an asset even when no glob selects it, or what generates it. */
+  readonly sbom?: string | SbomGenerator;
   /** Checks that commands left no source changes. */
   readonly clean: () => Promise<void>;
   readonly log: (message: string) => void;
@@ -249,6 +252,8 @@ export async function buildAssets(assets: ReleaseAssets, context: AssetContext):
   return records;
 }
 
+const sbomAsset = (sbom: string | SbomGenerator) => typeof sbom === "string" ? sbomName(sbom) : GENERATED_SBOM;
+
 /** The records of assets retained for this release commit, or null when none are retained. */
 async function reusableAssets(root: string, inventoryFile: string, context: AssetContext): Promise<readonly ReleaseAssetFile[] | null> {
   if (!await stat(root).catch(() => null)) return null;
@@ -264,8 +269,8 @@ async function reusableAssets(root: string, inventoryFile: string, context: Asse
   if (retained.inventory.commit !== context.commit) {
     throw new Error(`Retained release assets in ${root} were built from another release commit; remove the directory to build them again.`);
   }
-  if (context.sbom !== undefined && !retained.inventory.files.some(({ name }) => name === sbomName(context.sbom!))) {
-    throw new Error(`Retained release assets in ${root} have no SBOM ${sbomName(context.sbom)}; remove the directory to build them again.`);
+  if (context.sbom !== undefined && !retained.inventory.files.some(({ name }) => name === sbomAsset(context.sbom!))) {
+    throw new Error(`Retained release assets in ${root} have no SBOM ${sbomAsset(context.sbom)}; remove the directory to build them again.`);
   }
   const records = Object.freeze([
     ...retained.inventory.files.map((file) => Object.freeze({ ...file })),
@@ -276,26 +281,30 @@ async function reusableAssets(root: string, inventoryFile: string, context: Asse
 }
 
 async function retain(cwd: string, patterns: readonly string[], directory: string, root: string, inventoryFile: string,
-  identity: ReleaseIdentity & { readonly commit: string }, sbom?: string): Promise<readonly ReleaseAssetFile[]> {
+  identity: ReleaseIdentity & { readonly commit: string }, sbom?: string | SbomGenerator): Promise<readonly ReleaseAssetFile[]> {
   const selected = await selectAssets(cwd, patterns, directory);
-  if (sbom !== undefined && !selected.includes(sbom)) selected.push(sbom);
+  if (typeof sbom === "string" && !selected.includes(sbom)) selected.push(sbom);
   const names = new Map<string, string>();
   for (const path of selected) {
     const name = assetName(path.split("/").at(-1));
     if (name === inventoryFile) throw new Error(`Release asset ${path} collides with the asset inventory.`);
+    if (typeof sbom === "function" && name === GENERATED_SBOM) throw new Error(`Release asset ${path} has the name of the generated SBOM; rename it or leave it out of the ReleaseAssets files.`);
     if (names.has(name)) throw new Error(`Release assets ${names.get(name)} and ${path} share the filename ${name}.`);
     names.set(name, path);
   }
   const staging = await mkdtemp(join(directory, ".npr-assets-"));
   try {
     const files: ReleaseAssetFile[] = [];
-    for (const path of selected) {
-      const name = path.split("/").at(-1)!;
-      const source = join(cwd, ...path.split("/"));
-      const bytes = path === sbom ? (await readSbom(cwd, path)).bytes : await regularFile(source, `Release asset ${path}`);
+    const add = async (name: string, bytes: Uint8Array) => {
       await writeFile(join(staging, name), bytes, { flag: "wx" });
       files.push(Object.freeze({ name, size: bytes.length, sha256: sha256(bytes) }));
+    };
+    for (const path of selected) {
+      const source = join(cwd, ...path.split("/"));
+      const bytes = path === sbom ? (await readSbom(cwd, path)).bytes : await regularFile(source, `Release asset ${path}`);
+      await add(path.split("/").at(-1)!, bytes);
     }
+    if (typeof sbom === "function") await add(GENERATED_SBOM, await sbom(staging, files));
     files.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     const inventory = Buffer.from(inventorySource({ ...identity, files }));
     await writeFile(join(staging, inventoryFile), inventory, { flag: "wx" });

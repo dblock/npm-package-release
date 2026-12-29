@@ -137,6 +137,14 @@ test("a GitHub Action released through a pull request brings back the release co
   await assert.rejects(next(), (error) => { assert.doesNotMatch(error.message, /pull request/u); return true; });
 });
 
+test("a GitHub Action release can generate its SBOM", unix, async (t) => {
+  const project = await actionProject(t);
+  const { workflow, hosted } = actionWorkflow(project, { config: { sbom: { generate: "cyclonedx" } } });
+  assert.equal((await release(workflow, project.options)).verification, "verified");
+  const { name, version, purl } = JSON.parse(hosted.assets.get("sbom.cdx.json")).metadata.component;
+  assert.deepEqual({ name, version, purl }, { name: "example-action", version: "1.0.0", purl: undefined });
+});
+
 test("a GitHub Action release ships several actions in subdirectories from one build commit", async (t) => {
   const project = await directoriesProject(t);
   const { workflow, hosted, checked } = actionWorkflow(project, {
