@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { Git, GitHubReleaseNotes, KeepAChangelog, preflight, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
+import { Channel, Git, GitHubReleaseNotes, KeepAChangelog, preflight, ReleaseWorkflow, SemanticReleaseWorkflow } from "../dist/index.js";
 import { releaseCommitMessage } from "../dist/branch-updates.js";
 import { releaseFixture } from "./helpers/release-fixture.js";
 
@@ -271,4 +271,156 @@ test("a rerun on a later day keeps the date of the release", async (t) => {
   const rerun = await run({});
   assert.equal(rerun.version, "1.0.0");
   assert.equal(rerun.date, "2026-01-02");
+});
+
+/** Prepares channel builds, as an earlier job would, and returns their versions without keeping them. */
+function channelVersions(fixture, options = {}) {
+  return async (source) => {
+    await fixture.git("switch", "--quiet", "--detach", source);
+    const repository = new Git((program, args) => fixture.run(program, args, { cwd: fixture.cwd }),
+      { defaultBranch: "master", channel: "next", branchUpdates: "none", ...options });
+    await repository.initialize();
+    const version = await repository.channelVersion(JSON.parse(await fixture.git("show", `${source}:package.json`)).version, "next");
+    await repository.checkVersion(version);
+    return version;
+  };
+}
+
+const packageVersion = (version) => ({ "package.json": JSON.stringify({ name: "example", version }) });
+
+/** Pushes the tag of a tag-only release from a commit. */
+async function tagOnlyRelease(fixture, source, version) {
+  const commit = (await fixture.git("commit-tree", `${source}^{tree}`, "-p", source, "-m", releaseCommitMessage(version, "none"))).trim();
+  await fixture.git("push", "--quiet", "origin", `${commit}:refs/tags/v${version}`);
+}
+
+test("channel builds with tag-only releases follow the stable releases of their branch", async (t) => {
+  const fixture = await tagOnlyFixture(t);
+  const next = channelVersions(fixture);
+  const placeholder = await change(fixture, "Use a placeholder", packageVersion("0.0.0"));
+  assert.equal(await next(placeholder), "0.0.0-next.1");
+  // Prereleases and releases of another line do not count.
+  const orphan = (await fixture.git("commit-tree", "HEAD^{tree}", "-m", "Another line")).trim();
+  await fixture.git("push", "--quiet", "origin", `${placeholder}:refs/tags/v0.5.0-rc.1`);
+  await tagOnlyRelease(fixture, orphan, "9.0.0");
+  assert.equal(await next(placeholder), "0.0.0-next.1");
+  await tagOnlyRelease(fixture, placeholder, "0.1.0");
+  assert.equal(await next(placeholder), "0.1.1-next.1");
+  // The version on the branch counts only while it is higher.
+  const higher = await change(fixture, "Raise the version", packageVersion("0.2.0-rc.1"));
+  assert.equal(await next(higher), "0.2.0-next.1");
+  await tagOnlyRelease(fixture, higher, "0.2.0");
+  assert.equal(await next(higher), "0.2.1-next.1");
+  // A build of an older commit would sort after the release without its changes.
+  await assert.rejects(next(placeholder), (error) => {
+    assert.equal(error.message, `Commit ${placeholder} does not have the changes of 0.2.0, which was released from ${higher}; ` +
+      "build the channel from that commit of master or a later one.");
+    return true;
+  });
+  // A release that updates the branch still takes the version from it.
+  await assert.rejects(channelVersions(fixture, { branchUpdates: "push" })(higher),
+    /^Error: Version 0\.2\.0-next\.1 is not higher than 0\.2\.0, which is released on this branch\.$/u);
+  await tagOnlyRelease(fixture, orphan, "0.2.1");
+  await assert.rejects(next(higher),
+    /^Error: v0\.2\.1 is already released from another branch; set a higher version in package\.json before building on the next channel\.$/u);
+});
+
+for (const version of ["0.0.0", "2.0.0"]) {
+  test(`a late channel run on a commit before the last tag-only release is refused with version ${version} on the branch`, async (t) => {
+    const fixture = await tagOnlyFixture(t);
+    const config = { changelog: null, channels: { next: new Channel({ destinations: ["npm"] }) } };
+    const files = await Promise.all(["package.json", "package-lock.json"].map(async (name) =>
+      [name, (await readFile(join(fixture.cwd, name), "utf8")).replaceAll('"0.1.0"', JSON.stringify(version))]));
+    const built = await change(fixture, "Build this commit in time", Object.fromEntries(files));
+    const first = await release(fixture, "next", config);
+    assert.equal(first.version, `${version}-next.1`);
+    const late = await change(fixture, "Build this commit late");
+    const source = await change(fixture, "Release this commit");
+    await release(fixture, "1.4.0", config);
+    const [tags, published] = [await remoteTags(fixture), fixture.published.length];
+    await fixture.git("switch", "--quiet", "--detach", late);
+    const refused = new RegExp(`^Error: Commit ${late} does not have the changes of 1\\.4\\.0, which was released from ${source};`, "u");
+    await assert.rejects(release(fixture, "next", config), refused);
+    await assert.rejects(preflight(new ReleaseWorkflow({ ...fixture.config, host: null, ...config }), { ...fixture, version: "next" }), refused);
+    assert.deepEqual(await remoteTags(fixture), tags);
+    assert.equal(fixture.published.length, published);
+    // An existing build of an older commit finishes, and the source of the release can still be built.
+    await fixture.git("switch", "--quiet", "--detach", built);
+    assert.equal((await release(fixture, "next", config)).version, first.version);
+    await fixture.git("switch", "--quiet", "--detach", source);
+    assert.equal((await release(fixture, "next", config)).version, version === "2.0.0" ? "2.0.0-next.2" : "1.4.1-next.1");
+  });
+}
+
+test("a channel build with tag-only releases is released, and a rerun after a newer stable release finishes it", async (t) => {
+  const fixture = await tagOnlyFixture(t);
+  const config = { changelog: null, channels: { next: new Channel({ destinations: ["npm"] }) } };
+  await release(fixture, "1.2.0", config);
+  const source = await change(fixture, "Fix a bug");
+  const built = await release(fixture, "next", config);
+  assert.equal(built.version, "1.2.1-next.1");
+  // A build belongs to no branch, so its commit has no trailer.
+  assert.equal((await fixture.git("show", "-s", "--format=%B", "v1.2.1-next.1^{commit}")).trim(), "Prepare release 1.2.1-next.1");
+  await fixture.git("switch", "--quiet", "master");
+  await release(fixture, "1.3.0", config);
+  const published = fixture.published.length;
+  // Another checkout has only the tags of a plain fetch.
+  for (const tag of ["v1.2.1-next.1", "v1.3.0"]) await fixture.git("tag", "-d", tag);
+  await fixture.git("switch", "--quiet", "--detach", source);
+  const report = await preflight(new ReleaseWorkflow({ ...fixture.config, host: null, ...config }),
+    { cwd: fixture.cwd, run: fixture.run, env: fixture.env, version: "next", log() {} });
+  assert.ok(report.checks.includes("Skipped push access: reusing the pushed tag v1.2.1-next.1 built from this source"));
+  const again = await release(fixture, "next", config);
+  assert.equal(again.version, "1.2.1-next.1");
+  assert.equal(again.releaseCommit, built.releaseCommit);
+  assert.equal(fixture.published.length, published);
+  // The setting may change between the two runs.
+  await fixture.git("switch", "--quiet", "--detach", source);
+  assert.equal((await release(fixture, "next", { ...config, branchUpdates: "push" })).version, "1.2.1-next.1");
+  await change(fixture, "Fix another bug");
+  assert.equal((await release(fixture, "next", config)).version, "1.3.1-next.1");
+});
+
+test("a manual prerelease of the same commit is not its channel build, whether it updated the branch or not", async (t) => {
+  for (const branchUpdates of ["push", "none"]) {
+    const fixture = await releaseFixture(t);
+    const source = await fixture.commit();
+    const commit = (await fixture.git("commit-tree", "HEAD^{tree}", "-p", source, "-m", releaseCommitMessage("0.3.0-next.1", branchUpdates))).trim();
+    await fixture.git("push", "--quiet", "origin", `${commit}:refs/tags/v0.3.0-next.1`);
+    if (branchUpdates === "push") await fixture.git("push", "--quiet", "origin", `${commit}:refs/heads/master`);
+    assert.equal(await channelVersions(fixture, { branchUpdates })(source), "0.1.0-next.1");
+  }
+});
+
+test("channel builds with tag-only releases follow the releases of their own patch branch", async (t) => {
+  const fixture = await releaseFixture(t);
+  const old = await fixture.commit();
+  await tagOnlyRelease(fixture, old, "1.0.0");
+  await fixture.git("push", "--quiet", "origin", "HEAD:refs/heads/1.x");
+  const source = await change(fixture, "Break the API");
+  await tagOnlyRelease(fixture, source, "2.0.0");
+  const branches = ["master", "1.x"];
+  assert.equal(await channelVersions(fixture, { branches, sourceBranch: "master" })(source), "2.0.1-next.1");
+  assert.equal(await channelVersions(fixture, { branches, sourceBranch: "1.x" })(old), "1.0.1-next.1");
+});
+
+test("a rerun names the tag of its own build that is moved here, and ignores the moved tag of another version", async (t) => {
+  const fixture = await tagOnlyFixture(t);
+  const next = channelVersions(fixture);
+  const source = await fixture.commit();
+  const other = await change(fixture, "Fix a bug");
+  const build = (await fixture.git("commit-tree", "HEAD^{tree}", "-p", source, "-m", "Prepare release 0.1.0-next.1")).trim();
+  await fixture.git("push", "--quiet", "origin", `${build}:refs/tags/v0.1.0-next.1`);
+  await fixture.git("tag", "v0.1.0-next.1", other);
+  await assert.rejects(next(source), /^Error: Release tag v0\.1\.0-next\.1 points at another commit on the remote\.$/u);
+  await tagOnlyRelease(fixture, source, "0.1.0");
+  assert.equal(await next(other), "0.1.1-next.1");
+});
+
+test("a channel build with tag-only releases needs the full history", async (t) => {
+  const fixture = await tagOnlyFixture(t);
+  const git = (...args) => args[1] === "--is-shallow-repository" ? "true\n" : fixture.git(...args);
+  const repository = new Git((_, args) => git(...args), { defaultBranch: "master", channel: "next", branchUpdates: "none" });
+  await repository.initialize();
+  await assert.rejects(repository.channelVersion("0.1.0", "next"), /requires full history, not a shallow checkout; with actions\/checkout, set fetch-depth: 0\.$/u);
 });

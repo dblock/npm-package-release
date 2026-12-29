@@ -1,4 +1,4 @@
-import { compare, valid } from "semver";
+import { compare, inc, valid } from "semver";
 import type { BranchUpdates, Configuration } from "./contracts.js";
 
 export type GitCommand = (...args: string[]) => Promise<string>;
@@ -72,6 +72,17 @@ export async function placements(git: GitCommand, commits: readonly string[]): P
   return placed;
 }
 
+/** Fetches the commits of remote tags that this checkout lacks. Creates no tag. */
+export async function fetchTags(git: GitCommand, remote: string, tags: ReadonlyMap<string, string>): Promise<void> {
+  const commits = [...new Set(tags.values())];
+  const present = new Set<string>();
+  for (let index = 0; index < commits.length; index += BATCH) {
+    const found = await git("rev-list", "--no-walk", "--ignore-missing", ...commits.slice(index, index + BATCH), "--");
+    for (const line of found.split(/\r?\n/u)) present.add(line.trim());
+  }
+  await fetchRefs(git, remote, [...tags].filter(([, commit]) => !present.has(commit)).map(([tag]) => `refs/tags/${tag}`));
+}
+
 /** Fetches the commits of remote refs without creating any ref. */
 export async function fetchRefs(git: GitCommand, remote: string, refs: readonly string[]): Promise<void> {
   for (let index = 0; index < refs.length; index += BATCH) await git("fetch", "--no-tags", remote, ...refs.slice(index, index + BATCH));
@@ -93,35 +104,35 @@ const STABLE = /^v\d+\.\d+\.\d+$/u;
  */
 export async function stableReleases(git: GitCommand, { remote, below }: { readonly remote?: string; readonly below?: string } = {}):
   Promise<readonly BranchRelease[]> {
-  const tags = new Map<string, string>();
   const stable = (tag: string) => STABLE.test(tag) && valid(tag.slice(1)) === tag.slice(1) &&
     (below === undefined || compare(tag.slice(1), below) < 0);
+  const local = await localTags(git, stable);
+  if (remote === undefined) return taggedReleases(git, local);
+  return taggedReleases(git, new Map([...local, ...await pushedTags(git, remote, (tag) => stable(tag) && !local.has(tag))]));
+}
+
+/** The selected release tags of this checkout with their commits. A tag that is not on a commit is left out. */
+async function localTags(git: GitCommand, select: (tag: string) => boolean): Promise<ReadonlyMap<string, string>> {
+  const tags = new Map<string, string>();
   for (const line of (await git("for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(*objecttype) %(*objectname)", "refs/tags/v*")).split(/\r?\n/u)) {
     const [ref = "", type, object, peeledType, peeled] = line.trim().split(" ");
     const tag = ref.slice("refs/tags/".length);
     const commit = type === "commit" ? object : peeledType === "commit" ? peeled : undefined;
-    if (commit && stable(tag)) tags.set(tag, commit);
+    if (commit && select(tag)) tags.set(tag, commit);
   }
-  if (remote !== undefined) {
-    for (const [tag, commit] of await pushedTags(git, remote, (tag) => stable(tag) && !tags.has(tag))) tags.set(tag, commit);
-  }
-  return taggedReleases(git, tags);
+  return tags;
 }
 
 /** The selected release tags of the remote with their commits, which are fetched when missing. Creates no tag. */
 async function pushedTags(git: GitCommand, remote: string, select: (tag: string) => boolean): Promise<ReadonlyMap<string, string>> {
   const tags = new Map<string, string>();
-  const missing: string[] = [];
   for (const line of (await git("ls-remote", "--tags", remote, "refs/tags/v*")).split(/\r?\n/u).filter(Boolean)) {
     const [object = "", ref = ""] = line.split(/\s+/u);
     // The peeled line of an annotated tag, which names its commit, comes last.
     const tag = ref.slice("refs/tags/".length).replace(/\^\{\}$/u, "");
     if (select(tag)) tags.set(tag, object);
   }
-  for (const [tag, commit] of tags) {
-    try { await git("cat-file", "-e", `${commit}^{commit}`); } catch { missing.push(`refs/tags/${tag}`); }
-  }
-  await fetchRefs(git, remote, missing);
+  await fetchTags(git, remote, tags);
   return tags;
 }
 
@@ -158,6 +169,32 @@ export async function releasedFrom(git: GitCommand, commit: string, remote: stri
 export async function higherRelease(git: GitCommand, version: string, { remote, branch }: { readonly remote: string; readonly branch: string }): Promise<boolean> {
   const highest = await previousRelease(git, await branchHead(git, { remote, branch }), { remote });
   return highest !== undefined && compare(highest.version, version) > 0;
+}
+
+/**
+ * The stable version that builds of a channel precede when no release updates the branch: the version on the branch while it
+ * is higher than the highest stable release of the branch, and otherwise the next patch after that release. Fails when the
+ * commit to build does not have the source of that release, because the build would sort after it without its changes.
+ */
+export async function baseAfterReleases(git: GitCommand, version: string, commit: string, { remote, branch }: RemoteBranch): Promise<string> {
+  if ((await git("rev-parse", "--is-shallow-repository")).trim() === "true") {
+    throw new Error('Choosing the version of a channel build with branchUpdates: "none" requires full history, not a shallow checkout; with actions/checkout, set fetch-depth: 0.');
+  }
+  const released = await previousRelease(git, await branchHead(git, { remote, branch }), { remote });
+  if (released && !await ancestor(git, released.placement.source, commit)) {
+    throw new Error(`Commit ${commit} does not have the changes of ${released.version}, which was released from ${released.placement.source}; ` +
+      `build the channel from that commit of ${branch} or a later one.`);
+  }
+  return released === undefined || compare(version, released.version) > 0 ? version : inc(released.version, "patch")!;
+}
+
+/** The builds that `select` accepts, highest version first, from the tags of this checkout and the remote. */
+export async function channelTags(git: GitCommand, remote: string, select: (tag: string) => boolean):
+  Promise<readonly (BranchRelease & { readonly moved: boolean })[]> {
+  const local = await localTags(git, select);
+  const pushed = await pushedTags(git, remote, select);
+  return (await taggedReleases(git, new Map([...local, ...pushed]))).map((release) =>
+    ({ ...release, moved: pushed.has(release.tag) && (local.get(release.tag) ?? release.commit) !== release.commit }));
 }
 
 /** A branch of the remote. */

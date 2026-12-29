@@ -227,8 +227,9 @@ export interface ReleaseRepository {
   bundle(path: string, version: string): Promise<void>;
   push(commit: string, version?: string, tagCommit?: string): Promise<void>;
   /**
-   * The version of a channel release of the initial commit: an existing `BASE-CHANNEL.N` tag built from it, so reruns
-   * reuse it, or one more than the highest such build number. Required for pre-release channels.
+   * The version of a channel release of the initial commit: an existing tag of the channel built from it, so reruns reuse
+   * it, or one more than the highest build number of `BASE-CHANNEL.N`. `BASE` is the version on the branch. With
+   * `branchUpdates: "none"`, it is the next patch after the highest stable release of the branch, unless `base` is higher, and a commit without the changes of that release fails. Required for pre-release channels.
    */
   channelVersion?(base: string, channel: string): Promise<string>;
   /**

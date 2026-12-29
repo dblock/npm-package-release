@@ -856,6 +856,7 @@ Date the changelog section in an ordinary pull request, such as `## [1.2.0] - 20
 - **Version:** a release needs an exact version, whatever `package.json` says. It never takes one from `package.json` or the changelog. A [semantic release](semantic.md) and a [channel build](#pre-release-channels) choose their own.
 - **Commit:** the version, references and other prepared files are committed on top of the source commit, and only the tag points to that commit. If nothing changes, the tag points to the source commit. The commit message ends with `Branch-Updates: none`.
 - **Changelog:** the release stops before it edits anything when the changelog has no dated section for the version, because the branch would keep the entries as unreleased. This does not apply to [GitHub Release Notes](changelogs.md#github-release-notes), to `changelog: null`, or to a semantic release. A custom `Changelog` that reads a file must implement `checkDated`.
+- **Channel builds:** a [channel build](#pre-release-channels) uses the version in `package.json` while it is higher than the highest stable release of the branch, and otherwise the next patch after that release. So `package.json` can keep a placeholder, such as `0.0.0`, but it needs a version. Before the first stable release, builds use the version in `package.json`. The build stops when another branch has already released the version, or when its commit is older than the one that the highest release was made from. A rerun of an existing build still finishes. It needs the full history, so check out with `fetch-depth: 0`.
 - **Next version:** the branch keeps its version until a pull request changes it. `development` is `null`, and a `development` policy or `next` hook is refused.
 - **Branch:** it may move before or during the release. The checkout may be the branch or a commit in its history. The version must be higher than the releases made from the branch up to its tip.
 - **Several versions:** one commit can be released as `1.2.0-rc.1` and then as `1.2.0`. Only the same version is a rerun.
@@ -971,7 +972,7 @@ Names and versions:
 
 - Channel names are lowercase letters, digits and hyphens, starting with a letter. `latest`, the bump keywords `major`, `minor`, `patch`, `premajor`, `preminor`, `prepatch` and `prerelease`, `release-*` tags and names npm reads as a version range are rejected.
 - A version that starts with a letter, other than `v` and a digit, must name a declared channel, or the release fails and lists them. An empty version or one such as `1.2.0` releases as usual.
-- The build number is one more than the highest `vBASE-CHANNEL.N` tag on the remote or in the checkout. `BASE` is the `MAJOR.MINOR.PATCH` of the checked-in version, so `0.2.0-rc.2` builds `0.2.0-next.N`. A channel named like a manual prerelease, such as `rc`, shares its tags, so pick a name you don't use for those.
+- The build number is one more than the highest `vBASE-CHANNEL.N` tag on the remote or in the checkout. `BASE` is the `MAJOR.MINOR.PATCH` of the checked-in version, so `0.2.0-rc.2` builds `0.2.0-next.N`. With [`branchUpdates: "none"`](#tag-only-releases), it can come from the last stable release instead. A channel named like a manual prerelease, such as `rc`, shares its tags, so pick a name you don't use for those.
 
 What a build changes:
 
@@ -985,8 +986,8 @@ Where and how builds run:
 
 - Builds come from the default branch or, with [`branches`](#patch-branches), only from the branches it lists, so include the default branch to keep building from it. A detached commit that the remote branch contains also works, such as the one CI tested. Outside Actions, a detached commit builds only as the default branch, so the list must include it. Other branches are rejected.
 - With `keep`, builds of every branch count together by version, so builds of an older line are deleted first. The highest build of each base version always stays, because it numbers the next one. Prereleases tagged on any release branch are manual and stay.
-- A build of an older commit fails once a stable release on its branch is not lower than the build.
-- A rerun for the same commit finds the tag built from it and reuses it. Matching hosted assets are reused, and differing ones fail.
+- A new build of an older commit fails once a stable release on its branch is not lower than the build. With `branchUpdates: "none"`, it fails when the commit does not have the changes of that release.
+- A rerun for the same commit finds the tag built from it and finishes that build. It keeps the version, even after a newer stable release. Matching hosted assets are reused, and differing ones fail.
 - The tag is pushed before npm publication and claims the number. If another run pushes it first, the release fails before publishing. Run it again for the next number.
 - `SemanticReleaseWorkflow` rejects `channels` and channel versions.
 
@@ -1031,7 +1032,7 @@ Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
 
 - With a nonempty `version`, the reusable workflow also runs for a push, or a successful `workflow_run` for a push, on the default branch or a branch in the `branches` input, of the repository itself. It skips failed runs, pull requests, other branches and forks. It checks out the tested or pushed commit. Only channel versions release this way.
 - Builds after CI queue in their own concurrency group, `npm-package-release-OWNER/REPO-CHANNEL`, like the caller's group above. GitHub keeps only the newest pending run, so a burst of pushes builds the newest commit, and a push to another branch can replace a pending build. A manually dispatched channel build shares the release group, so it can race a build after CI. The later tag push fails before publishing; run it again.
-- Rerunning an old CI run makes a new build of that older commit, unless a stable release has since passed its version, and with `npm` in `destinations` moves the dist-tag to it until the next build.
+- Rerunning an old CI run finishes the build of that older commit, or makes a new one if it has none. With `npm` in `destinations`, a new build moves the dist-tag to it until the next build.
 - For [patch branches](#patch-branches), pass them space-separated on one line in the `branches` input, such as `branches: 1-stable`, list them in the configuration's `branches` too, and add them to the `workflow_run` `branches` filter. Also list the default branch in the configuration if it should still make builds. Otherwise remove it from the filter and from any `push` trigger, since its runs would fail. The input is read before any code from the checkout runs, and the configuration is checked again afterwards. A patch branch needs the same files and `branches` settings.
 - Required reviewers on the `release` environment would have to approve every build. The environment's branch restriction must allow the default branch, and patch branches that push builds directly.
 - Add `attestations: write` with `attestations`.
