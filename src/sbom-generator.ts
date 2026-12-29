@@ -6,8 +6,10 @@ import process from "node:process";
 import { lt, major, valid } from "semver";
 import { GENERATED_SBOM, readSbom } from "./sbom.js";
 import type { ReleaseSbom } from "./sbom.js";
-import { withImages } from "./sbom-images.js";
+import { withComponents, withImages } from "./sbom-images.js";
 import type { Document, SbomImage } from "./sbom-images.js";
+import { readIncluded } from "./sbom-include.js";
+import type { IncludedSbom } from "./sbom-include.js";
 import type { Command, Environment, PackageProject } from "./contracts.js";
 
 /** The first npm that has `npm sbom` with the options below in every later version. */
@@ -234,7 +236,7 @@ function serialNumber(document: Document): string {
 const unique = <T>(values: readonly T[], key: (value: T) => string) => values.filter((value, index) => values.findIndex((other) => key(other) === key(value)) === index);
 
 /** Describe the release instead of the repository, and replace what npm writes differently each time. */
-function releaseDocument(document: Document, { released, required, unpublished }: Plan, images: readonly SbomImage[], epoch: string): Document {
+function releaseDocument(document: Document, { released, required, unpublished }: Plan, images: readonly SbomImage[], files: readonly IncludedSbom[], epoch: string): Document {
   const root = document.metadata.component;
   // npm 10 names a package after its directory. The lockfile also counts dependencies of packages that are not released as required.
   const listed = unique([root, ...document.components], (component) => component["bom-ref"]).map((component) => ({
@@ -257,7 +259,10 @@ function releaseDocument(document: Document, { released, required, unpublished }
     dependencies: unique(document.dependencies, ({ ref }) => ref).filter(({ ref }) => ref === main["bom-ref"] || ref !== root["bom-ref"])
       .map((dependency) => ({ ...dependency, dependsOn: [...new Set(dependency.dependsOn)] })),
   };
-  const complete = withImages(described, images, released[0]!.version);
+  let complete = withImages(described, images, released[0]!.version);
+  for (const file of files) complete = withComponents(complete, file);
+  // Files can have fields of the latest version that npr reads, which is later than that of npm.
+  if (files.length) complete = { ...complete, $schema: "http://cyclonedx.org/schema/bom-1.6.schema.json", specVersion: "1.6" };
   return { ...complete, serialNumber: serialNumber(complete) };
 }
 
@@ -270,9 +275,13 @@ export async function generateSbom(packages: SbomPackages & {
   readonly env: Environment;
   readonly epoch: string;
   readonly images?: readonly SbomImage[];
+  /** Globs of CycloneDX files of the project to add, and the artifacts directory, which is not searched. */
+  readonly include?: readonly string[];
+  readonly artifacts?: string;
 }): Promise<{ readonly bytes: Uint8Array; readonly sbom: ReleaseSbom }> {
   const planned = await plan(packages);
   const { packages: entries } = planned;
+  const files = packages.include ? await readIncluded(packages.cwd, packages.include, packages.artifacts) : [];
   const temporary = await mkdtemp(join(tmpdir(), "npr-sbom-"));
   try {
     const cwd = join(temporary, "release");
@@ -293,7 +302,7 @@ export async function generateSbom(packages: SbomPackages & {
     ], { cwd, output, env: {
       ...Object.fromEntries(options), npm_config_userconfig: join(temporary, "user.npmrc"), npm_config_globalconfig: join(temporary, "global.npmrc"),
     } });
-    const document = releaseDocument(JSON.parse(await readFile(output, "utf8")) as Document, planned, packages.images ?? [], packages.epoch);
+    const document = releaseDocument(JSON.parse(await readFile(output, "utf8")) as Document, planned, packages.images ?? [], files, packages.epoch);
     await writeFile(join(temporary, GENERATED_SBOM), JSON.stringify(document, null, 2) + "\n");
     return await readSbom(temporary, GENERATED_SBOM);
   } finally {

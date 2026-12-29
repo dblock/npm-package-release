@@ -17,6 +17,7 @@ import { lifecycleOptions } from "./lifecycle.js";
 import { preflight } from "./preflight.js";
 import type { PreflightOptions, PreflightReport } from "./preflight.js";
 import { snapshot } from "./services.js";
+import { sbomOptions } from "./sbom.js";
 import { GitHistory, SemanticRelease, SemanticDecision, prereleaseVersion, semanticPlan } from "./semantic.js";
 import {
   InitializeRelease, PrepareRelease,
@@ -188,7 +189,7 @@ export class SemanticReleaseWorkflow implements Step<ReleaseOptions, ReleaseStat
     }
     if (config.workspaces !== undefined) throw new Error("SemanticReleaseWorkflow does not support workspaces.");
     config = Object.freeze({
-      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
+      ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config, null), ...sbomOptions(config), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...containerOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

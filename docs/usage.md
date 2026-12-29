@@ -284,7 +284,7 @@ Replace `example` with your package's public API and check its real behavior. `v
 | `project`, `publisher`, `store` | npm project, npm publisher, directory store | [Service instances](workflows.md#replace-services). `publisher: null` releases [without a registry](#releases-without-a-registry). |
 | `projects` | `[project]` | Projects released together, in build order; see [Several Projects](#several-projects). Use `project` or `projects`, not both. |
 | `assets` | None | A `ReleaseAssets` instance attaching project-built files to the GitHub Release; see [Release Assets](#release-assets). |
-| `sbom` | None | The software bill of materials attached to the GitHub Release: `{ generate: "cyclonedx" }` to generate one, or the path of one that your project builds; see [SBOM](#sbom). |
+| `sbom` | None | The software bill of materials attached to the GitHub Release: `{ generate: "cyclonedx" }` to generate one, also with [your own files](#include-your-own-files) in `include`, or the path of one that your project builds; see [SBOM](#sbom). |
 | `containers` | None | A list of `ContainerTarget` instances that publish the images among the release assets; see [Container Images](#container-images). |
 | `download` | None | A list of `ArtifactDownload`, `ReleaseAssetDownload`, and `UrlDownload` instances for files built elsewhere; see [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `generatedFiles` | None | Globs of npm package files that the build writes instead of Git, such as `["dist/**"]`; see [Package Contents](#package-contents). |
@@ -601,9 +601,9 @@ The versions come from the lockfile. Someone who installs the package can get ot
 
 The lockfile must have every required peer dependency, also of indirect dependencies. One made with `legacy-peer-deps` can lack some. Add those to `devDependencies`. A dependency in a directory needs a version in its `package.json`. It cannot have dependencies of its own if it is outside the directory of the lockfile.
 
-The same commit, lockfile and npm version give the same bytes. With container images, the image files must be the same too, because the SBOM has their digests. Commit `package-lock.json`, because without it a rerun can find newer dependencies. Another npm version can also write other bytes. A rerun that generates other bytes than the attached ones stops, so retry it with the retained artifacts or with the same npm version.
+The same commit, lockfile and npm version give the same bytes. With container images, the image files must be the same too, because the SBOM has their digests. Commit `package-lock.json`, because without it a rerun can find newer dependencies. Another npm version can also write other bytes. A rerun that generates other bytes than the attached ones stops, so retry it with the retained artifacts, or with the same npm version and the same [included files](#include-your-own-files).
 
-For [zip archives](#zip-archives), a GitHub Action or [release assets](#release-assets), the SBOM lists the package of your project and its dependencies. It does not list code that you bundle and declare only in `devDependencies`, or anything else that your files hold. If they hold more, publish an SBOM that your project builds.
+For [zip archives](#zip-archives), a GitHub Action or [release assets](#release-assets), the SBOM lists the package of your project and its dependencies. It does not list code that you bundle and declare only in `devDependencies`, or anything else that your files hold. If they hold more, [include files of your own](#include-your-own-files).
 
 #### Images in a Generated SBOM
 
@@ -615,9 +615,50 @@ For [container images](#container-images), the SBOM also lists each image and th
 | `FROM scratch` | The image in each repository. |
 | Fedora, Red Hat and other systems without apk or dpkg, and Windows | The release stops, because npr cannot read their packages. Publish an SBOM that your project builds. |
 
-npr does not find programs, libraries or npm packages that a `Dockerfile` copies or downloads into the image. An image with neither an `os-release` file nor a package database, such as `busybox`, counts as `FROM scratch`. An `os-release` file or package database larger than 64 MiB stops the release, and so do more than 256 MiB of them in one image. If your images hold such files, publish an SBOM that your project builds.
+npr does not find programs, libraries or npm packages that a `Dockerfile` copies or downloads into the image. An image with neither an `os-release` file nor a package database, such as `busybox`, counts as `FROM scratch`. An `os-release` file or package database larger than 64 MiB stops the release, and so do more than 256 MiB of them in one image. If your images hold such files, [include a list of them](#include-your-own-files).
 
 A prerelease or channel build attaches the image files to the GitHub Release but pushes no image. Its SBOM lists them in the same way, so the package URL of such an image names one that the registry does not have.
+
+#### Include Your Own Files
+
+npr does not find everything that a release can hold, such as the npm packages of a web application in an image, or a C library that is linked into a program. List them in CycloneDX files, and npr adds them to the SBOM that it generates:
+
+```js
+import { ReleaseWorkflow } from "npm-package-release";
+
+export default new ReleaseWorkflow({
+  sbom: { generate: "cyclonedx", include: ["build/*.cdx.json", "linked.cdx.json"] },
+});
+```
+
+A tool can write such a file, for example npm, here for the application in `portal/`:
+
+```sh
+mkdir -p build/portal && cp portal/package.json portal/package-lock.json build/portal && cd build/portal
+npm pkg delete devDependencies && npm install --package-lock-only --ignore-scripts
+npm sbom --sbom-format cyclonedx --package-lock-only > ../portal.cdx.json
+```
+
+The copy has no development dependencies. Do not use `--omit dev` instead: npm then also leaves out every package that a development dependency needs too, without an error.
+
+You can also write one yourself and commit it:
+
+```json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [{ "type": "library", "name": "musl", "version": "1.2.5" }]
+}
+```
+
+- **Files:** `include` has paths or globs relative to the repository root, with `/` separators. Each must match at least one file. A symbolic link that matches is an error, and so are two files with the same name in different directories, or a `#` in the name of a file. The globs can have `*`, `?`, `**`, `[abc]`, `[a-z]`, `[!a]` and `{a,b}`. They search `node_modules` only if they name it.
+- **Time:** npr reads the files when it generates the SBOM. With [`assets`](#release-assets), that is after `packageCommand`, and without them, after packing. Write the files to an ignored path, from the same commands as [an SBOM of your own](#publish-your-own-sbom). A missing or invalid file stops the release before anything is published, also in a dry run.
+- **Format:** each file is CycloneDX JSON of a version from 1.4 to 1.6, of at most 16 MiB. Many tools write another version unless you ask for 1.6, for example with `syft scan dir:. -o cyclonedx-json@1.6` or `cdxgen --spec-version 1.6`. The generated SBOM then has version 1.6 too.
+- **Added:** npr takes the components and their dependencies, with the component that the file describes. Each `bom-ref` gets the name of its file in front, such as `portal.cdx.json#ms@2.1.3`, so files cannot conflict. A component that npr also finds itself is then listed twice.
+- **Left out:** the annotations and the other metadata, such as the serial number, time and tools, so a tool that changes them with each run still gives the same SBOM. npr also leaves out the `evidence` and `signature` of a component, and user names and passwords in URLs. The user `git` of an SSH URL stays. Everything else is published, so check the file for tokens in URL queries and for paths of your machine.
+- **Passwords:** percent-encode special characters in the password of a URL, because npr stops at some malformed URLs, such as `https://user:pa/ss@host`, and does not recognize every other one.
+- **Private packages:** a package that npm marks as private keeps its name and version but not its package URL, because the registry can have another package with that name. With `--package-lock-only`, npm does not mark a private package that you install from a tarball. A file that lists one package with the same `bom-ref`, name and version both as private and as public is an error. Rename the private one.
+- **Refused:** a file with anything else, such as `services`, `vulnerabilities`, `compositions` or cryptographic assets, is an error, because npr would have to leave it out.
 
 ### Publish Your Own SBOM
 

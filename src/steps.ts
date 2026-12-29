@@ -792,7 +792,8 @@ export class DownloadFiles implements Step<CommittedRelease, CommittedRelease> {
 function generatedSbom({ cwd, run, env, config, services }: ReleaseRuntime, { version, timezone, registry }: ReleaseState, images: readonly SbomImage[] = []) {
   return generateSbom({
     cwd, run: scopedCommand(cwd, run, timezone, "release", env), project: services.project, workspaces: config.workspaces, env, epoch: env.SOURCE_DATE_EPOCH!,
-    version, published: registry !== false, images,
+    version, published: registry !== false, images, artifacts: services.store.directory,
+    ...(typeof config.sbom === "object" && config.sbom.include ? { include: config.sbom.include } : {}),
   });
 }
 
@@ -994,7 +995,8 @@ export class CreateHostedRelease implements Step<PushedRelease, HostedRelease> {
       } catch (error) {
         if (name !== state.sbom?.name || !/checksum differs/u.test((error as Error).message)) throw error;
         throw new Error(`The GitHub Release already has another ${name}, which is not replaced. ` +
-          (typeof runtime.config.sbom === "object" ? "Retry with the retained artifacts, or with the npm version that generated it."
+          (typeof runtime.config.sbom === "object" ?
+            `Retry with the retained artifacts, or with the npm version${runtime.config.sbom.include ? " and included files" : ""} that generated it.`
             : "Build the SBOM with a fixed serial number or document namespace, and the time in SOURCE_DATE_EPOCH."), { cause: error });
       }
     }

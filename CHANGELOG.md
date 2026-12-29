@@ -20,6 +20,7 @@
 - [#137](https://github.com/dblock/npm-package-release/pull/137): Give `NPR_RELEASE_VERSION` to validation, artifact checks, builds and hooks too, except for the next development version - [@dblock](https://github.com/dblock).
 - [#138](https://github.com/dblock/npm-package-release/pull/138): Generate the SBOM of a release with container images, release assets, archives, or no registry with `sbom: { generate: "cyclonedx" }`. It lists the operating system packages of images that use apk or dpkg - [@dblock](https://github.com/dblock).
 - [#138](https://github.com/dblock/npm-package-release/pull/138): A generated SBOM has no package URL for a package that is never published, because the registry can have another package with that name - [@dblock](https://github.com/dblock).
+- [#139](https://github.com/dblock/npm-package-release/pull/139): Add your own CycloneDX files to a generated SBOM with `include`, for what npr does not find itself, such as npm packages that a `Dockerfile` copies into an image - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)

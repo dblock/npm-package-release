@@ -148,7 +148,8 @@ export interface Configuration extends Partial<ReleaseServices> {
   /**
    * The software bill of materials (SBOM) that is attached to the GitHub Release: the repository-relative path of one that
    * the project builds, such as `build/release.spdx.json` in SPDX 2 JSON, or CycloneDX JSON with a serial number, or
-   * `{ generate: "cyclonedx" }` to generate one with `npm sbom`, which also lists the images in `containers`.
+   * `{ generate: "cyclonedx" }` to generate one with `npm sbom`, which also lists the images in `containers`
+   * and what your CycloneDX files in `include` list.
    */
   readonly sbom?: string | GeneratedSbom;
   /** Container repositories that receive the images among the release assets; needs `assets` and a release host. */

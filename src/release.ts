@@ -16,6 +16,7 @@ import { attestationKinds, verifyAttestations } from "./attestation.js";
 import { channelOptions } from "./channel.js";
 import { branchUpdateOptions } from "./branch-updates.js";
 import { containerOptions, OciContainerPublisher } from "./container.js";
+import { sbomOptions } from "./sbom.js";
 import type { ExecutionContext, ExecutionProvider } from "./execution.js";
 import type { Step } from "./workflow.js";
 import type { Configuration, ReleaseOptions, ReleaseState, VerifyOptions } from "./contracts.js";
@@ -57,7 +58,7 @@ export class ReleaseWorkflow implements Step<ReleaseOptions, ReleaseState> {
     validateDestinations(config);
     config = Object.freeze({
       ...config, ...referenceOptions(config), ...floatingTagOptions(config), ...developmentOptions(config),
-      ...branchOptions(config), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...workspaceOptions(config),
+      ...branchOptions(config), ...sbomOptions(config), ...branchUpdateOptions(config), ...tagUpdateOptions(config), ...prereleaseOptions(config), ...containerOptions(config), ...channelOptions(config), ...downloadOptions(config), ...generatedOptions(config), ...callbackOptions(config), ...gitUserOptions(config), ...workspaceOptions(config),
     });
     this.config = config;
     this.preparation = prepareRelease(Workflow.start<ReleaseOptions>(new ReleaseObserver(), config.provider)

@@ -87,6 +87,9 @@ new ReleaseWorkflow({ development: new Development() });
 new ReleaseWorkflow({ development: null });
 const generated: GeneratedSbom = { generate: "cyclonedx" };
 new ReleaseWorkflow({ sbom: generated });
+new ReleaseWorkflow({ sbom: { generate: "cyclonedx", include: ["build/*.cdx.json"] } });
+// @ts-expect-error The included files are a list.
+new ReleaseWorkflow({ sbom: { generate: "cyclonedx", include: "build/portal.cdx.json" } });
 new SemanticReleaseWorkflow({ sbom: { generate: "cyclonedx" } });
 new ReleaseWorkflow({ sbom: "build/release.spdx.json" });
 // @ts-expect-error Only a known format can be generated.
