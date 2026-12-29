@@ -41,7 +41,7 @@ Captured inputs and semantic analysis pass between steps only within one invocat
 | Release tag | The local/remote tag points at the intended commit (the build commit for `GitHubAction`). | Create it; a different target fails. |
 | Floating tags | Each `vX`/`vX.Y` tag already points at the release tag commit. | Move it forward with a lease; a tag at a later release stays, and one at a commit without a release tag in its line fails. |
 | Git push | The remote branch contains the intended commit. A [tag-only release](usage.md#tag-only-releases) or a release [through a pull request](usage.md#releases-through-pull-requests) looks only at the tag. | Push missing refs atomically and fast-forward only; divergent work fails. |
-| GitHub Release | Title, notes, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. | Add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
+| GitHub Release | Title, tag, status, and SHA-256 of each archive and [release asset](usage.md#release-assets) match. Its notes stay, also when a person edited them. | Create it with its notes, or add missing assets; conflicting metadata, duplicate assets, or unverifiable checksums fail. |
 | Container images | A [registry](usage.md#container-images) already holds the blobs, manifests, and tags of the index built from the retained assets. | Upload what is missing; a version tag with another digest fails, and `latest` and `X.Y` never move back. |
 | Next development | The immediate development commit/tree matches. | Prepare it from the release commit; unrelated or later local history fails. |
 | Release pull request | A [pull request](usage.md#releases-through-pull-requests) from `release/vX.Y.Z` exists, whether it is open, merged or closed. | Push the branch if it is missing, and open the pull request; a branch with other commits fails. |
@@ -60,7 +60,7 @@ With [`branchUpdates: "pull-request"`](usage.md#releases-through-pull-requests),
 
 ## API Operations
 
-`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease` whose runtime carries the invocation inputs. Continue a numeric workflow with `await workflow.run({ ...options, env: built.runtime.env })`; Actions does this between CLI processes. A split semantic release also needs the invocation's analysis, and a split release with [GitHub Release Notes](changelogs.md#github-release-notes) needs its saved notes, so use the Actions provider or run both in one process. Otherwise the notes are generated again and may differ from an existing GitHub Release, which hosting refuses to overwrite.
+`prepare(workflow, options)` and `workflow.prepare(options)` return a typed `BuiltRelease` whose runtime carries the invocation inputs. Continue a numeric workflow with `await workflow.run({ ...options, env: built.runtime.env })`; Actions does this between CLI processes. A split semantic release also needs the invocation's analysis, and a split release with [GitHub Release Notes](changelogs.md#github-release-notes) needs its saved notes, so use the Actions provider or run both in one process. Otherwise the notes are generated again and may differ. A GitHub Release that exists keeps its own.
 
 Public steps such as `PublishArtifact`, `PushRelease`, `CreateHostedRelease`, and `PrepareNextVersion` each reconcile their typed input independently. Custom preparation, hooks, and notifications may run again, so make their effects idempotent; see [Composable Workflows](workflows.md#compose-a-release).
 

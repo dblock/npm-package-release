@@ -155,6 +155,34 @@ test("matching Git refs can be reused and missing tags completed without rewindi
   await assert.rejects(repository.push(built.state.releaseCommit, built.release.version), /another commit/u);
 });
 
+test("a rerun keeps the notes that a person edited on a hosted release, and still adds a missing asset", async (t) => {
+  const fixture = await releaseFixture(t);
+  const [archive, zip, notes] = ["example.tgz", "example.zip", "notes.md"].map((name) => join(fixture.directory, name));
+  for (const path of [archive, zip]) await writeFile(path, path);
+  await writeFile(notes, "Generated notes\n");
+  const identity = { name: "example", version: "1.0.0" };
+  const host = new api.GitHubReleaseHost(fixture.run, "owner/repo");
+  await host.create(identity, { archive, notes });
+  const read = async () => JSON.parse((await fixture.run("gh", ["api"])).split("\n\n")[1]);
+  assert.equal((await read()).body, "Generated notes\n");
+  // GitHub has no body when a person deletes the notes.
+  for (const body of ["Edited by a person", null]) {
+    const edited = { ...await read(), body };
+    const calls = [];
+    const rerun = new api.GitHubReleaseHost(async (program, args) => {
+      if (args[0] === "api") return `HTTP/2.0 200 OK\n\n${JSON.stringify(edited)}`;
+      calls.push(args);
+      edited.assets.push({ name: basename(args[3]), digest: "sha256:" + createHash("sha256").update(await readFile(args[3])).digest("hex") });
+      return "";
+    }, "owner/repo");
+    await rerun.create(identity, { archive, notes });
+    assert.deepEqual(calls, []);
+    await rerun.create(identity, { archive: zip, notes });
+    assert.deepEqual(calls, [["release", "upload", "v1.0.0", zip, "--repo", "owner/repo"]]);
+    assert.equal(edited.body, body);
+  }
+});
+
 test("hosted releases reconcile missing assets, reject conflicts, and resolve ambiguous accepted mutations", async (t) => {
   const fixture = await releaseFixture(t);
   const archive = join(fixture.directory, "example.tgz");
@@ -233,8 +261,10 @@ test("hosted releases reconcile missing assets, reject conflicts, and resolve am
   await assert.rejects(readFile(output), { code: "ENOENT" });
   assert.equal(mutations, 1);
   metadata.assets = [asset];
-  metadata.body = "Changed by another actor";
-  await assert.rejects(host.create(identity, { archive, notes }), /metadata differs/u);
+  for (const change of [{ name: "Another title" }, { draft: true }, { prerelease: true }]) {
+    metadata = { ...expected, ...change, assets: [asset] };
+    await assert.rejects(host.create(identity, { archive, notes }), /metadata differs/u);
+  }
   metadata = { ...expected, assets: [{ name: asset.name }] };
   await assert.rejects(host.create(identity, { archive, notes }), /checksum differs or is unavailable/u);
   metadata = null;

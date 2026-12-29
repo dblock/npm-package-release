@@ -105,7 +105,7 @@ A changelog may instead generate notes through the optional `Changelog.generate`
 - On GitHub the text is saved in the invocation's private state file, so publication reuses it. Saved state without notes fails rather than regenerating, and saved notes require a generating changelog.
 - `BuildArtifact` writes the annotated tag message from a file with verbatim cleanup, after a `Release X.Y.Z.` subject and an empty line. Other releases keep lightweight tags.
 - A new invocation reads the notes from an existing local or remote tag. A tag without notes is refused when the changelog generates notes, and a tag with them when it does not. A checkout without the tag fetches the pushed tag object, and a local annotated tag must be that same object.
-- Before the tag exists, a new invocation generates notes again, and the host refuses an existing release whose notes differ.
+- Before the tag exists, a new invocation generates notes again.
 
 Tests replace `gh` with an injected runner or an isolated executable. A later generator, such as a command that writes notes, can plug in the same way.
 
