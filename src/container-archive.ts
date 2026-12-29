@@ -93,15 +93,23 @@ function paxRecords(body: Buffer): Map<string, string> {
   return records;
 }
 
-/** The regular files of a tar archive, by path. Links and other entry types are ignored. */
-export function tarFiles(archive: Buffer): Map<string, Buffer> {
-  const files = new Map<string, Buffer>();
+export interface TarEntry {
+  /** The path as the archive has it, which can start with `./` or end with `/`. */
+  readonly path: string;
+  /** `other` is a link or a special file. */
+  readonly type: "file" | "directory" | "other";
+  readonly body: Buffer;
+}
+
+/** The entries of a tar archive, in order. Like other readers, `lenient` accepts one that ends after an entry, without the empty blocks. */
+function* tarEntries(archive: Buffer, end: "strict" | "lenient" = "strict"): Generator<TarEntry> {
   let longName: string | undefined;
   let records = new Map<string, string>();
   for (let offset = 0; ;) {
+    if (end === "lenient" && offset === archive.length) return;
     const header = archive.subarray(offset, offset + 512);
     if (header.length < 512) throw new Error("The container archive is a truncated tar file.");
-    if (header.every((byte) => byte === 0)) return files;
+    if (header.every((byte) => byte === 0)) return;
     const sum = header.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte), 0);
     if (number(header.subarray(148, 156)) !== sum) throw new Error("The container archive is not a valid tar file.");
     const type = String.fromCharCode(header[156]!);
@@ -118,16 +126,30 @@ export function tarFiles(archive: Buffer): Map<string, Buffer> {
     else if (type === "L") longName = text(body);
     else if (!extension) {
       const prefix = header.toString("ascii", 257, 263) === "ustar\0" ? text(header.subarray(345, 500)) : "";
-      const name = records.get("path") ?? longName ?? posix.join(prefix, text(header.subarray(0, 100)));
-      if (type === "0" || type === "\0") {
-        const path = name.replace(/^(?:\.\/)+/u, "");
-        if (files.has(path)) throw new Error(`The container archive holds ${path} twice.`);
-        files.set(path, body);
-      }
+      const path = records.get("path") ?? longName ?? posix.join(prefix, text(header.subarray(0, 100)));
+      yield { path, type: type === "0" || type === "\0" ? "file" : type === "5" ? "directory" : "other", body };
       longName = undefined;
       records = new Map();
     }
   }
+}
+
+/** The regular files of a tar archive, by path. Links and other entry types are ignored. */
+export function tarFiles(archive: Buffer): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  for (const { path: name, type, body } of tarEntries(archive)) {
+    if (type !== "file") continue;
+    const path = name.replace(/^(?:\.\/)+/u, "");
+    if (files.has(path)) throw new Error(`The container archive holds ${path} twice.`);
+    files.set(path, body);
+  }
+  return files;
+}
+
+/** The entries of each layer of an image, from the first layer to the last. */
+export async function* layerEntries(image: ContainerArchive): AsyncGenerator<Iterable<TarEntry>> {
+  const { layers } = JSON.parse(image.manifest.toString("utf8")) as { readonly layers: readonly Descriptor[] };
+  for (const { digest } of layers) yield tarEntries(await expand(image.blobs.get(digest)!, ARCHIVE_LIMIT), "lenient");
 }
 
 type Json = Record<string, unknown>;

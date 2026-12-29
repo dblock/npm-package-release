@@ -11,9 +11,12 @@ import {
   SBOM_FORMATS, SemanticReleaseWorkflow, ZipArchive, preflight, prepare, release, verify,
 } from "../dist/index.js";
 import { command } from "../dist/command.js";
+import { readContainerArchive } from "../dist/container-archive.js";
+import { sbomImages } from "../dist/container-images.js";
 import { checkSbomGenerator, generateSbom } from "../dist/sbom-generator.js";
 import { ReleaseTestProject } from "../dist/testing.js";
 import { simulatedGitHub } from "./helpers/hosting.js";
+import { digest, savedImage, tar } from "./helpers/registry.js";
 
 const unix = { skip: process.platform === "win32" };
 const NAME = "sbom.cdx.json";
@@ -185,13 +188,15 @@ test("a generated SBOM describes the released package and what its users get", u
 test("the version in a generated SBOM is the released one, also of a prerelease or a channel", unix, async (t) => {
   for (const [version, expected, files] of [
     ["1.3.0", /^1\.3\.0$/u], ["1.2.0-beta.1", /^1\.2\.0-beta\.1$/u, widget({ version: "1.2.0-beta.1" })], ["next", /^1\.2\.0-next\.\d+$/u],
+    ["preview", /^1\.2\.0-preview\.\d+$/u],
   ]) {
     const { hosted, workflow, options } = await releaseProject(t, files);
-    const channels = { next: new Channel({ destinations: ["github", "npm"] }) };
+    const channels = { next: new Channel({ destinations: ["github", "npm"] }), preview: new Channel({ destinations: ["github"] }) };
     const state = await release(workflow({ channels }), options({ version }));
     assert.match(state.version, expected);
     const { component } = JSON.parse(hosted.assets.get(NAME)).metadata;
-    assert.deepEqual([component.version, component.purl], [state.version, `pkg:npm/%40npr-test/widget@${state.version}`]);
+    // The registry has no build that is only attached to the GitHub Release.
+    assert.deepEqual([component.version, component.purl], [state.version, version === "preview" ? undefined : `pkg:npm/%40npr-test/widget@${state.version}`]);
   }
 });
 
@@ -495,8 +500,9 @@ test("an SBOM without a released package is not published", async (t) => {
   await assert.rejects(generate({ run }), { message: "The SBOM does not describe @npr-test/widget." });
 });
 
-test("the sbom key generates only a known format, and only for packages in a registry", () => {
+test("the sbom key generates only a known format, for every kind of release with a host", () => {
   assert.deepEqual(SBOM_FORMATS, ["cyclonedx"]);
+  assert.doesNotThrow(() => new ReleaseWorkflow({ publisher: null, project: new GitHubAction(), sbom }));
   for (const Workflow of [ReleaseWorkflow, SemanticReleaseWorkflow]) {
     assert.doesNotThrow(() => new Workflow({ sbom }));
     for (const invalid of [
@@ -509,14 +515,107 @@ test("the sbom key generates only a known format, and only for packages in a reg
     const assets = new ReleaseAssets({ files: ["build/tool"], packageCommand: ["make"], artifactCheckCommand: ["true"] });
     const containers = [new ContainerTarget({ registry: "ghcr.io", repository: "npr-test/widget", images: ["*.tar"] })];
     for (const config of [
-      { publisher: null }, { assets }, { assets, containers }, { publisher: null, project: new GitHubAction() },
-      { projects: [new NpmPackage("."), new ZipArchive()] },
-    ]) {
-      assert.throws(() => new Workflow({ ...config, sbom }), {
-        message: 'sbom: { generate: "cyclonedx" } describes only npm packages that are published to a registry, so a release with publisher: null, ' +
-          "archives, assets or container images needs the path of an SBOM that your project builds.",
-      });
-    }
+      { publisher: null }, { assets }, { assets, containers }, { projects: [new NpmPackage("."), new ZipArchive()] },
+    ]) assert.doesNotThrow(() => new Workflow({ ...config, sbom }));
     assert.throws(() => new Workflow({ sbom, host: null }), { message: "An SBOM needs a release host to attach it to; omit host: null." });
   }
+});
+
+test("packages that are never published have no package URL", async (t) => {
+  const files = workspaces();
+  files["packages/two/package.json"].private = true;
+  const { generate } = await fixture(t, files);
+  const workspace = { workspaces: ["@npr-test/one"] };
+  const purl = (document, ref) => [document.metadata.component, ...document.components].find((component) => component["bom-ref"] === ref).purl;
+  const { document } = await generate(workspace);
+  // The registry can have another package with that name.
+  const two = document.components.find((component) => component["bom-ref"] === "@npr-test/two@1.2.0");
+  assert.deepEqual([two.name, two.version, Object.hasOwn(two, "purl")], ["@npr-test/two", "1.2.0", false]);
+  assert.equal(purl(document, "@npr-test/one@1.2.0"), "pkg:npm/%40npr-test/one@1.2.0");
+  assert.equal(purl(document, "deep@1.0.0"), "pkg:npm/deep@1.0.0");
+  const attached = (await generate({ ...workspace, published: false })).document;
+  assert.equal(purl(attached, "@npr-test/one@1.2.0"), undefined);
+  assert.equal(purl(attached, "deep@1.0.0"), "pkg:npm/deep@1.0.0");
+  assert.deepEqual(needs(attached, "@npr-test/one@1.2.0"), needs(document, "@npr-test/one@1.2.0"));
+});
+
+test("the SBOM has the released version, which package.json need not have", async (t) => {
+  const files = widget({ version: "0.0.0" });
+  const { generate } = await fixture(t, files);
+  const { document } = await generate({ version: "2.0.0", published: false });
+  assert.deepEqual([document.metadata.component["bom-ref"], document.metadata.component.version], ["@npr-test/widget@2.0.0", "2.0.0"]);
+  assert.deepEqual(refs(document), LISTED);
+});
+
+/** Saves the images in a directory, and returns the release assets. */
+async function saveImages(directory, images) {
+  return Promise.all(Object.entries(images).map(async ([name, options]) => {
+    const bytes = tar(savedImage(options));
+    await writeFile(join(directory, name), bytes);
+    return { name, size: bytes.length, sha256: digest(bytes).slice(7) };
+  }));
+}
+const target = (registry, repository, ...images) => new ContainerTarget({ registry, repository, images, auth: "variables", usernameVariable: "REGISTRY_USER", tokenVariable: "REGISTRY_TOKEN" });
+
+test("images are described with the packages of their operating system", async (t) => {
+  const { cwd, generate } = await fixture(t, widget());
+  const debian = (architecture) => ({ architecture, layers: [[
+    ["etc/os-release", "ID=debian\nVERSION_ID=\"13\"\n"],
+    ["var/lib/dpkg/status", "Package: tzdata\nArchitecture: all\nVersion: 1:2026c-0+deb13u1\n\n" +
+      `Package: libc6\nArchitecture: ${architecture}\nSource: glibc (2.41-12)\nVersion: 2.41-12+b1\n`],
+  ]] });
+  const assets = await saveImages(cwd, {
+    "widget-amd64.tar": debian("amd64"), "widget-arm64.tar": { ...debian("arm64"), variant: "v8" }, "scratch.tar": {},
+    "wolfi.tar": { layers: [[["etc/os-release", "ID=wolfi\n"], ["usr/lib/apk/db/installed", "P:PQC-musl\nV:1-r0\nA:x86_64\nL:MIT\n"]]] },
+  });
+  const images = await sbomImages([
+    target("ghcr.io", "example/widget", "widget-*.tar"), target("docker.io", "example/scratch", "scratch.tar"),
+    target("docker.io", "example/wolfi", "wolfi.tar"), target("quay.io", "example/widget", "widget-amd64.tar"),
+  ], { assets, directory: cwd });
+  const { bytes, document } = await generate({ images });
+  assert.deepEqual((await generate({ images })).bytes, bytes);
+  const plain = (await generate()).document;
+  assert.notEqual(document.serialNumber, plain.serialNumber);
+
+  const purl = async (file, architecture, registry, name) => {
+    const { descriptor } = await readContainerArchive(join(cwd, file));
+    return `pkg:oci/${name}@${descriptor.digest}?arch=${architecture}&repository_url=${registry}%2Fexample%2F${name}`;
+  };
+  const [amd64, arm64, scratch, wolfi, mirror] = await Promise.all([
+    purl("widget-amd64.tar", "amd64", "ghcr.io", "widget"), purl("widget-arm64.tar", "arm64", "ghcr.io", "widget"),
+    purl("scratch.tar", "amd64", "docker.io", "scratch"), purl("wolfi.tar", "amd64", "docker.io", "wolfi"), purl("widget-amd64.tar", "amd64", "quay.io", "widget"),
+  ]);
+  const zone = "pkg:deb/debian/tzdata@1:2026c-0%2Bdeb13u1?arch=all&distro=debian-13";
+  const libc = (architecture) => `pkg:deb/debian/libc6@2.41-12%2Bb1?arch=${architecture}&distro=debian-13&upstream=glibc%402.41-12`;
+  const musl = "pkg:apk/wolfi/pqc-musl@1-r0?arch=x86_64&distro=wolfi";
+  assert.deepEqual(needs(document, amd64), ["os/debian-13", libc("amd64"), zone].sort());
+  assert.deepEqual(needs(document, mirror), needs(document, amd64));
+  assert.deepEqual(needs(document, arm64), ["os/debian-13", libc("arm64"), zone].sort());
+  assert.deepEqual(needs(document, scratch), []);
+  assert.deepEqual(needs(document, wolfi), ["os/wolfi", musl]);
+  // The package keeps its own dependencies.
+  const main = document.metadata.component["bom-ref"];
+  assert.deepEqual(needs(document, main), [...needs(plain, main), amd64, arm64, scratch, wolfi, mirror].sort());
+
+  // A package of two images is one component, and every reference has one.
+  assert.deepEqual(refs(document), [...LISTED, amd64, arm64, scratch, wolfi, mirror, "os/debian-13", "os/wolfi", zone, libc("amd64"), libc("arm64"), musl].sort());
+  const component = (ref) => document.components.find((candidate) => candidate["bom-ref"] === ref);
+  assert.deepEqual(component(arm64), {
+    type: "container", "bom-ref": arm64, name: "ghcr.io/example/widget", version: "1.2.0", description: "Container image for linux/arm64/v8", purl: arm64,
+  });
+  assert.deepEqual(component("os/wolfi"), { type: "operating-system", "bom-ref": "os/wolfi", name: "wolfi" });
+  assert.deepEqual(component("os/debian-13"), { type: "operating-system", "bom-ref": "os/debian-13", name: "debian", version: "13" });
+  assert.deepEqual(component(musl), { type: "library", "bom-ref": musl, name: "PQC-musl", version: "1-r0", purl: musl, licenses: [{ license: { name: "MIT" } }] });
+});
+
+test("an image that cannot be described is named in the error", async (t) => {
+  const { cwd } = await fixture(t, {});
+  const assets = await saveImages(cwd, { "fedora.tar": { layers: [[["etc/os-release", "ID=fedora\n"]]] } });
+  await assert.rejects(sbomImages([target("ghcr.io", "example/widget", "fedora.tar")], { assets, directory: cwd }), {
+    message: "Cannot describe the container image fedora.tar in the SBOM. npr cannot list the operating system packages of the image, because it is based on fedora " +
+      "and has no apk or dpkg packages. Set sbom to the path of an SBOM that your project builds.",
+  });
+  await assert.rejects(sbomImages([target("ghcr.io", "example/widget", "other.tar")], { assets, directory: cwd }), {
+    message: "No release asset is a container image for ghcr.io/example/widget.",
+  });
 });

@@ -1,9 +1,8 @@
 import { knownOptions } from "./command.js";
-import { join } from "node:path";
-import { Minimatch } from "minimatch";
 import { gt, major, minor, prerelease, valid } from "semver";
-import { INDEX_TYPE, MANIFEST_TYPE, containerIndex, digestOf, readContainerArchive } from "./container-archive.js";
+import { INDEX_TYPE, MANIFEST_TYPE, containerIndex, digestOf } from "./container-archive.js";
 import type { ContainerArchive, ContainerIndex } from "./container-archive.js";
+import { matchingImages } from "./container-images.js";
 import { RegistryClient, RegistryCredentials, RegistryError } from "./container-registry.js";
 import type { ContainerRepositoryClient } from "./container-registry.js";
 import type { Environment, Log, PublishedContainer, Verification } from "./contracts.js";
@@ -28,7 +27,6 @@ const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/u;
 const COMPONENT = "[a-z0-9]+(?:(?:\\.|_|__|-+)[a-z0-9]+)*";
 const REPOSITORY = new RegExp(`^${COMPONENT}(?:/${COMPONENT})*$`, "u");
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-const MATCH_OPTIONS = { dot: true, nonegate: true, nocomment: true, platform: "linux" } as const;
 
 function validRegistry(registry: unknown): registry is string {
   return typeof registry === "string" && HOST.test(registry) && URL.canParse(`https://${registry}`);
@@ -165,22 +163,7 @@ function requireLogin(image: ContainerTarget, env: Environment): void {
 }
 
 async function matchingIndex(image: ContainerTarget, release: ContainerRelease, cache: Map<string, Promise<ContainerArchive>>): Promise<ContainerIndex> {
-  const patterns = image.images.map((pattern) => new Minimatch(pattern, MATCH_OPTIONS));
-  const assets = release.assets.filter(({ name }) => patterns.some((pattern) => pattern.match(name)))
-    .sort((left, right) => left.name < right.name ? -1 : 1);
-  if (!assets.length) throw new Error(`No release asset is a container image for ${image.name}.`);
-  const archives: ContainerArchive[] = [];
-  for (const { name, sha256 } of assets) {
-    let archive = cache.get(name);
-    if (!archive) {
-      archive = readContainerArchive(join(release.directory, name), { sha256 }).catch((error: unknown) => {
-        throw new Error(`Cannot read the container image ${name}. ${(error as Error).message}`, { cause: error });
-      });
-      cache.set(name, archive);
-    }
-    archives.push(await archive);
-  }
-  return containerIndex(archives);
+  return containerIndex((await matchingImages(image, release, cache)).map(({ archive }) => archive));
 }
 
 /** The tags to write, after refusing to replace a published version. */

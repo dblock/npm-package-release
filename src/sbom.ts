@@ -14,7 +14,7 @@ export interface ReleaseSbom extends ReleaseAssetFile {
 export const SBOM_FORMATS = Object.freeze(["cyclonedx"] as const);
 export type SbomFormat = typeof SBOM_FORMATS[number];
 
-/** Generates an SBOM of the released npm packages, instead of publishing one that the project builds. */
+/** Generates an SBOM of the released packages and container images, instead of publishing one that the project builds. */
 export interface GeneratedSbom {
   readonly generate: SbomFormat;
 }

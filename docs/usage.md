@@ -582,7 +582,7 @@ To sign it for each published file and image, see [SBOM Attestations](#sbom-atte
 
 ### Generate an SBOM
 
-For a release of npm packages, one line is enough:
+One line is enough:
 
 ```js
 import { ReleaseWorkflow } from "npm-package-release";
@@ -590,9 +590,9 @@ import { ReleaseWorkflow } from "npm-package-release";
 export default new ReleaseWorkflow({ sbom: { generate: "cyclonedx" } });
 ```
 
-npr runs `npm sbom` after it packed the packages, and publishes the result as `sbom.cdx.json`. The only format is `cyclonedx`, which is CycloneDX JSON. It needs npm 10.2.0 or later, which every supported Node.js version has, and a `package-lock.json` that is up to date. npm 11 and earlier read `npm-shrinkwrap.json` instead if there is one, so npr does too. npm 12 ignores that file. `npr preflight` checks all this. If something is missing, the release stops before it changes anything.
+npr runs `npm sbom`, and publishes the result as `sbom.cdx.json`. Another release asset cannot have that name. The only format is `cyclonedx`, which is CycloneDX JSON. It needs npm 10.2.0 or later, which every supported Node.js version has, and a `package-lock.json` that is up to date. npm 11 and earlier read `npm-shrinkwrap.json` instead if there is one, so npr does too. npm 12 ignores that file. `npr preflight` checks all this. If something is missing, the release stops before it changes anything.
 
-The SBOM describes the released package, with its name, release version and package URL. With [`workspaces`](#several-packages), it describes the first package of the list, and the others are components. It lists the direct and indirect dependencies that a user of the packages gets:
+The SBOM describes the released package, with its name, release version and package URL. A package that is never published has no package URL, because the registry can have another package with that name. That is a package of your repository with `"private": true`, or a released package with `publisher: null` or in a [channel build](#pre-release-channels) without `npm` in `destinations`. So set `"private": true` in packages that you do not publish. With [`workspaces`](#several-packages), it describes the first package of the list, and the others are components. It lists the direct and indirect dependencies that a user of the packages gets:
 
 - **Listed:** `dependencies`, `optionalDependencies`, and `peerDependencies`, also those that are in `devDependencies` too. A package that is needed only through `optionalDependencies` has the scope `optional`.
 - **Not listed:** other `devDependencies`, optional peer dependencies, and packages that only the root or an unreleased workspace needs.
@@ -601,9 +601,23 @@ The versions come from the lockfile. Someone who installs the package can get ot
 
 The lockfile must have every required peer dependency, also of indirect dependencies. One made with `legacy-peer-deps` can lack some. Add those to `devDependencies`. A dependency in a directory needs a version in its `package.json`. It cannot have dependencies of its own if it is outside the directory of the lockfile.
 
-The same commit, lockfile and npm version give the same bytes. Commit `package-lock.json`, because without it a rerun can find newer dependencies. Another npm version can also write other bytes. A rerun that generates other bytes than the attached ones stops, so retry it with the retained artifacts or with the same npm version.
+The same commit, lockfile and npm version give the same bytes. With container images, the image files must be the same too, because the SBOM has their digests. Commit `package-lock.json`, because without it a rerun can find newer dependencies. Another npm version can also write other bytes. A rerun that generates other bytes than the attached ones stops, so retry it with the retained artifacts or with the same npm version.
 
-A generated SBOM describes only npm packages. It does not list code that you bundle into a package and declare only in `devDependencies`. npr refuses to generate one for a release with `publisher: null`, [zip archives](#zip-archives), [`assets`](#release-assets) or [`containers`](#container-images). Build one that covers them instead.
+For [zip archives](#zip-archives), a GitHub Action or [release assets](#release-assets), the SBOM lists the package of your project and its dependencies. It does not list code that you bundle and declare only in `devDependencies`, or anything else that your files hold. If they hold more, publish an SBOM that your project builds.
+
+#### Images in a Generated SBOM
+
+For [container images](#container-images), the SBOM also lists each image and the packages of its operating system. npr reads them from the image files, without Docker, a scanner or a network connection.
+
+| Image | Listed |
+| --- | --- |
+| Alpine, Wolfi, Debian, Ubuntu, distroless, and others with apk or dpkg | The image in each repository, its operating system and every installed package. |
+| `FROM scratch` | The image in each repository. |
+| Fedora, Red Hat and other systems without apk or dpkg, and Windows | The release stops, because npr cannot read their packages. Publish an SBOM that your project builds. |
+
+npr does not find programs, libraries or npm packages that a `Dockerfile` copies or downloads into the image. An image with neither an `os-release` file nor a package database, such as `busybox`, counts as `FROM scratch`. An `os-release` file or package database larger than 64 MiB stops the release, and so do more than 256 MiB of them in one image. If your images hold such files, publish an SBOM that your project builds.
+
+A prerelease or channel build attaches the image files to the GitHub Release but pushes no image. Its SBOM lists them in the same way, so the package URL of such an image names one that the registry does not have.
 
 ### Publish Your Own SBOM
 
@@ -619,7 +633,7 @@ The path is relative to the repository root, with `/` separators. The file is SP
 
 Write the file to an ignored path, from a command or hook that runs before npr reads it. With [`assets`](#release-assets), npr reads it when it retains the assets, so build it in `packageCommand` or [download](#download-files-built-elsewhere) it. Without `assets`, npr reads it after it packed the archives, so your build, a check such as `npm test`, or a `prepare` hook can write it. Build the file again for each release, because npr accepts an old one that a previous build left behind.
 
-If you publish [container images](#container-images), include the packages of their operating system. npr cannot tell when they are missing.
+If you publish [container images](#container-images), include the packages of their operating system in your own SBOM. npr cannot tell when they are missing.
 
 With `assets`, the SBOM is one of them and is listed in the inventory. If a glob selects it too, it is attached once.
 
@@ -667,7 +681,7 @@ The [shared container rules](https://github.com/dblock/releases-as-code/blob/mas
 
 A retry must upload the same image bytes. The digest of a layer that `npr` compresses depends on the zlib in Node.js, so retry with the same Node.js version. A new build usually has another digest, which a registry that already holds the version refuses. So unless your build is reproducible, retry from the same checkout with the retained [`assets/`](recovery.md) in the artifacts directory.
 
-To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations). An [SBOM](#publish-your-own-sbom) must describe the images too.
+To attest the images before they are pushed, set [`attestations`](#build-provenance-attestations). A [generated SBOM](#images-in-a-generated-sbom) describes the images too, and one that [your project builds](#publish-your-own-sbom) must do so.
 
 ### Publish Containers From Actions
 

@@ -13,10 +13,13 @@ import { branchContains, branchHead, branchUpdateOptions, higherRelease, pullReq
 import { NpmPackage, branchDistTag, distTag } from "./package.js";
 import { ZipArchive } from "./zip.js";
 import { ASSET_DIRECTORY, ReleaseAssets, buildAssets, retainedAssets } from "./assets.js";
+import type { SbomGenerator } from "./assets.js";
+import { sbomImages } from "./container-images.js";
 import { OciContainerPublisher, containerOptions } from "./container.js";
 import type { ContainerPublisher, ContainerRelease } from "./container.js";
 import { verifyPreservation } from "./preservation.js";
 import { checkSbomGenerator, generateSbom } from "./sbom-generator.js";
+import type { SbomImage } from "./sbom-images.js";
 import { retainSbom, retainedSbom, retainedSbomPath, readSbom, sbomName, validateSbom } from "./sbom.js";
 import { ATTESTATION_SUBJECTS, attestedFiles, recordedAttestations, releaseAttestation, requestedAttestations, subjectCount, writeAttestationSubjects } from "./attestation.js";
 import { auditPackage, generatedPatterns } from "./audit.js";
@@ -366,10 +369,6 @@ export function validateDestinations(config: Configuration): void {
     throw new Error("No project builds an npm package to publish; set publisher: null.");
   }
   validateSbom(config);
-  if (typeof config.sbom === "object" && (config.publisher === null || projects.some(archives) || config.assets !== undefined || config.containers !== undefined)) {
-    throw new Error("sbom: { generate: \"cyclonedx\" } describes only npm packages that are published to a registry, so a release with publisher: null, " +
-      "archives, assets or container images needs the path of an SBOM that your project builds.");
-  }
   const { download } = downloadOptions(config);
   if (config.assets !== undefined) {
     if (!(config.assets instanceof ReleaseAssets)) throw new Error("assets must be a ReleaseAssets instance.");
@@ -594,7 +593,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const projects = await configuredReleaseProjects(config, { cwd, run: execute, env }, new NpmPackage(cwd, execute));
     const manifest = await sharedManifest(projects);
     const pullRequests = pullRequestHost(config, execute, manifest);
-    if (typeof config.sbom === "object") await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces });
+    if (typeof config.sbom === "object") await checkSbomGenerator({ cwd, run: execute, project: projects[0]!, workspaces: config.workspaces, published: config.publisher !== null });
     const versions = config.versions || new NumericPatchVersions();
     const selected = versions.select(manifest.version, channel === undefined ? options.version : undefined);
     if (Object.hasOwn(selected, "nextVersion")) {
@@ -789,6 +788,14 @@ export class DownloadFiles implements Step<CommittedRelease, CommittedRelease> {
   }
 }
 
+/** Generate the SBOM of a release from its release commit. */
+function generatedSbom({ cwd, run, env, config, services }: ReleaseRuntime, { version, timezone, registry }: ReleaseState, images: readonly SbomImage[] = []) {
+  return generateSbom({
+    cwd, run: scopedCommand(cwd, run, timezone, "release", env), project: services.project, workspaces: config.workspaces, env, epoch: env.SOURCE_DATE_EPOCH!,
+    version, published: registry !== false, images,
+  });
+}
+
 /** Build or reuse the configured release assets on the release commit, before the project archives. */
 export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
   readonly id = "assets";
@@ -796,8 +803,8 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
     const { runtime, state } = input;
     const { assets, sbom: source } = runtime.config;
     if (!assets) return input;
-    // A generated SBOM is refused with assets.
-    const sbom = typeof source === "string" ? source : undefined;
+    const sbom: string | SbomGenerator | undefined = typeof source !== "object" ? source : async (directory, files) =>
+      (await generatedSbom(runtime, state, await sbomImages(runtime.config.containers ?? [], { directory, assets: files }))).bytes;
     const { repository, store } = runtime.services;
     const records = await buildAssets(assets, {
       cwd: runtime.cwd, run: scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env),
@@ -806,7 +813,7 @@ export class BuildAssets implements Step<CommittedRelease, CommittedRelease> {
     });
     const updated = snapshot({
       ...state, assets: records,
-      ...(sbom === undefined ? {} : { sbom: (await readSbom(join(store.directory, ASSET_DIRECTORY), sbomName(sbom))).sbom }),
+      ...(sbom === undefined ? {} : { sbom: (await readSbom(join(store.directory, ASSET_DIRECTORY), sbomName(source!))).sbom }),
     });
     await store.save(updated);
     return Object.freeze({ ...input, state: updated });
@@ -857,10 +864,7 @@ export class BuildArtifact implements Step<CommittedRelease, BuiltRelease> {
     // Read after the archives, whose scripts can build it. With assets, it is already one of them.
     if (sbom !== undefined && !state.assets) {
       const { name, version, releaseCommit: commit } = state;
-      const run = scopedCommand(runtime.cwd, runtime.run, state.timezone, "release", runtime.env);
-      const read = () => typeof sbom === "string" ? readSbom(runtime.cwd, sbom) : generateSbom({
-        cwd: runtime.cwd, run, project: runtime.services.project, workspaces: runtime.config.workspaces, env: runtime.env, epoch: runtime.env.SOURCE_DATE_EPOCH!,
-      });
+      const read = () => typeof sbom === "string" ? readSbom(runtime.cwd, sbom) : generatedSbom(runtime, state);
       updated = snapshot({ ...updated, sbom: await retainSbom(sbomName(sbom), { read, directory: store.directory, name, version, commit, log: runtime.log }) });
     }
     const filenames = new Set(artifacts.map(({ filename }) => filename));
@@ -1005,8 +1009,8 @@ async function containerRelease({ runtime, state }: { readonly runtime: ReleaseR
   return {
     publisher: containerPublisher ?? new OciContainerPublisher(),
     containers: runtime.config.containers ?? [], version: state.version, channel: state.channel,
-    // The last asset is the inventory, which is not an image.
-    assets: (state.assets ?? []).slice(0, -1), directory: join(store.directory, ASSET_DIRECTORY),
+    // The last asset is the inventory, which is not an image, and neither is the SBOM.
+    assets: (state.assets ?? []).slice(0, -1).filter(({ name }) => name !== state.sbom?.name), directory: join(store.directory, ASSET_DIRECTORY),
     env: runtime.env, log: runtime.log,
   };
 }

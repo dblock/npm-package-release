@@ -25,3 +25,7 @@ testlanes
 OCI
 npr
 zstd
+apk
+dpkg
+distroless
+Wolfi

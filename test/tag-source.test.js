@@ -287,3 +287,13 @@ test("the dated changelog of a release from the source commit becomes its notes"
   await release(fixture, "0.1.0", source);
   assert.match(await readFile(join(fixture.artifactDirectory, "release-notes.md"), "utf8"), /Changes of 0\.1\.0/u);
 });
+
+test("a generated SBOM of an archive has the released version instead of the placeholder", async (t) => {
+  const fixture = await archiveFixture(t);
+  let document;
+  const create = async (identity, { archive }) => { if (basename(archive) === "sbom.cdx.json") document = JSON.parse(await readFile(archive)); };
+  await run(fixture, "0.3.0", { host: { ...fixture.config.host, create }, sbom: { generate: "cyclonedx" } });
+  const { name, version, purl } = document.metadata.component;
+  assert.deepEqual({ name, version, purl }, { name: "@npr-test/example", version: "0.3.0", purl: undefined });
+  assert.equal(await manifestVersion(fixture, "v0.3.0"), "0.0.0");
+});

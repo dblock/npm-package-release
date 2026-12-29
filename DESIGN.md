@@ -71,12 +71,14 @@ A release has at most one [SBOM](docs/usage.md#sbom), which npr generates or the
 
 ### Generated SBOM
 
-`sbom: { generate: "cyclonedx" }` runs the project's own `npm sbom`, so npr has no generator of its own. It describes only npm packages, because only the project knows what its other files contain. So a release without a registry, or with archives, assets or images, is refused from the configuration.
+`sbom: { generate: "cyclonedx" }` runs the project's own `npm sbom`, so npr has no generator of its own for npm packages. A release of other files lists the package of the project too, because npr cannot know what those files contain.
 
 - **Dependencies.** npm reads a copy of the lockfile in a temporary directory, which has only the released packages and what their users get. On the whole lockfile, `npm sbom` also lists what the root and unreleased workspaces need, and `--omit dev` leaves out a peer dependency that is a development dependency too. The copy also keeps the checkout unchanged.
 - **Versions.** The lockfile chose them, so the copy has no ranges for npm to check. This also accepts a lockfile with `overrides`. `npm-shrinkwrap.json` comes first only with npm 11 and earlier, as in npm itself.
 - **Scope.** npr finds which packages a user always gets and marks the others `optional`. The lockfile also counts development dependencies and unreleased workspaces.
-- **Time of the check.** The npm version and the lockfile are checked before the release changes anything. The SBOM is generated after packing, from the release commit, whose `package.json` has the release version.
+- **Package URLs.** A package that is never published has none, because the registry can have another package with that name. That is a private package of the repository, or a released one with `publisher: null`.
+- **Images.** npr reads the databases of apk and dpkg from the image layers itself. They are text files with few fields, and an external scanner would be another tool to install and pin. npr refuses an operating system whose packages it cannot read, because a list that looks complete and is not is worse than none. It cannot recognize programs that were only copied into an image.
+- **Time of the check.** The npm version and the lockfile are checked before the release changes anything. The SBOM is generated from the release commit, after packing. With release assets, it is generated from their retained copies, and becomes one of them before the inventory is written.
 - **Reproducible bytes.** npr sets the time to `SOURCE_DATE_EPOCH`, and the serial number to a UUID from the SHA-256 of the rest of the document. npm gets no `npm_config_*` variable and no `.npmrc` of the user or project, which could select a workspace or stop it.
 - **Names.** npr names each component after its package, because npm 10 names some after a directory or an alias. It also removes the repeated components of npm 10.
 - **Credentials.** The copy has no user, password or query in a URL, also in text such as a description. So neither the document nor an error of npm can repeat one.

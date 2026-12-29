@@ -6,6 +6,8 @@ import process from "node:process";
 import { lt, major, valid } from "semver";
 import { GENERATED_SBOM, readSbom } from "./sbom.js";
 import type { ReleaseSbom } from "./sbom.js";
+import { withImages } from "./sbom-images.js";
+import type { Document, SbomImage } from "./sbom-images.js";
 import type { Command, Environment, PackageProject } from "./contracts.js";
 
 /** The first npm that has `npm sbom` with the options below in every later version. */
@@ -44,11 +46,17 @@ export interface SbomPackages {
   readonly project: PackageProject;
   /** The released workspaces, the first of which is the main component. */
   readonly workspaces?: readonly string[];
+  /** The release version, by default that of package.json, which need not have it with `tagUpdates: "none"`. */
+  readonly version?: string;
+  /** Whether the release publishes to a registry, as it does by default. */
+  readonly published?: boolean;
 }
 
 /** The released packages, and a lockfile with only them and what their users get. */
 interface Plan {
   readonly released: readonly { readonly name: string; readonly version: string }[];
+  /** The `name@version` of each package of the repository that is never published, and so has no package URL. */
+  readonly unpublished: ReadonlySet<string>;
   readonly packages: Entries;
   /** The `name@version` of each package that a user always gets. The others are only optional dependencies. */
   readonly required: ReadonlySet<string>;
@@ -108,7 +116,7 @@ function locate(packages: Entries, from: string, name: string): string | undefin
   }
 }
 
-async function plan({ cwd, run, project, workspaces }: SbomPackages): Promise<Plan> {
+async function plan({ cwd, run, project, workspaces, version, published = true }: SbomPackages): Promise<Plan> {
   const npm = (await run("npm", ["--version"])).trim();
   if (!valid(npm) || lt(npm, NPM)) throw new Error(`Generating an SBOM needs npm ${NPM} or later, which has npm sbom, not ${npm}. Update npm.`);
   const own = (project as { readonly cwd?: unknown }).cwd;
@@ -141,12 +149,13 @@ async function plan({ cwd, run, project, workspaces }: SbomPackages): Promise<Pl
     const locked = packages[location];
     if (!manifest?.name || !manifest.version) throw new Error(`Generating an SBOM needs a package.json with a name and a version in ${location || "the package directory"}.`);
     if (!locked || declared(locked, workspaces) !== declared(manifest, workspaces)) throw outdated(`it does not have the dependencies in the package.json of ${manifest.name}`);
-    released.push({ name: manifest.name, version: manifest.version });
-    packages[location] = manifest;
+    released.push({ name: manifest.name, version: version ?? manifest.version });
+    packages[location] = { ...manifest, version: version ?? manifest.version };
   }
 
   const kept = new Map<string, Entry>();
   const required = new Set<string>();
+  const unpublished = new Set<string>();
   // Everything that a released package requires is found before the first optional dependency.
   const pending = [...locations];
   const optionals: string[] = [];
@@ -172,6 +181,10 @@ async function plan({ cwd, run, project, workspaces }: SbomPackages): Promise<Pl
       throw new Error(`${name} is in ${location}, outside the directory of ${lockfile}, so npm cannot list its dependencies in an SBOM. Move it into the repository, or publish it.`);
     }
     if (!optionalOnly) required.add(`${name}@${entry.version}`);
+    const local = !location.split("/").includes("node_modules");
+    // The lockfile does not say that a package is private.
+    const unreleased = local && (!published && locations.includes(location) || (await json(join(top, location, "package.json")))?.private);
+    if (unreleased) unpublished.add(`${name}@${entry.version}`);
     const resolve = (names: readonly string[], queue: string[], missing?: (name: string) => Error) => Object.fromEntries(names.flatMap((dependency) => {
       const target = locate(packages, location!, dependency);
       if (target === undefined) {
@@ -188,7 +201,7 @@ async function plan({ cwd, run, project, workspaces }: SbomPackages): Promise<Pl
     kept.set(location, {
       ...Object.fromEntries(Object.entries(entry).filter(([field]) => !REPLACED.includes(field))),
       // npm takes a name in node_modules for that of an alias.
-      ...(location.split("/").includes("node_modules") ? {} : { name }),
+      ...(local ? { name } : {}),
       // The path of a file in the checkout says nothing to a user.
       ...(/^(?:git\+)?file:/iu.test(entry.resolved ?? "") ? { resolved: undefined } : {}),
       dependencies: { ...resolve(needs.required, pending, (dependency) => outdated(`it has no ${dependency}, which ${name} needs`)), ...resolve(needs.peers, pending, peer) },
@@ -200,22 +213,13 @@ async function plan({ cwd, run, project, workspaces }: SbomPackages): Promise<Pl
   for (const [name, resolved] of links) kept.set(`node_modules/${name}`, { resolved, link: true });
   const root = kept.get("") ?? { ...ROOT, dependencies: Object.fromEntries(links.map(([name]) => [name, "*"])) };
   kept.delete("");
-  return { released, required, npm, lockfile, packages: { "": root, ...Object.fromEntries(kept) } };
+  return { released, required, unpublished, npm, lockfile, packages: { "": root, ...Object.fromEntries(kept) } };
 }
 
 /** Check that an SBOM can be generated, before anything changes. Returns what generates it. */
 export async function checkSbomGenerator(packages: SbomPackages): Promise<string> {
   const { npm, lockfile } = await plan(packages);
   return `npm ${npm} and ${lockfile}`;
-}
-
-interface Component { readonly "bom-ref": string; readonly name: string; readonly type: string; readonly scope?: string | undefined }
-interface Dependency { readonly ref: string; readonly dependsOn: readonly string[] }
-interface Document {
-  readonly metadata: { readonly component: Component; readonly timestamp: string };
-  readonly components: readonly Component[];
-  readonly dependencies: readonly Dependency[];
-  readonly serialNumber?: string;
 }
 
 /** A version 8 UUID from the rest of the document, so that the same document always has the same one. */
@@ -230,11 +234,13 @@ function serialNumber(document: Document): string {
 const unique = <T>(values: readonly T[], key: (value: T) => string) => values.filter((value, index) => values.findIndex((other) => key(other) === key(value)) === index);
 
 /** Describe the release instead of the repository, and replace what npm writes differently each time. */
-function releaseDocument(document: Document, { released, required }: Plan, epoch: string): Document {
+function releaseDocument(document: Document, { released, required, unpublished }: Plan, images: readonly SbomImage[], epoch: string): Document {
   const root = document.metadata.component;
   // npm 10 names a package after its directory. The lockfile also counts dependencies of packages that are not released as required.
   const listed = unique([root, ...document.components], (component) => component["bom-ref"]).map((component) => ({
     ...component, name: component["bom-ref"].slice(0, component["bom-ref"].lastIndexOf("@")), scope: required.has(component["bom-ref"]) ? "required" : "optional",
+    // The package URL would mean the package with that name in the registry, which can be another one.
+    ...(unpublished.has(component["bom-ref"]) ? { purl: undefined } : {}),
   }));
   const main = released.map(({ name, version }) => {
     const component = listed.find((candidate) => candidate["bom-ref"] === `${name}@${version}`);
@@ -251,7 +257,8 @@ function releaseDocument(document: Document, { released, required }: Plan, epoch
     dependencies: unique(document.dependencies, ({ ref }) => ref).filter(({ ref }) => ref === main["bom-ref"] || ref !== root["bom-ref"])
       .map((dependency) => ({ ...dependency, dependsOn: [...new Set(dependency.dependsOn)] })),
   };
-  return { ...described, serialNumber: serialNumber(described) };
+  const complete = withImages(described, images, released[0]!.version);
+  return { ...complete, serialNumber: serialNumber(complete) };
 }
 
 /**
@@ -262,6 +269,7 @@ export async function generateSbom(packages: SbomPackages & {
   /** The environment of `run`. */
   readonly env: Environment;
   readonly epoch: string;
+  readonly images?: readonly SbomImage[];
 }): Promise<{ readonly bytes: Uint8Array; readonly sbom: ReleaseSbom }> {
   const planned = await plan(packages);
   const { packages: entries } = planned;
@@ -285,7 +293,7 @@ export async function generateSbom(packages: SbomPackages & {
     ], { cwd, output, env: {
       ...Object.fromEntries(options), npm_config_userconfig: join(temporary, "user.npmrc"), npm_config_globalconfig: join(temporary, "global.npmrc"),
     } });
-    const document = releaseDocument(JSON.parse(await readFile(output, "utf8")) as Document, planned, packages.epoch);
+    const document = releaseDocument(JSON.parse(await readFile(output, "utf8")) as Document, planned, packages.images ?? [], packages.epoch);
     await writeFile(join(temporary, GENERATED_SBOM), JSON.stringify(document, null, 2) + "\n");
     return await readSbom(temporary, GENERATED_SBOM);
   } finally {

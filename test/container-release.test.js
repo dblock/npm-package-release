@@ -24,9 +24,13 @@ import process from "node:process";
 import { writeImage } from ${JSON.stringify(url("./helpers/registry.js"))};
 mkdirSync("dist", { recursive: true });
 for (const architecture of ["amd64", "arm64"]) {
-  await writeImage(\`dist/widget-\${architecture}.tar\`, { architecture, content: process.env.NPR_RELEASE_VERSION });
+  await writeImage(\`dist/widget-\${architecture}.tar\`, { architecture, content: process.env.NPR_RELEASE_VERSION, layers: undefined });
 }
 `;
+// The same, on Alpine.
+const alpineScript = packageScript.replace("layers: undefined", `layers: [
+    [["usr/lib/os-release", "ID=alpine\\nVERSION_ID=3.25.1\\n"], ["lib/apk/db/installed", "P:musl\\nV:1.2.6-r2\\nA:" + architecture + "\\nL:MIT\\n\\n"]],
+  ]`);
 
 // Source-only releases: no npm package is published, and the images are the only assets.
 async function containerProject(t) {
@@ -77,6 +81,72 @@ test("images are checked before the tag, published after the GitHub Release, and
   await assert.rejects(verify({ ...options, services }), /doesn't hold the index/u);
   store.tags.set("1.2.0", "sha256:moved");
   await assert.rejects(verify({ ...options, services }), /doesn't hold the index/u);
+});
+
+/** The container project, with images on Alpine, a dependency, and a generated SBOM. */
+async function describedProject(t) {
+  const fixture = await containerProject(t);
+  const { project, workflow } = fixture;
+  const manifest = { ...JSON.parse(await readFile(join(project.cwd, "package.json"), "utf8")), dependencies: { runtime: "^1.0.0" } };
+  await project.write("package.json", JSON.stringify(manifest, null, 2) + "\n");
+  await project.write("package-lock.json", JSON.stringify({
+    name: manifest.name, version: manifest.version, lockfileVersion: 3, requires: true,
+    packages: { "": manifest, "node_modules/runtime": { version: "1.0.0", resolved: "https://registry.npmjs.org/runtime/-/runtime-1.0.0.tgz", integrity: `sha512-${"A".repeat(86)}==` } },
+  }, null, 2) + "\n");
+  await project.write("package.mjs", alpineScript);
+  await project.commit("Describe the images");
+  // The dependency is in no registry, so the archive check installs the package alone.
+  const run = async (program, args, more = {}) => {
+    if (program !== "npm" || args[0] !== "install") return project.run(program, args, more);
+    const target = join(more.cwd, "node_modules", manifest.name);
+    await mkdir(target, { recursive: true });
+    return project.run("tar", ["-xf", args.find((arg) => arg.endsWith(".tgz")), "-C", target, "--strip-components", "1"]);
+  };
+  return { ...fixture, options: { ...fixture.options, run }, workflow: (options) => workflow({ development: null, sbom: { generate: "cyclonedx" }, ...options }) };
+}
+const image = (repository, images) => new ContainerTarget({ registry: "ghcr.io", repository, images });
+
+test("a generated SBOM lists the images, and is an asset that no image glob selects", unix, async (t) => {
+  const { project, options, hosted, store, workflow } = await describedProject(t);
+  const released = workflow({ containers: [image("npr-test/widget", ["*"]), image("npr-test/mirror", ["widget-amd64.tar"])] });
+  await prepare(released, options);
+  const retained = join(project.artifactDirectory, "assets", "sbom.cdx.json");
+  const bytes = await readFile(retained);
+  const inventory = JSON.parse(await readFile(join(project.artifactDirectory, "assets", "npr-test-widget-1.2.0.assets.json"), "utf8"));
+  assert.deepEqual(inventory.files.map(({ name }) => name), ["sbom.cdx.json", "widget-amd64.tar", "widget-arm64.tar"]);
+  assert.equal(await project.git("status", "--porcelain"), "");
+
+  const state = await release(released, options);
+  assert.equal(state.verification, "verified");
+  assert.equal(state.sbom.name, "sbom.cdx.json");
+  assert.deepEqual(hosted.assets.get("sbom.cdx.json"), bytes);
+  const document = JSON.parse(bytes);
+  const { name, version, purl } = document.metadata.component;
+  assert.deepEqual({ name, version, purl }, { name: "@npr-test/widget", version: "1.2.0", purl: undefined });
+  assert.deepEqual(document.components.map((component) => [component.type, component.name, component.version]).sort(), [
+    ["container", "ghcr.io/npr-test/mirror", "1.2.0"], ["container", "ghcr.io/npr-test/widget", "1.2.0"], ["container", "ghcr.io/npr-test/widget", "1.2.0"],
+    ["library", "musl", "1.2.6-r2"], ["library", "musl", "1.2.6-r2"], ["library", "runtime", "1.0.0"], ["operating-system", "alpine", "3.25.1"],
+  ]);
+  // The digests are those in the registry.
+  const digests = JSON.parse(store.manifests.get(store.tags.get("1.2.0")).bytes).manifests.map(({ digest }) => digest);
+  for (const digest of digests) assert.ok(document.components.some((component) => component["bom-ref"].startsWith(`pkg:oci/widget@${digest}?`)), digest);
+});
+
+test("an image that npr cannot describe, and an asset with the name of the SBOM, stop the release before the tag", unix, async (t) => {
+  const { project, options, hosted, registry, workflow } = await describedProject(t);
+  const head = (await project.git("rev-parse", "HEAD")).trim();
+  const stopped = async (configured, message) => {
+    await assert.rejects(release(configured, options), message);
+    assert.equal((await project.git("ls-remote", "--tags", "origin")).trim(), "");
+    assert.deepEqual([hosted.release, registry.requests.filter(({ method }) => method !== "GET" && method !== "HEAD")], [null, []]);
+  };
+  const assets = (files, packageCommand) => new ReleaseAssets({ files, packageCommand, artifactCheckCommand: [process.execPath, "--version"] });
+  await stopped(workflow({ containers: undefined, assets: assets(["dist/sbom.cdx.json"], [process.execPath, "-e", 'require("fs").mkdirSync("dist", { recursive: true }); require("fs").writeFileSync("dist/sbom.cdx.json", "{}")']) }),
+    { message: "Release asset dist/sbom.cdx.json has the name of the generated SBOM; rename it or leave it out of the ReleaseAssets files." });
+  await project.git("reset", "--hard", head);
+  await project.write("package.mjs", alpineScript.replace("ID=alpine", "ID=fedora").replace("lib/apk/db/installed", "var/lib/rpm/Packages"));
+  await project.commit("Use Fedora");
+  await stopped(workflow(), /^Error: Cannot describe the container image widget-amd64\.tar in the SBOM\. npr cannot list .*, because npr cannot read var\/lib\/rpm\/Packages\./u);
 });
 
 /** Runs `gh attestation verify` against the digests that were signed, and records the names it was asked about. */
