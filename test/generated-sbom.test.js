@@ -200,6 +200,36 @@ test("the version in a generated SBOM is the released one, also of a prerelease 
   }
 });
 
+test("a release adds the CycloneDX files that its build writes", unix, async (t) => {
+  const file = { bomFormat: "CycloneDX", specVersion: "1.6", components: [{ type: "library", name: "musl", version: "1.2.5" }] };
+  const script = `require("fs").mkdirSync("build", { recursive: true }); require("fs").writeFileSync("build/linked.cdx.json", ${JSON.stringify(JSON.stringify(file))});`;
+  const include = ["build/*.cdx.json"];
+  const added = "linked.cdx.json#/components/0";
+  for (const assets of [undefined, new ReleaseAssets({ files: ["build/linked.cdx.json"], packageCommand: ["node", "-e", script], artifactCheckCommand: ["true"] })]) {
+    const { project, hosted, workflow, options } = await releaseProject(t);
+    await project.write(".gitignore", "/node_modules\n/build\n");
+    await project.commit("chore: ignore the build");
+    const head = await project.git("rev-parse", "HEAD");
+    const more = { sbom: { ...sbom, include }, ...(assets ? { assets } : {}) };
+    // The files need not exist yet.
+    await preflight(workflow(more), options());
+    const missing = workflow({ ...more, sbom: { ...sbom, include: ["build/none.cdx.json"] } });
+    // A dry run stops after preparation.
+    for (const run of [prepare, release]) {
+      await assert.rejects(run(missing, options()), { message: "sbom include build/none.cdx.json matches no file. The project must build it before the SBOM is generated." });
+      assert.equal(hosted.release, null);
+      assert.equal((await project.git("ls-remote", "--tags", "origin")).trim(), "");
+      await project.git("reset", "--hard", head.trim());
+      await rm(project.artifactDirectory, { recursive: true, force: true });
+    }
+    if (!assets) await project.write("build/linked.cdx.json", lines(file));
+    await release(workflow(more), options());
+    const document = JSON.parse(hosted.assets.get(NAME));
+    assert.ok(refs(document).includes(added));
+    assert.ok(needs(document, "@npr-test/widget@1.2.0").includes(added));
+  }
+});
+
 test("a semantic release generates an SBOM of the version that it selects", unix, async (t) => {
   const { project, hosted, config, options } = await releaseProject(t, widget({ version: "1.1.0" }));
   await project.write("CHANGELOG.md", "# Changelog\n");

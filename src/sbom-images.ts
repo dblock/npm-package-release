@@ -18,6 +18,8 @@ export interface Document {
   readonly components: readonly Component[];
   readonly dependencies: readonly Dependency[];
   readonly serialNumber?: string | undefined;
+  readonly $schema?: string;
+  readonly specVersion?: string;
 }
 
 /** An image that a release publishes to a repository. */
@@ -72,15 +74,25 @@ export function withImages(document: Document, images: readonly SbomImage[], ver
     for (const component of [container, ...contents]) components.set(component["bom-ref"], component);
     dependencies.set(container["bom-ref"], [...new Set(contents.map((component) => component["bom-ref"]))].sort());
   }
-  const main = document.metadata.component["bom-ref"];
   const uses = [...dependencies.keys()].sort();
+  return withComponents(document, {
+    uses, components: [...components.keys()].sort().map((ref) => components.get(ref)!),
+    dependencies: uses.map((ref) => ({ ref, dependsOn: dependencies.get(ref)! })),
+  });
+}
+
+/** Add components and their dependencies, and `uses` to the dependencies of the main component. */
+export function withComponents(document: Document, { uses, components, dependencies }: {
+  readonly uses: readonly string[]; readonly components: readonly Component[]; readonly dependencies: readonly Dependency[];
+}): Document {
+  const main = document.metadata.component["bom-ref"];
   const known = document.dependencies.some(({ ref }) => ref === main) ? document.dependencies : [{ ref: main, dependsOn: [] }, ...document.dependencies];
   return {
     ...document,
-    components: [...document.components, ...[...components.keys()].sort().map((ref) => components.get(ref)!)],
+    components: [...document.components, ...components],
     dependencies: [
       ...known.map((dependency) => dependency.ref === main ? { ...dependency, dependsOn: [...dependency.dependsOn, ...uses] } : dependency),
-      ...uses.map((ref) => ({ ref, dependsOn: dependencies.get(ref)! })),
+      ...dependencies,
     ],
   };
 }

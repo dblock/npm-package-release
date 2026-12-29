@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, sep, win32 } from "node:path";
+import { filePattern } from "./globs.js";
 import { assetName, regularFile, sha256 } from "./files.js";
 import type { ReleaseAssetFile } from "./files.js";
 import type { Log, ReleaseIdentity } from "./contracts.js";
@@ -17,6 +18,11 @@ export type SbomFormat = typeof SBOM_FORMATS[number];
 /** Generates an SBOM of the released packages and container images, instead of publishing one that the project builds. */
 export interface GeneratedSbom {
   readonly generate: SbomFormat;
+  /**
+   * Repository-relative CycloneDX files or globs of them, whose components and dependencies are added, for what npr does
+   * not find itself, such as npm packages that a `Dockerfile` copies into an image. Each must match at least one file.
+   */
+  readonly include?: readonly string[];
 }
 
 /** The name of every generated SBOM. */
@@ -26,11 +32,28 @@ export const SBOM_DIRECTORY = "sbom";
 /** Names the release that the SBOM in `sbom/` belongs to. */
 const SBOM_RECORD = "sbom.json";
 /** The largest predicate that GitHub attests. */
-const SBOM_LIMIT = 16 * 1024 * 1024;
+export const SBOM_LIMIT = 16 * 1024 * 1024;
 
 function generated(sbom: unknown): sbom is GeneratedSbom {
-  return typeof sbom === "object" && sbom !== null && Object.keys(sbom).join() === "generate" &&
+  return typeof sbom === "object" && sbom !== null && Object.keys(sbom).every((key) => key === "generate" || key === "include") &&
     (SBOM_FORMATS as readonly unknown[]).includes((sbom as GeneratedSbom).generate);
+}
+
+/** The checked `include` list of a generated SBOM. */
+function includedFiles({ include }: GeneratedSbom): readonly string[] | undefined {
+  if (include === undefined) return undefined;
+  if (!Array.isArray(include) || !include.length) throw new Error("sbom include must be a nonempty list of files or globs.");
+  const files = include.map((pattern: unknown) => filePattern(pattern, "sbom include").pattern);
+  if (new Set(files).size !== files.length) throw new Error("sbom include must be a list of distinct files or globs.");
+  return Object.freeze(files);
+}
+
+/** The `sbom` key, which `validateSbom` checked, as a frozen copy. */
+export function sbomOptions(config: { readonly sbom?: string | GeneratedSbom }): { readonly sbom?: GeneratedSbom } {
+  const { sbom } = config;
+  if (!generated(sbom)) return {};
+  const include = includedFiles(sbom);
+  return { sbom: Object.freeze({ generate: sbom.generate, ...(include ? { include } : {}) }) };
 }
 
 /** Check the `sbom` key; `config` must have a release host to attach the file to. */
@@ -41,6 +64,7 @@ export function validateSbom(config: { readonly sbom?: unknown; readonly host?: 
     sbom.split("/").some((part) => ["", ".", ".."].includes(part) || part.toLowerCase() === ".git"))) {
     throw new Error("sbom must be the path of a file inside the repository, with / separators, such as build/release.spdx.json, or { generate: \"cyclonedx\" }.");
   }
+  if (generated(sbom)) includedFiles(sbom);
   assetName(sbomName(sbom as string | GeneratedSbom));
   if (config.host === null) throw new Error("An SBOM needs a release host to attach it to; omit host: null.");
 }

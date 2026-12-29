@@ -1,10 +1,11 @@
 import { Buffer } from "node:buffer";
-import { lstat, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, win32 } from "node:path";
+import { mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Minimatch } from "minimatch";
 import { releaseVersion } from "./command.js";
 import { assetName, regularFile, sha256 } from "./files.js";
 import type { ReleaseAssetFile } from "./files.js";
+import { MATCH_OPTIONS, findFiles, relativeGlob } from "./globs.js";
 import { GENERATED_SBOM, readSbom, sbomName } from "./sbom.js";
 import type { Command, ReleaseIdentity } from "./contracts.js";
 
@@ -31,7 +32,6 @@ export interface ReleaseAssetsOptions {
 
 /** The directory inside the artifacts directory that holds retained release assets and their inventory. */
 export const ASSET_DIRECTORY = "assets";
-const MATCH_OPTIONS = { dot: true, nonegate: true, nocomment: true, platform: "linux" } as const;
 const PLACEHOLDERS = ["{artifact-directory}", "{release-version}", "{release-commit}"] as const;
 
 function argv(value: unknown, option: string): readonly string[] {
@@ -41,16 +41,10 @@ function argv(value: unknown, option: string): readonly string[] {
   return Object.freeze([...value]);
 }
 
-function relativeGlob(pattern: string): boolean {
-  return !pattern.includes("\0") && !pattern.includes("\\") && !isAbsolute(pattern) && !win32.isAbsolute(pattern) &&
-    !pattern.startsWith("!") &&
-    !pattern.split("/").some((part) => part === ".." || part === "." || part === "" || part.toLowerCase() === ".git");
-}
-
 function assetPattern(pattern: unknown): string {
   // Check every brace expansion, so that `{..,dist}/a` cannot name a parent directory.
-  if (typeof pattern !== "string" || !pattern || !relativeGlob(pattern) ||
-    !new Minimatch(pattern, MATCH_OPTIONS).globSet.every(relativeGlob)) {
+  if (typeof pattern !== "string" || !pattern || pattern.startsWith("!") || !relativeGlob(pattern) ||
+    !new Minimatch(pattern, MATCH_OPTIONS).globSet.every((glob) => !glob.startsWith("!") && relativeGlob(glob))) {
     throw new Error("ReleaseAssets files must be repository-relative globs with / separators, outside .git and without ..");
   }
   return pattern;
@@ -93,65 +87,12 @@ export function inventoryName(identity: ReleaseIdentity): string {
   return `${identity.name.replace(/^@/u, "").replace("/", "-")}-${identity.version}.assets.json`;
 }
 
-/** The leading directory of a glob that holds every file it can match. */
-function staticBase(pattern: string): string {
-  const parts = pattern.split("/");
-  const fixed: string[] = [];
-  for (const part of parts.slice(0, -1)) {
-    if (/[*?[\]{}()!+@]/u.test(part)) break;
-    fixed.push(part);
-  }
-  return fixed.join("/");
-}
-
 /** Repository-relative paths of the files the globs select; symbolic links that match are rejected. */
-export async function selectAssets(cwd: string, patterns: readonly string[], exclude?: string): Promise<string[]> {
-  const root = await realpath(cwd);
-  const excluded = exclude ? await realpath(exclude).catch(() => null) : null;
-  const matchers = patterns.map((pattern) => new Minimatch(pattern, MATCH_OPTIONS));
-  // Dependencies are searched only when a glob names node_modules.
-  const dependencies = patterns.some((pattern) => pattern.split("/").includes("node_modules"));
-  const found = new Set<string>();
-  const visited = new Set<string>();
-  async function visit(directory: string): Promise<void> {
-    if (visited.has(directory)) return;
-    visited.add(directory);
-    let entries;
-    try { entries = await readdir(join(root, ...directory.split("/").filter(Boolean)), { withFileTypes: true }); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return;
-      throw error;
-    }
-    for (const entry of entries) {
-      const path = directory ? `${directory}/${entry.name}` : entry.name;
-      const matches = matchers.some((matcher) => matcher.match(path));
-      if (entry.isSymbolicLink()) {
-        if (matches) throw new Error(`Release asset ${path} must be a regular file, not a symbolic link.`);
-      } else if (entry.isDirectory()) {
-        if (entry.name.toLowerCase() !== ".git" && (dependencies || entry.name !== "node_modules") &&
-          join(root, ...path.split("/")) !== excluded) await visit(path);
-      } else if (matches) {
-        if (!entry.isFile()) throw new Error(`Release asset ${path} must be a regular file.`);
-        found.add(path);
-      }
-    }
-  }
-  for (const pattern of patterns) {
-    const base = staticBase(pattern);
-    if (base) {
-      const parts = base.split("/");
-      for (let index = 1; index <= parts.length; index++) {
-        const prefix = parts.slice(0, index).join("/");
-        const info = await lstat(join(root, ...parts.slice(0, index))).catch(() => null);
-        if (info?.isSymbolicLink()) throw new Error(`Release asset directory ${prefix} must not be a symbolic link.`);
-      }
-    }
-    await visit(base);
-  }
-  const selected = [...found].sort();
-  for (const [index, matcher] of matchers.entries()) {
-    if (!selected.some((path) => matcher.match(path))) throw new Error(`ReleaseAssets files ${patterns[index]} matches no file.`);
-  }
-  return selected;
+export function selectAssets(cwd: string, patterns: readonly string[], exclude?: string): Promise<string[]> {
+  return findFiles(cwd, patterns.map((pattern) => {
+    const matcher = new Minimatch(pattern, MATCH_OPTIONS);
+    return { pattern, matches: (path) => matcher.match(path) };
+  }), { label: "Release asset", unmatched: (pattern) => `ReleaseAssets files ${pattern} matches no file.`, ...(exclude ? { exclude } : {}) });
 }
 
 /** Expand the placeholders of a command argument. */
