@@ -280,14 +280,13 @@ export class GitHubReleaseHost implements ReleaseHost {
   async create(release: ReleaseIdentity, { archive, notes }: { archive: string; notes: string }) {
     // A prerelease is marked as one and never replaces the latest release.
     const prerelease = isPrerelease(release.version);
-    const body = (await readFile(notes, "utf8")).replaceAll("\r\n", "\n").trimEnd();
     const digest = "sha256:" + createHash("sha256").update(await readFile(archive)).digest("hex");
     const name = basename(archive);
     const inspect = async () => {
       const metadata = await this.metadata(release.version);
       if (!metadata) return null;
+      // A person may have edited the notes, which are written only when the release is created.
       if (metadata.tag_name !== `v${release.version}` || metadata.name !== release.version ||
-        typeof metadata.body !== "string" || metadata.body.replaceAll("\r\n", "\n").trimEnd() !== body ||
         metadata.draft !== false || metadata.prerelease !== prerelease || !Array.isArray(metadata.assets)) {
         throw new Error("Hosted release metadata differs; refusing to overwrite it.");
       }
@@ -376,7 +375,6 @@ export class GitHubReleaseHost implements ReleaseHost {
 interface HostedMetadata {
   tag_name: string;
   name: string;
-  body: string;
   draft: boolean;
   prerelease: boolean;
   assets: { name: string; digest?: string; id?: number }[];

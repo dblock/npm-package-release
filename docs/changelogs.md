@@ -63,7 +63,7 @@ export default new ReleaseWorkflow({
 - The release tag is annotated, and its message carries the notes after a `Release X.Y.Z.` subject and an empty line. Git keeps the message verbatim, so the notes survive exactly. 
 - Once the tag exists, locally or on the remote, a re-run, a new dispatch, or a separate local `npr prepare` and `npr release` reads the notes from it instead of calling GitHub.
 - A tag must match the configuration. With a changelog that generates notes, a tag without them is refused. Without one, a tag with notes is refused. Any other tag message counts as no notes.
-- Before the tag exists, a new invocation generates notes again. If they differ from an existing GitHub Release, the release refuses to overwrite it.
+- Before the tag exists, a new invocation generates notes again. A GitHub Release that exists keeps its own.
 - `GitHubAction` release tags point at build commits outside the branch history, so they are never the previous tag, and GitHub picks its own baseline.
 - [Release pull requests](usage.md#releases-through-pull-requests) are left out, and do not count when the notes are empty otherwise.
 - Any existing changelog file is left untouched. `GitHubReleaseNotes` takes no path and rejects `placeholder` and `sections`. `SemanticReleaseWorkflow` rejects it, because it generates notes from commits.
