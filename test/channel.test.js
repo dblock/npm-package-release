@@ -78,9 +78,9 @@ test("channel names are lowercase identifiers that are no dist-tag, bump keyword
   assert.equal(selectedChannel(config, "v1.2.0"), undefined);
   assert.throws(() => selectedChannel(config, "vnext"), /^Error: Unknown version or channel "vnext"/u);
   assert.equal(channelBase("1.2.0-rc.2"), "1.2.0");
-  assert.equal(channelBuild("v1.2.0-next.14", "1.2.0", "next"), 14);
-  for (const tag of ["v1.2.0-next.014", "v1.2.0-next.", "v1.2.0-next.1.2", "v1.2.0-nextx.1", "v1.2.0-beta.1", "v1.2.1-next.1", "1.2.0-next.1"]) {
-    assert.equal(channelBuild(tag, "1.2.0", "next"), undefined, tag);
+  assert.deepEqual(channelBuild("v1.2.0-next.14", "next"), { base: "1.2.0", build: 14 });
+  for (const tag of ["v1.2.0-next.014", "v1.2.0-next.", "v1.2.0-next.1.2", "v1.2.0-nextx.1", "v1.2.0-beta.1", "1.2.0-next.1"]) {
+    assert.equal(channelBuild(tag, "next"), undefined, tag);
   }
 });
 

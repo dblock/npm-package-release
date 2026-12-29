@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { compare, valid } from "semver";
 import { channelBase, channelBuild, channelName } from "./channel.js";
 import { numericVersion, releaseVersion, knownOptions, isPrerelease } from "./command.js";
-import { branchHead, fetchRefs, placements, pullRequestBranch, releaseCommitMessage, resumeRelease } from "./branch-updates.js";
+import { baseAfterReleases, branchHead, channelTags, fetchRefs, fetchTags, placements, pullRequestBranch, releaseCommitMessage, resumeRelease } from "./branch-updates.js";
 import type { BranchUpdates, Command, FloatingTag, Configuration, ReleaseRepository } from "./contracts.js";
 
 /** Subject of the commit that adds build output on top of a release commit, such as a GitHub Action's. */
@@ -225,10 +225,10 @@ export class Git implements ReleaseRepository {
       .map((tag) => tag.slice(1)).sort((a, b) => compare(a, b));
     if (!tagged.length) return;
     // A tag only on the remote, such as one on a build commit, is fetched to find the release it belongs to.
-    await this.fetchTags(tagged.flatMap((other) => {
+    await fetchTags(this.run, this.remote, new Map(tagged.flatMap((other) => {
       const commit = remote.get(`v${other}`)?.commit;
       return commit ? [[`v${other}`, commit] as const] : [];
-    }));
+    })));
     const commits = new Map<string, string>();
     for (const other of tagged) commits.set(other, remote.get(`v${other}`)?.commit ?? (await this.tagCommit(other))!);
     const placed = await placements(this.run, [...commits.values()]);
@@ -255,15 +255,6 @@ export class Git implements ReleaseRepository {
         throw new Error(`Checking that ${version} is higher than ${other} requires full history, not a shallow checkout.`);
       }
     }
-  }
-
-  // Fetches the commits of remote tags that this checkout lacks, and creates no tag.
-  private async fetchTags(tags: readonly (readonly [tag: string, commit: string])[]): Promise<void> {
-    const missing: string[] = [];
-    for (const [tag, commit] of tags) {
-      try { await this.run("cat-file", "-e", `${commit}^{commit}`); } catch { missing.push(`refs/tags/${tag}`); }
-    }
-    await fetchRefs(this.run, this.remote, missing);
   }
 
   async stage(edits: () => Promise<void>) {
@@ -347,30 +338,30 @@ export class Git implements ReleaseRepository {
   }
 
   async channelVersion(base: string, channel: string): Promise<string> {
-    const stable = channelBase(base);
-    channelName(channel);
-    const remote = await this.remoteTags();
-    const local = (await this.run("tag", "--list", `v${stable}-${channel}.*`)).split(/\r?\n/u).map((tag) => tag.trim());
-    const builds = [...new Set([...remote.keys(), ...local])]
-      .map((tag) => [tag, channelBuild(tag, stable, channel)] as const)
-      .filter((entry): entry is readonly [string, number] => entry[1] !== undefined).sort((a, b) => b[1] - a[1]);
-    for (const [tag] of builds) {
-      const version = tag.slice(1);
-      let commit = await this.tagCommit(version);
-      const pushed = remote.get(tag)?.commit;
-      if (commit && pushed && commit !== pushed) throw new Error(`Release tag ${tag} points at another commit on the remote.`);
-      if (!commit) {
-        await this.run("fetch", "--no-tags", this.remote, `refs/tags/${tag}`);
-        commit = (await this.run("rev-parse", "FETCH_HEAD^{commit}")).trim();
-      }
-      // A rerun for the same source reuses its build, whose release commit's only parent is the source.
-      const release = await this.releaseOf(commit, version);
-      const [parents, subject] = (await this.run("show", "-s", "--format=%P%n%s", release)).split("\n");
-      if (release === this.initialCommit || (parents.trim() === this.initialCommit && subject === `Prepare release ${version}`)) {
-        return version;
+    const builds = await channelTags(this.run, this.remote, (tag) => channelBuild(tag, channel) !== undefined);
+    const unmoved = ({ tag, moved }: { readonly tag: string; readonly moved: boolean }) => {
+      if (moved) throw new Error(`Release tag ${tag} points at another commit on the remote.`);
+    };
+    // A rerun for the same source finishes its build, whatever was released since and whatever version the branch has now.
+    // A manual prerelease that is named like a build belongs to a branch, so it is not one.
+    const made = builds.filter(({ placement }) => placement.updates === undefined &&
+      (placement.source === this.initialCommit || placement.release === this.initialCommit));
+    const branch = made.length ? await this.releaseBranchCommits() : new Set<string>();
+    const existing = made.find(({ placement }) => !branch.has(placement.release));
+    if (existing) {
+      unmoved(existing);
+      return existing.version;
+    }
+    let stable = channelBase(base);
+    if (this.branchUpdates === "none") {
+      stable = await baseAfterReleases(this.run, stable, this.initialCommit, this);
+      if (await this.remoteTagObject(stable)) {
+        throw new Error(`v${stable} is already released from another branch; set a higher version in package.json before building on the ${channel} channel.`);
       }
     }
-    return `${stable}-${channel}.${(builds[0]?.[1] ?? 0) + 1}`;
+    const numbered = builds.filter(({ tag }) => channelBuild(tag, channel)!.base === stable);
+    numbered.forEach(unmoved);
+    return `${stable}-${channel}.${numbered.length ? channelBuild(numbered[0]!.tag, channel)!.build + 1 : 1}`;
   }
 
   async channelBuilds(channel: string): Promise<string[]> {
@@ -380,7 +371,7 @@ export class Git implements ReleaseRepository {
     // that release pushed only its tag. Any release branch counts, so a build of one line never prunes another line's.
     const branch = await this.releaseBranchCommits();
     const tags = [...await this.remoteTags()].filter(([tag, { commit }]) => pattern.test(tag) && !branch.has(commit));
-    await this.fetchTags(tags.map(([tag, { commit }]) => [tag, commit]));
+    await fetchTags(this.run, this.remote, new Map(tags.map(([tag, { commit }]) => [tag, commit])));
     const placed = await placements(this.run, tags.map(([, { commit }]) => commit));
     return tags.filter(([, { commit }]) => !branch.has(placed.get(commit)!.branch)).map(([tag]) => tag.slice(1));
   }

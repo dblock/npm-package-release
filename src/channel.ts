@@ -1,3 +1,4 @@
+import { valid } from "semver";
 import { releaseVersion, knownOptions } from "./command.js";
 import { distTag } from "./package.js";
 import { previousRelease, releaseMessage } from "./branch-updates.js";
@@ -107,12 +108,11 @@ export function channelBase(version: string): string {
   return releaseVersion(version).replace(/-.*$/u, "");
 }
 
-/** The build number of a channel tag for a base version, such as 14 for `v1.2.0-next.14`, or `undefined` for any other tag. */
-export function channelBuild(tag: string, base: string, channel: string): number | undefined {
-  const prefix = `v${channelBase(base)}-${channelName(channel)}.`;
-  if (!tag.startsWith(prefix)) return undefined;
-  const build = tag.slice(prefix.length);
-  return /^(?:0|[1-9]\d*)$/u.test(build) && Number.isSafeInteger(Number(build)) ? Number(build) : undefined;
+/** The stable version and number of a build of the channel, such as `1.2.0` and 14 for `v1.2.0-next.14`, or `undefined` for any other tag. */
+export function channelBuild(tag: string, channel: string): { readonly base: string; readonly build: number } | undefined {
+  const [, base, build] = new RegExp(`^v(\\d+\\.\\d+\\.\\d+)-${channelName(channel)}\\.(0|[1-9]\\d*)$`, "u").exec(tag) ?? [];
+  if (base === undefined || valid(base) !== base || !Number.isSafeInteger(Number(build))) return undefined;
+  return { base, build: Number(build) };
 }
 
 /**
