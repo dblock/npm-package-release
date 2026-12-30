@@ -37,6 +37,13 @@ test("the reusable workflow keeps its runner unless a caller selects another run
   ]);
 });
 
+test("the release job runs in the release environment unless a caller chooses another", () => {
+  const { environment } = workflow.on.workflow_call.inputs;
+  assert.deepEqual([environment.type, environment.default], ["string", "release"]);
+  // Without the fallback, an empty input would skip the environment and its reviewers.
+  assert.equal(job.environment, "${{ inputs.environment || 'release' }}");
+});
+
 test("the build command is a shell command from the environment, run where npm run build ran", async (t) => {
   const { inputs } = workflow.on.workflow_call;
   assert.deepEqual([inputs["build-command"].type, inputs["build-command"].default], ["string", ""]);
