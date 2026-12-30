@@ -44,7 +44,7 @@ export async function checkActions(t, archive, files = [
         "contains(format(' {0} ', inputs.branches), format(' {0} ', github.event.workflow_run.head_branch))) && " +
         "github.event.workflow_run.head_repository.full_name == github.repository))) }}");
       assert.equal(steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref,
-        "${{ github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}");
+        "${{ inputs.commit || github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}");
       assert.equal(releaseDefinition.concurrency.group,
         "npm-package-release-${{ github.repository }}${{ github.event_name != 'workflow_dispatch' && inputs.version != '' && format('-{0}', inputs.version) || '' }}");
     }

@@ -508,6 +508,13 @@ export function checkRequestedVersion(config: Configuration, requested: string |
   }
 }
 
+/** Refuses the `commit` input of the Actions interfaces for a release that brings its commits to the branch. */
+export function checkCommitInput(config: Configuration, env: Environment, channel: string | undefined): void {
+  if (env.NPR_COMMIT && config.branchUpdates !== "none" && channel === undefined) {
+    throw new Error('The commit input needs a channel or branchUpdates: "none"; any other release starts at the head of its branch.');
+  }
+}
+
 /**
  * Stops a new release through a pull request that is not made from the head of its branch, or while the pull request of the
  * last release waits. A rerun finishes its own release. It may start before the tag is pushed, after the branch moved.
@@ -584,6 +591,7 @@ export class InitializeRelease implements Step<ReleaseOptions, InitializedReleas
     const selection = selectedChannel(config, options.version);
     const channel = selection?.name;
     checkRequestedVersion(config, options.version, channel);
+    checkCommitInput(config, env, channel);
     const publish = !selection || selection.channel.destinations.includes("npm");
     const hosted = !selection || selection.channel.destinations.includes("github");
     const repository = await releaseRepository(config, cwd, execute, provider, { channel, sourceCommit: env.NPR_SOURCE_COMMIT });

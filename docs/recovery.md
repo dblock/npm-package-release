@@ -7,6 +7,8 @@ After a failure, rerun from the same checkout with the same configuration, versi
 1. Inspect the registry, remote commits and tags, the GitHub Release, and the retained archive, notes, `release.json`, `release.bundle` and any `next.bundle`. Preserve them before they expire.
 2. Confirm the intended checkout and inputs, then rerun only the affected operations.
 
+A [tag-only release](usage.md#tag-only-releases) can be finished from its source commit after the branch moved. Run it again with the same version from that commit. On Actions, from 0.9.0, dispatch it on the branch with that commit as the [`commit` input](usage.md#release-an-earlier-commit).
+
 `release.json` in the artifacts directory is diagnostic only and never lets an operation skip work. `phase` is the last persisted phase, and `activeStep` is the running step, kept on failure with `failedStep` and `error`. For example, failed next-development validation keeps `phase: "hosted"`, records `activeStep: "next"` and marks verification failed without republishing.
 
 ## Split a Release

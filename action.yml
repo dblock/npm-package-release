@@ -7,6 +7,9 @@ inputs:
   version:
     description: Optional release version overriding package.json, such as 1.2.0 or the prerelease 1.2.0-rc.1, or a declared channel such as next or its build 1.2.0-next.14. Required for a tag-only release.
     default: ''
+  commit:
+    description: Optional full SHA of an earlier commit of the dispatched branch to release, which the caller has checked out with its full history; needs a channel or branchUpdates "none".
+    default: ''
   timezone:
     description: Named timezone for release dates and Git timestamps.
     default: UTC
@@ -20,12 +23,41 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Check Commit Input
+      # This runs before the CLI, which runs code from the checkout, such as the configuration.
+      if: ${{ inputs.commit != '' }}
+      shell: bash
+      env:
+        NPR_COMMIT: ${{ inputs.commit }}
+      run: |
+        if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+          echo "The commit input needs a manual dispatch." >&2
+          exit 1
+        fi
+        case "$NPR_COMMIT" in
+          *[!0123456789abcdef]*) valid=false ;;
+          *) valid=true ;;
+        esac
+        if [ "$valid" != true ] || [ "${#NPR_COMMIT}" -ne 40 ]; then
+          echo "The commit input must be a full 40-character commit SHA in lowercase." >&2
+          exit 1
+        fi
+        head="$(git rev-parse HEAD)"
+        if [ "$head" != "$NPR_COMMIT" ]; then
+          echo "The checkout is at $head, not at commit $NPR_COMMIT. Check out the commit first." >&2
+          exit 1
+        fi
+        if ! git merge-base --is-ancestor "$NPR_COMMIT" "$GITHUB_SHA"; then
+          echo "Commit $NPR_COMMIT is not in the history of $GITHUB_REF_NAME at $GITHUB_SHA. The check needs the full history." >&2
+          exit 1
+        fi
     - name: Check Release Prerequisites
       id: preflight
       shell: bash
       env:
         NPR_CONFIG: ${{ inputs.config }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_COMMIT: ${{ inputs.commit }}
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         NPR_ATTESTATIONS: ${{ inputs.attestations }}
         GH_TOKEN: ${{ github.token }}
@@ -36,6 +68,7 @@ runs:
       env:
         NPR_CONFIG: ${{ inputs.config }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_COMMIT: ${{ inputs.commit }}
         NPR_TIMEZONE: ${{ inputs.timezone }}
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -71,6 +104,7 @@ runs:
       env:
         NPR_CONFIG: ${{ inputs.config }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_COMMIT: ${{ inputs.commit }}
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         NPR_TIMEZONE: ${{ inputs.timezone }}

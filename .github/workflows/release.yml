@@ -42,6 +42,10 @@ on:
         description: Maintenance branches whose pushes and successful runs also make channel builds, space-separated, as in the config's branches.
         type: string
         default: ''
+      commit:
+        description: Optional full SHA of an earlier commit of the dispatched branch to release, such as the one of a dry run; needs a channel or branchUpdates "none".
+        type: string
+        default: ''
       timezone:
         description: Named timezone for release dates and Git timestamps.
         type: string
@@ -105,6 +109,7 @@ jobs:
       NPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       NPR_CONFIG: ${{ inputs.config }}
       NPR_VERSION: ${{ inputs.version }}
+      NPR_COMMIT: ${{ inputs.commit }}
       NPR_TIMEZONE: ${{ inputs.timezone }}
       NPR_ATTESTATIONS: ${{ inputs.attestations }}
       GH_TOKEN: ${{ github.token }}
@@ -141,8 +146,34 @@ jobs:
         with:
           # A channel release builds the commit a workflow run tested, or the pushed commit.
           ref: >-
-            ${{ github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}
+            ${{ inputs.commit || github.event.workflow_run.head_sha || (github.event_name == 'push' && github.sha) || github.ref }}
           fetch-depth: 0
+      - name: Check Commit Input
+        # This runs before any step that runs code from the checkout, such as npm ci.
+        if: ${{ inputs.commit != '' }}
+        shell: sh
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            echo "The commit input needs a manual dispatch." >&2
+            exit 1
+          fi
+          case "$NPR_COMMIT" in
+            *[!0123456789abcdef]*) valid=false ;;
+            *) valid=true ;;
+          esac
+          if [ "$valid" != true ] || [ "${#NPR_COMMIT}" -ne 40 ]; then
+            echo "The commit input must be a full 40-character commit SHA in lowercase." >&2
+            exit 1
+          fi
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$NPR_COMMIT" ]; then
+            echo "The checkout is at $head, not at commit $NPR_COMMIT. Check out the commit first." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$NPR_COMMIT" "$GITHUB_SHA"; then
+            echo "Commit $NPR_COMMIT is not in the history of $GITHUB_REF_NAME at $GITHUB_SHA. The check needs the full history." >&2
+            exit 1
+          fi
       - name: Set Up Node
         uses: actions/setup-node@v7.2.0
         with:

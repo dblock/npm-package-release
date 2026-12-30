@@ -101,7 +101,7 @@ For a new package, [deprecate the `0.0.0` placeholder](docs/usage.md#deprecate-t
 
 - [Trusted Publishing](docs/usage.md#5-configure-trusted-publishing) publishes to npm without a stored token, and [`npr bootstrap`](docs/usage.md#new-project-setup) sets up a new package.
 - [Changelogs](docs/changelogs.md) in Keep a Changelog or Intridea format become the notes of the release. You can use [GitHub's generated notes](docs/changelogs.md#github-release-notes) instead.
-- [Dry Runs](docs/usage.md#dry-run) build and check a release without publishing it.
+- [Dry Runs](docs/usage.md#dry-run) build and check a release without publishing it. From 0.9.0, a tag-only release or a channel build can [release the commit](docs/usage.md#release-an-earlier-commit) that a dry run checked.
 - [Release Approval](docs/usage.md#require-approval-for-a-release) waits for a reviewer. From 0.9.0, it can hold releases but not dry runs.
 - [Recovery](docs/recovery.md) continues a failed release without publishing twice.
 - [Several Packages per Release](docs/usage.md#several-packages) share one version. A release can also [combine projects](docs/usage.md#several-projects), such as a GitHub Action and an npm package.

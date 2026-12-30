@@ -13,7 +13,7 @@ import { buildCommitMessage, floatingTagNames } from "./git.js";
 import { NpmPackage } from "./package.js";
 import { checkSbomGenerator } from "./sbom-generator.js";
 import { NumericPatchVersions } from "./services.js";
-import { checkDatedChangelog, checkNewRelease, checkRequestedVersion, checkSourceVersion, configuredReleaseProjects, continuesRelease, pullRequestHost, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
+import { checkCommitInput, checkDatedChangelog, checkNewRelease, checkRequestedVersion, checkSourceVersion, configuredReleaseProjects, continuesRelease, pullRequestHost, releaseRepository, scopedCommand, sharedManifest } from "./steps.js";
 import type { Command, Environment, Configuration, PullRequestHost, ReleaseOptions, ReleaseRepository } from "./contracts.js";
 
 /** Options for {@link preflight}; `fetch` replaces the HTTP client for the npm Trusted Publishing exchange in tests. */
@@ -45,6 +45,7 @@ export async function preflight(config: Configuration, options: PreflightOptions
   const selection = semantic ? undefined : selectedChannel(config, options.version);
   const channel = selection?.name;
   if (!semantic) checkRequestedVersion(config, options.version, channel);
+  checkCommitInput(config, env, channel);
   const repository = await releaseRepository(config, cwd, execute, provider, { channel });
   const { branch, remote } = repository;
   // A channel build, or a release that leaves its branch alone, pushes only its tag.

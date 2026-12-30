@@ -312,7 +312,7 @@ Each is a program and its arguments, run in the repository root without a shell,
 - `successCommand` runs once after `npr release` completes.
 - `failureCommand` runs once when `npr release` fails, even if only a late step, such as pruning old channel builds, failed after publication.
 - On Actions, `failureCommand` also runs, with `npr notify-failure`, when the prerequisite check or preparation fails, or the upload or attestation before publication fails.
-- `npr prepare`, `npr preflight` and a [dry run](#dry-run) run neither. A failed setup step, such as installing dependencies, or a canceled job runs nothing.
+- `npr prepare`, `npr preflight` and a [dry run](#dry-run) run neither. A failed setup step, such as installing dependencies, a refused [`commit` input](#release-an-earlier-commit), or a canceled job runs nothing.
 
 | Variable | Success | Failure |
 | --- | --- | --- |
@@ -855,7 +855,7 @@ jobs:
     uses: dblock/npm-package-release/.github/workflows/release.yml@v0.8.0
 ```
 
-The earlier jobs build the dispatched commit, before the release commit, so release the version already in `package.json`, and do not let their files depend on what the release edits, such as the changelog. The release retains and checks the downloaded files, but cannot prove which source an earlier job built them from. Give the files of different artifacts different names. A release fails when two artifacts of the run share a name, so upload with `overwrite: true`: re-running all jobs then replaces each artifact instead of adding another.
+The earlier jobs build the dispatched commit, or the one in the [`commit` input](#release-an-earlier-commit), before the release commit, so release the version already in `package.json`, and do not let their files depend on what the release edits, such as the changelog. The release retains and checks the downloaded files, but cannot prove which source an earlier job built them from. Give the files of different artifacts different names. A release fails when two artifacts of the run share a name, so upload with `overwrite: true`: re-running all jobs then replaces each artifact instead of adding another.
 
 ## Releases Through Pull Requests
 
@@ -914,7 +914,7 @@ Date the changelog section in an ordinary pull request, such as `## [1.2.0] - 20
 - **Changelog:** the release stops before it edits anything when the changelog has no dated section for the version, because the branch would keep the entries as unreleased. This does not apply to [GitHub Release Notes](changelogs.md#github-release-notes), to `changelog: null`, or to a semantic release. A custom `Changelog` that reads a file must implement `checkDated`.
 - **Channel builds:** a [channel build](#pre-release-channels) uses the version in `package.json` while it is higher than the highest stable release of the branch, and otherwise the next patch after that release. So `package.json` can keep a placeholder, such as `0.0.0`, but it needs a version. Before the first stable release, builds use the version in `package.json`. The build stops when another branch has already released the version, or when its commit is older than the one that the highest release was made from. A rerun of an existing build still finishes, and so does a build with an [exact version](#pre-release-channels) that an earlier job chose before the last stable release. It needs the full history, so check out with `fetch-depth: 0`.
 - **Next version:** the branch keeps its version until a pull request changes it. `development` is `null`, and a `development` policy or `next` hook is refused.
-- **Branch:** it may move before or during the release. The checkout may be the branch or a commit in its history. The version must be higher than the releases made from the branch up to its tip.
+- **Branch:** it may move before or during the release. The checkout may be the branch or a commit in its history, which the [`commit` input](#release-an-earlier-commit) selects on Actions. The version must be higher than the releases made from the branch up to its tip.
 - **Several versions:** one commit can be released as `1.2.0-rc.1` and then as `1.2.0`. Only the same version is a rerun.
 - **Workflow files:** [`versionReferences`](#version-references) may select files in `.github/workflows/`, but the release stops before publication if one does not have the version already.
 
@@ -1123,7 +1123,7 @@ Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
 
 ### Using Pre-Release Builds
 
-With `npm` in `destinations`, install the newest build by its channel. The dist-tag always points at the newest build:
+With `npm` in `destinations`, install a build by its channel. The dist-tag points at the build that was published last. That build can be of [an earlier commit](#release-an-earlier-commit), so it is not always the newest code:
 
 ```sh
 npm install example@next
@@ -1161,6 +1161,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `npm-version` | `12` |
 | `config` | `npr.config.js` |
 | `version` | Checked-in version; a declared channel name, such as `next`, or a build of one, such as `1.2.0-next.14`, releases a [channel build](#pre-release-channels) |
+| `commit` | None; the full SHA of an [earlier commit to release](#release-an-earlier-commit), from 0.9.0 |
 | `timezone` | `UTC` |
 | `branches` | None; space-separated [patch branches](#patch-branches) whose pushes and successful runs also make [channel builds](#pre-release-channels) |
 | `git-user-name` | `github-actions[bot]`; author and committer name of release commits and tags |
@@ -1175,7 +1176,7 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
-Node.js and npm versions must be compatible with your package. The workflow runs on manual dispatch from a branch, in the `release` environment or [the one you choose](#require-approval-for-a-release), and checks out that branch. It also runs [after CI](#release-after-ci) for channel builds. The CLI refuses any branch but the default or, with [`branches`](#patch-branches), any branch it does not list. It publishes only after the prepared artifacts [upload](recovery.md) successfully.
+Node.js and npm versions must be compatible with your package. The workflow runs on manual dispatch from a branch, in the `release` environment or [the one you choose](#require-approval-for-a-release), and checks out that branch, or the [commit you give](#release-an-earlier-commit). It also runs [after CI](#release-after-ci) for channel builds. The CLI refuses any branch but the default or, with [`branches`](#patch-branches), any branch it does not list. It publishes only after the prepared artifacts [upload](recovery.md) successfully.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 
@@ -1216,6 +1217,43 @@ jobs:
 ```
 
 Then run `gh workflow run release.yml -f dry-run=true`.
+
+### Release an Earlier Commit
+
+From 0.9.0, the `commit` input releases an earlier commit of the branch, such as the one of your last [dry run](#dry-run), after the branch moved. Pass it from your caller:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version or channel to release.
+        type: string
+        required: true
+      commit:
+        description: Full SHA of an earlier commit to release instead of the head of the branch.
+        type: string
+        default: ''
+
+jobs:
+  release:
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.9.0
+    with:
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
+```
+
+Then dispatch the workflow on the branch, for example with `gh workflow run release.yml --ref main -f version=1.2.0 -f commit=FULL_SHA`.
+
+- **Commit:** give the full 40-character SHA of a commit in the history of the dispatched branch. With any other value, the release stops before it runs anything from your project, and `failureCommand` does not run either.
+- **Releases:** the release must be [tag-only](#tag-only-releases) or a [channel build](#pre-release-channels). Any other release brings its commits to the branch, so it starts at the head of the branch and refuses the input. A [dry run](#dry-run) makes the same checks.
+- **Channels:** a channel accepts a commit that is older than its newest build. The build gets the next build number. If the commit already has a build, the release finishes that one instead. With `npm` in `destinations`, a new build moves the channel's dist-tag to the older code until the next build.
+- **Version:** the release is made for the dispatched branch, so its version is checked against the releases of the branch up to its head, as in any other release from it.
+- **Files:** the configuration and the project come from the commit. The workflow files come from the head of the branch.
+- **Installed version:** the release runs the `npm-package-release` version that is installed in the commit. A tag-only release and an exact channel version, such as `1.2.0-next.14`, need a commit that has 0.9.0 or later installed.
+- **Your own jobs and steps:** jobs that [build release files](#release-files-built-by-other-jobs) must check out the same commit. The jobs and steps that you add run before this check. Before they run code from the commit, check that it is in the history of the branch, for example with `git merge-base --is-ancestor "$COMMIT" "$GITHUB_SHA"` at the root of a checkout with `fetch-depth: 0`. In a subdirectory, files of the commit could pose as the repository.
+- **Attestations:** `GITHUB_SHA` stays the head of the branch, so [attestations](#build-provenance-attestations) and npm provenance name that commit, not the released one. The tag is on the released commit, or on the release commit on top of it.
+- **After CI:** only a manual dispatch accepts the input. A build [after CI](#release-after-ci) already releases the commit that CI tested.
 
 ### Require Approval for a Release
 
@@ -1263,7 +1301,7 @@ The job waits before its first step, so nothing is built or checked before the a
 
 While a release waits:
 
-- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged.
+- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged. You can also name the commit with the [`commit` input](#release-an-earlier-commit), where the release accepts it.
 - Other releases and dry runs of the repository wait too, but not channel builds [after CI](#release-after-ci).
 
 GitHub compares accounts, not people. The approval also guards only this job. Someone with write access can still push a tag, or run an edited workflow that names another environment. Only npm checks the environment, through its publisher.
@@ -1325,6 +1363,8 @@ For a container image, use `oci://REGISTRY/REPOSITORY:TAG` in place of the file.
 
 An attestation of a file that another job built says that the release published it. It does not say how that job built it.
 
+An attestation names the commit at the head of the dispatched branch. When you release [an earlier commit](#release-an-earlier-commit), that is not the released commit.
+
 Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
 
 ### SBOM Attestations
@@ -1349,7 +1389,7 @@ gh attestation verify example-1.0.0.tgz --repo owner/example --predicate-type ht
 
 ### Composite Action
 
-For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, and `attestations`. With `attestations`, grant `attestations: write` as well, and `pull-requests: write` to release [through a pull request](#releases-through-pull-requests). Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
+For step-based integration, adapt the [composite action example](../examples/action-release.yml) using `dblock/npm-package-release@v0.8.0` with inputs `config`, `version`, `timezone`, `attestations` and, from 0.9.0, `commit`. With `attestations`, grant `attestations: write` as well, and `pull-requests: write` to release [through a pull request](#releases-through-pull-requests). Your workflow must check out the dispatched branch with full history, set up Node.js and npm, install dependencies, configure Git identity, and provide the manual-dispatch guard, `release` environment, `actions: read` (only for [artifact downloads](#download-files-built-elsewhere)), `contents: write`, and `id-token: write` permissions, and non-canceling concurrency. For a [channel build](#pre-release-channels) after CI, check out `github.event.workflow_run.head_sha` instead, run only when `github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || github.event.workflow_run.head_branch == '1-stable') && github.event.workflow_run.head_repository.full_name == github.repository`, where `1-stable` stands for each patch branch in your configuration's `branches`. Drop the default branch comparison if `branches` leaves that branch out. Also use a concurrency group per channel. To release [an earlier commit](#release-an-earlier-commit), check out that commit with full history and pass the same value as `commit`. Your steps run before the action checks it, so check that it is in the history of the branch before a step such as `npm ci` runs. Check the branch before any step runs code from the checkout, because `github.ref` is the default branch for every `workflow_run`.
 
 ## Recovery
 
