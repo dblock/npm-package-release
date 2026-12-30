@@ -155,7 +155,7 @@ gh api "repos/$repo/environments/release" --jq .deployment_branch_policy
 gh api "repos/$repo/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"'
 ```
 
-Expect `{"custom_branch_policies":true,"protected_branches":false}` and `branch master` (or your default branch). Repeat the `POST` with `name` set to each [patch branch](#patch-branches) you release from. Updating the environment is idempotent; adding an existing branch policy fails without changes. To require approval before each release, add reviewers in **Settings → Environments → release**.
+Expect `{"custom_branch_policies":true,"protected_branches":false}` and `branch master` (or your default branch). Repeat the `POST` with `name` set to each [patch branch](#patch-branches) you release from. Updating the environment is idempotent; adding an existing branch policy fails without changes. To require approval before every run, add reviewers in **Settings → Environments → release**. To require it for releases but not dry runs, [use another environment](#require-approval-for-a-release).
 
 ### 6. Release From Actions
 
@@ -998,7 +998,7 @@ git push -u origin 1-stable
 gh workflow run release.yml --ref 1-stable
 ```
 
-The workflow file and `npr.config.js` are read from the dispatched branch, so both must exist there with `branches` listing it. The branch needs the same [rules](#4-configure-github) as the default branch, and a [restricted release environment](#restrict-the-release-environment) must allow it. Install a version from its tag with `npm install example@release-1-stable`.
+The workflow file and `npr.config.js` are read from the dispatched branch, so both must exist there with `branches` listing it. The branch needs the same [rules](#4-configure-github) as the default branch, and a [restricted release environment](#restrict-the-release-environment) must allow it, as must [another one](#require-approval-for-a-release) that you release in. Install a version from its tag with `npm install example@release-1-stable`.
 
 ## Failures Before the Release Commit
 
@@ -1118,7 +1118,7 @@ Add a `version` input to `workflow_dispatch` to pass versions on manual runs.
 - Builds after CI queue in their own concurrency group, `npm-package-release-OWNER/REPO-CHANNEL`, like the caller's group above. The group ends with the version that you pass, so builds with exact versions do not wait for each other unless your workflow queues them. GitHub keeps only the newest pending run, so a burst of pushes builds the newest commit, and a push to another branch can replace a pending build. A manually dispatched channel build shares the release group, so it can race a build after CI. The later tag push fails before publishing; run it again.
 - Rerunning an old CI run finishes the build of that older commit, or makes a new one if it has none. With `npm` in `destinations`, a new build moves the dist-tag to it until the next build.
 - For [patch branches](#patch-branches), pass them space-separated on one line in the `branches` input, such as `branches: 1-stable`, list them in the configuration's `branches` too, and add them to the `workflow_run` `branches` filter. Also list the default branch in the configuration if it should still make builds. Otherwise remove it from the filter and from any `push` trigger, since its runs would fail. The input is read before any code from the checkout runs, and the configuration is checked again afterwards. A patch branch needs the same files and `branches` settings.
-- Required reviewers on the `release` environment would have to approve every build. The environment's branch restriction must allow the default branch, and patch branches that push builds directly.
+- Required reviewers on the `release` environment would have to approve every build. To hold only releases, [use another environment](#require-approval-for-a-release) for them. The environment's branch restriction must allow the default branch, and patch branches that push builds directly.
 - Add `attestations: write` with `attestations`.
 
 ### Using Pre-Release Builds
@@ -1169,12 +1169,13 @@ The [step 2](#2-add-the-release-workflow) caller runs the reusable `release.yml`
 | `runs-on` | `ubuntu-latest`; see [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container) |
 | `container` | None |
 | `system-setup-command` | None |
+| `environment` | `release`; the [GitHub environment](#require-approval-for-a-release) of the job, from 0.9.0. Empty is `release` too |
 | `dry-run` | `false`; `true` builds and uploads the release without pushing or publishing it; see [Dry Run](#dry-run) |
 | `attestations` | None; [`build-provenance`](#build-provenance-attestations), [`sbom`](#sbom-attestations) or both, separated by spaces or commas, are created before publication |
 
 Both interfaces pass the workflow's GitHub token as `GH_TOKEN` to preparation as well as publication, in every configuration, so preparation commands and hooks can read it. [GitHub Release Notes](changelogs.md#github-release-notes) use it to generate notes; no additional permission is needed.
 
-Node.js and npm versions must be compatible with your package. The workflow runs on manual dispatch from a branch, in the `release` environment, and checks out that branch. It also runs [after CI](#release-after-ci) for channel builds. The CLI refuses any branch but the default or, with [`branches`](#patch-branches), any branch it does not list. It publishes only after the prepared artifacts [upload](recovery.md) successfully.
+Node.js and npm versions must be compatible with your package. The workflow runs on manual dispatch from a branch, in the `release` environment or [the one you choose](#require-approval-for-a-release), and checks out that branch. It also runs [after CI](#release-after-ci) for channel builds. The CLI refuses any branch but the default or, with [`branches`](#patch-branches), any branch it does not list. It publishes only after the prepared artifacts [upload](recovery.md) successfully.
 
 Both interfaces need the [new project setup](#new-project-setup); existing packages skip only name reservation. [RELEASING](../RELEASING.md) covers maintaining this tool itself, not your project.
 
@@ -1196,7 +1197,7 @@ It cannot confirm that npm will accept the package. It does not check rules on c
 
 ### Dry Run
 
-Set `dry-run: true` to rehearse a release. It runs the [prerequisite checks](#release-prerequisites), validation, hooks and asset builds, and uploads the prepared artifacts. It never pushes, publishes, attests or creates a GitHub Release, and `success` hooks don't run (a failed preparation runs `failure` hooks). Your hooks and commands run with the job's permissions, including `GH_TOKEN`, so they must not push or publish. Required reviewers of the `release` environment still approve it. To dispatch dry runs, add a boolean input to your caller:
+Set `dry-run: true` to rehearse a release. It runs the [prerequisite checks](#release-prerequisites), validation, hooks and asset builds, and uploads the prepared artifacts. It never pushes, publishes, attests or creates a GitHub Release, and `success` hooks don't run (a failed preparation runs `failure` hooks). Your hooks and commands run with the job's permissions, including `GH_TOKEN`, so they must not push or publish. Required reviewers of the `release` environment still approve it, unless releases [use another environment](#require-approval-for-a-release). To dispatch dry runs, add a boolean input to your caller:
 
 ```yaml
 on:
@@ -1215,6 +1216,57 @@ jobs:
 ```
 
 Then run `gh workflow run release.yml -f dry-run=true`.
+
+### Require Approval for a Release
+
+Required reviewers on `release` hold every run, including dry runs and [channel builds](#release-after-ci). From 0.9.0, the `environment` input chooses the environment. In this caller workflow, every run waits except a dry run. The example leaves out `permissions`, so keep the ones that your workflow already grants.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build the release without publishing it.
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.9.0
+    with:
+      dry-run: ${{ inputs.dry-run }}
+      environment: ${{ inputs.dry-run && 'release' || 'versioned-release' }}
+```
+
+**Create the environment before you name it.** GitHub creates a missing environment without any protection, and npr does not check it, so a release would run without approval. On the Free, Pro and Team plans, GitHub offers required reviewers only for public repositories.
+
+1. In **Settings > Environments**, which needs admin access, create `versioned-release`.
+2. Add the required reviewers, and turn on **Prevent self-review**.
+3. Turn off **Allow administrators to bypass configured protection rules**.
+4. Allow deployments from your release branches only, here and in `release`.
+5. Leave `release` without required reviewers.
+6. If you publish to npm, add a [trusted publisher](#5-configure-trusted-publishing) with the environment `versioned-release`: `npm exec --offline -- npr trust --env versioned-release`. A new publisher must publish within two days, so add it when you are ready to release. The npm documentation disagrees on whether a package can have [several publishers](https://docs.npmjs.com/trusted-publishers/) or [only one](https://docs.npmjs.com/cli/v11/commands/npm-trust/). If npm refuses the second one, find the ID of the first with `npm trust list` and remove it with `npm trust revoke --id`. Then dry runs in `release` fail.
+7. Decide whether to keep the npm publisher for `release`. While it exists, a run in `release` can publish without approval. Without it, dry runs and npm channel builds in `release` fail, because they check or use it.
+
+Check the settings, and check them again before a release if others can change them:
+
+```sh
+gh api repos/acme/widget/environments/versioned-release \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+```
+
+`can_admins_bypass` must be `false`, and `protection_rules` must have a `required_reviewers` rule with your reviewers and `prevent_self_review` set to `true`.
+
+A publisher that names no environment does not enforce the approval.
+
+The job waits before its first step, so nothing is built or checked before the approval. Do a [dry run](#dry-run) first. It does not check the publisher for `versioned-release`.
+
+While a release waits:
+
+- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged.
+- Other releases and dry runs of the repository wait too, but not channel builds [after CI](#release-after-ci).
+
+GitHub compares accounts, not people. The approval also guards only this job. Someone with write access can still push a tag, or run an edited workflow that names another environment. Only npm checks the environment, through its publisher.
 
 ### Run on a Pinned Runner or Container
 

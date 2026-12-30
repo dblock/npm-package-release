@@ -15,6 +15,10 @@ on:
         description: Optional trusted system setup command as JSON argv, run before checkout without credentials.
         type: string
         default: ''
+      environment:
+        description: GitHub environment that the release job runs in, such as one that requires reviewers; empty is release.
+        type: string
+        default: release
       node-version:
         description: Node.js version used for release tooling and project validation.
         type: string
@@ -93,7 +97,8 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository))) }}
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
-    environment: release
+    # An empty name must not skip the environment and its rules.
+    environment: ${{ inputs.environment || 'release' }}
     outputs:
       pull-request: ${{ steps.publish.outputs.pull-request }}
     env:
