@@ -44,7 +44,7 @@ runs:
       run: npm exec --offline -- npr prepare --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Preserve Prepared Release Artifacts
       id: preserve
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: npm-release-prepared-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/npr-release
@@ -54,14 +54,14 @@ runs:
     - name: Attest Release Files
       id: attest
       if: ${{ contains(inputs.attestations, 'build-provenance') }}
-      uses: actions/attest@v4.2.2
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
     - name: Attest SBOM
       id: attest-sbom
       # With an empty path, the action would sign build provenance instead, so publication reports the missing attestation.
       if: ${{ contains(inputs.attestations, 'sbom') && steps.prepare.outputs.sbom != '' }}
-      uses: actions/attest@v4.2.2
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-checksums: ${{ runner.temp }}/npr-release/attestation-subjects.txt
         sbom-path: ${{ steps.prepare.outputs.sbom }}
@@ -97,7 +97,7 @@ runs:
       run: npm exec --offline -- npr notify-failure --config "$NPR_CONFIG" --release-version "$NPR_VERSION" --artifact-directory "$NPR_ARTIFACTS"
     - name: Preserve Release Artifacts
       if: ${{ always() }}
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: npm-release-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/npr-release

@@ -55,7 +55,8 @@ export async function checkActions(t, archive, files = [
     const upload = steps[preparation + 1];
     // Opt-in attestation signs the prepared files after the upload, so a failed attestation publishes nothing.
     const attest = steps[preparation + 2];
-    assert.equal(attest.uses, "actions/attest@v4.2.2");
+    // The version is checked against the lockfile in actions-lock.test.js; the composite action names a commit.
+    assert.match(attest.uses, /^actions\/attest@/);
     assert.equal(attest.id, "attest");
     assert.equal(attest.if, file === "action.yml" ? "${{ contains(inputs.attestations, 'build-provenance') }}" :
       "${{ contains(inputs.attestations, 'build-provenance') && !inputs.dry-run }}");

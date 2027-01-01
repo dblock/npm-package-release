@@ -26,6 +26,7 @@
 - [#142](https://github.com/dblock/npm-package-release/pull/142): Stop a tag-only release of a commit off the branch that has the tag of the version, unless a release made that commit - [@dblock](https://github.com/dblock).
 - [#143](https://github.com/dblock/npm-package-release/pull/143): Release an exact version such as `1.2.0-next.14`, which an earlier job may choose, as a build of its declared channel. It was released as an ordinary prerelease, which was pushed to the branch and published to npm - [@dblock](https://github.com/dblock).
 - [#146](https://github.com/dblock/npm-package-release/pull/146): Choose the GitHub environment of the release job with the `environment` input, for example to [require approval](docs/usage.md#require-approval-for-a-release) for releases but not for dry runs - [@dblock](https://github.com/dblock).
+- [#149](https://github.com/dblock/npm-package-release/pull/149): Lock the actions of the reusable workflow and this repository's workflows to commits in a lockfile, `.github/workflows/actions.lock`, and pin the composite action's actions to the same commits - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.8.0 (2026/12/22)
